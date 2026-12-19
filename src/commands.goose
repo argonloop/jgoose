@@ -14,6 +14,11 @@ import src.provider;
 import src.commands_prompts;
 import src.agent;
 import src.agent_memory;
+import src.commands_custom;
+import src.undo;
+import src.pricing;
+import src.mcp;
+import src.hooks;
 
 // What the caller (TUI or plain REPL) does after dispatch.
 let NONE: i32 = 0;         // handled; output already shown via ui::info / ui::error
@@ -32,7 +37,8 @@ var rewound: jc::Msg[>..] = [];
 let NAMES = ["help", "quit", "exit", "version", "id", "info", "context", "usage", "config", "model", "auth",
              "clear", "cls", "rewind", "resume", "sessions", "save", "unsave", "rename", "todos", "git",
              "commit", "commit-push", "merge", "plan", "improve", "refactor", "review", "fix", "triage", "btw", "compact",
-             "effort", "fast", "init", "memory", "permissions", "plan-mode"];
+             "effort", "fast", "init", "memory", "permissions", "plan-mode",
+             "export", "undo", "cost", "fallback", "mcp", "hooks"];
 let SHORT = ["Show commands, or /help <command>", "Exit jgoose", "Exit jgoose", "Show jgoose version", "Show session ID and version",
              "Show session metadata and token usage", "Show provider/model/cwd and context size", "Show session token usage",
              "Show config, /config init, /config edit", "Pick a model (picker), or /model <id>[@provider]",
@@ -45,7 +51,10 @@ let SHORT = ["Show commands, or /help <command>", "Exit jgoose", "Exit jgoose", 
              "Triage GitHub issues (/triage [focus])", "Ask a side question (/btw <question>)", "Summarize history to free context",
              "Show/set reasoning effort", "Toggle fast mode", "Analyse the repo and write JGOOSE.md",
              "Show loaded instruction files (AGENTS.md, CLAUDE.md, JGOOSE.md)", "Show permission mode and session allow-list",
-             "Toggle plan mode (read-only research and planning)"];
+             "Toggle plan mode (read-only research and planning)",
+             "Write the session as markdown (/export [path])", "Restore files changed by the last turn (/undo list)",
+             "Show session cost, tokens and context use", "Show/set the fallback model (/fallback <model>|off)",
+             "Show MCP servers and tools", "Show configured tool hooks"];
 let UNAVAILABLE = ["mobile", "cloud", "local", "cache", "provider-test-coverage", "refresh-model-list", "agents", "swarm-prompt",
                    "subagent", "observe", "splitview", "merge-remote-release", "fast-release", "fast-macos-release", "remote-release",
                    "catchup", "back", "subagent-model", "autoreview", "autojudge", "judge", "log", "goals", "swarm", "loop",
@@ -94,6 +103,12 @@ fn long_help(name: const u8[:], out: u8[>..]&) -> bool {
     else if name == "btw" { out.append("/btw <question>\nAsk a side question without derailing the current session. The question and answer are not kept in history."); }
     else if name == "compact" { out.append("/compact\nForce context compaction now: summarizes the conversation into one exchange."); }
     else if name == "effort" { out.append("/effort\nShow/set reasoning effort. Not supported by this provider yet."); }
+    else if name == "export" { out.append("/export\nWrite this session as markdown to ./jgoose-<session>.md: user and assistant text, tool calls as collapsed details with input and output (thinking omitted).\n\n/export <path>\nWrite to <path> instead."); }
+    else if name == "undo" { out.append("/undo\nRestore the files changed in the most recent turn that changed files.\n\n/undo list\nList the checkpoints, newest first."); }
+    else if name == "cost" { out.append("/cost\nShow the session cost in USD, input/output tokens, and the last request's context use against the model's context window."); }
+    else if name == "fallback" { out.append("/fallback\nShow the fallback model.\n\n/fallback <model>[@provider]\nUse <model> when a request still fails after retries (saved in config.json).\n\n/fallback off\nDisable the fallback."); }
+    else if name == "mcp" { out.append("/mcp\nShow MCP servers (from mcp.json) and their tools."); }
+    else if name == "hooks" { out.append("/hooks\nShow configured PreToolUse/PostToolUse hooks."); }
     else if name == "fast" { out.append("/fast\nToggle fast mode. Not supported by this provider yet."); }
     else {
         for u in UNAVAILABLE { if u == name { out.append(str("/", name, "\nNot available in jgoose.")); return true; } }
@@ -181,13 +196,19 @@ fn bookmark_index(cfg: const jc::Config&, bms: Bm[>..]&) -> i64 {
 
 fn key_set(name: const u8[:]) -> bool { var k: u8[>..] = []; return ::env(name, k) && k.len > 0; }
 
-fn show_help(out: u8[>..]&) {
+fn show_help(cfg: const jc::Config&, out: u8[>..]&) {
     out.append("Commands (type /help <command> for details):\n");
     var i = 0;
     while i < NAMES.len {
         out.append("  /"); out.append(NAMES[i]);
         var w = 14 - NAMES[i].len; while w > 0 { out.push(32); w--; }
         out.append(SHORT[i]); out.push('\n'); i++;
+    }
+    var cl: u8[>..] = []; list_custom(cfg, cl);
+    if cl.len > 0 {
+        out.append("Custom commands (.jgoose/commands, .claude/commands, ~/.jcode-goose/commands):\n");
+        each_split(cl, '\n') { guard it.len > 0; let n, d, _h = split_once(it, '\t');
+            out.append(str("  ", n)); var w = 14 - n.len; while w > 0 { out.push(32); w--; } out.append(d); out.push('\n'); };
     }
     out.append("Not available in jgoose: ");
     var first = true;
@@ -417,8 +438,10 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
         var out: u8[>..] = [];
         if arg.len > 0 {
             let a = if arg[0] == '/' { arg[1 .. arg.len] } else { arg };
+            var cd: u8[>..] = []; var cb: u8[>..] = [];
+            if !is_builtin(a) && cmdx::find_cmd(cfg, a, cd, cb) { ui::info(str("/", a, " (custom)\n", cd, "\n\n", cb)); return NONE; }
             guard long_help(a, out) else { ui::error(str("unknown command: /", a)); return NONE; }
-        } else { show_help(out); }
+        } else { show_help(cfg, out); }
         ui::info(out); return NONE;
     }
     if cmd == "version" { ui::info(str("jgoose ", VERSION, " (Goose rebuild of jcode)")); return NONE; }
@@ -574,7 +597,46 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
         prompt.append(arg); return SIDE;
     }
     if cmd == "compact" { return compact(cfg, history, usage); }
+    if cmd == "export" {
+        var w: u8[>..] = [];
+        guard cmdx::export_file(cfg, history, arg, w) else { ui::error(str("cannot write ", w)); return NONE; }
+        ui::info(str("exported ", history.len, " messages to ", w)); return NONE;
+    }
+    if cmd == "undo" {
+        var out: u8[>..] = [];
+        if arg == "list" { undo::list(cfg, out); ui::info(if out.len > 0 { trim_end(out) } else { "no checkpoints" }); return NONE; }
+        guard arg.len == 0 else { ui::error("usage: /undo  or  /undo list"); return NONE; }
+        if undo::undo(cfg, out) { ui::info(trim_end(out)); } else { ui::error(trim_end(out)); }
+        return NONE;
+    }
+    if cmd == "cost" {
+        var c: u8[>..] = []; format_flt(c, usage.cost_usd, 4);
+        let win = pricing::context_window(cfg);
+        var ctx: u8[>..] = [];
+        if usage.last_input_tokens > 0 && win > 0 { ctx.append(str(usage.last_input_tokens, " / ", win, " tokens (", usage.last_input_tokens * 100 / win, "%)")); }
+        else if usage.last_input_tokens > 0 { ctx.append(str(usage.last_input_tokens, " tokens (context window unknown)")); }
+        else { ctx.append("no request yet"); }
+        ui::info(str("cost:    $", c, "\ntokens:  ", usage.input_tokens, " in, ", usage.output_tokens, " out\ncontext: ", ctx, "\nmodel:   ", cfg.model));
+        return NONE;
+    }
+    if cmd == "fallback" {
+        if arg.len == 0 { ui::info(str("fallback model: ", if cfg.fallback_model.len > 0 { cfg.fallback_model[..] } else { "(none)" })); return NONE; }
+        guard arg.len <= 128 else { ui::error("model name too long"); return NONE; }
+        cfg.fallback_model.clear();
+        if arg != "off" && arg != "none" { cfg.fallback_model.append(arg); }
+        let saved = config::save_fallback(cfg);
+        ui::info(str(if cfg.fallback_model.len > 0 { str("fallback model: ", cfg.fallback_model) } else { str("fallback disabled") }, if saved { " (saved)" } else { " (could not save config.json)" }));
+        return NONE;
+    }
+    if cmd == "mcp" { var out: u8[>..] = []; mcp::status(out); ui::info(trim_end(out)); return NONE; }
+    if cmd == "hooks" { var out: u8[>..] = []; hooks::status(cfg, out); ui::info(trim_end(out)); return NONE; }
     if cmd == "effort" || cmd == "fast" { ui::info(str("/", cmd, " is not supported by this provider yet")); return NONE; }
+    block {
+        var cd: u8[>..] = []; var cb: u8[>..] = [];
+        guard cmdx::find_cmd(cfg, cmd, cd, cb) else { break; }
+        cmdx::substitute(cb, arg, prompt);
+        return SEND;
+    }
     for u in UNAVAILABLE { if u == cmd { ui::error(str("/", cmd, " is not available in jgoose")); return NONE; } }
     ui::error(str("unknown command: ", t, " (try /help)"));
     return NONE;
@@ -584,4 +646,13 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
 fn list(out: u8[>..]&) {
     var i = 0;
     while i < NAMES.len { out.push('/'); out.append(NAMES[i]); out.push('\t'); out.append(SHORT[i]); out.push('\n'); i++; }
+}
+
+fn is_builtin(name: const u8[:]) -> bool { for n in NAMES { if n == name { return true; } } return name == "q" || name == "?"; }
+
+// Appends "/name\tdescription\n" for every custom command whose name is not a built-in, for TUI autocomplete.
+fn list_custom(cfg: const jc::Config&, out: u8[>..]&) {
+    var cl: u8[>..] = []; cmdx::list(cfg, cl);
+    each_split(cl, '\n') { guard it.len > 0; let n, d, _h = split_once(it, '\t'); guard !is_builtin(n);
+        out.append(str("/", n, "\t", d, " (custom)\n")); };
 }

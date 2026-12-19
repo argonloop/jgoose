@@ -4,6 +4,7 @@ namespace tv;
 import std;
 import os;
 import src.sys;
+import src.types;
 import src.markdown;
 import src.diff;
 import src.tui_files;
@@ -47,7 +48,9 @@ var vo: i64[>..];         // start offset of each visual line in vl
 var mode: u8 = 0;         // jc::MODE_* mirror (0 normal, 1 accept edits, 2 plan)
 var ctx_tokens: i64 = 0;  // estimated context size
 var tok_in: i64 = 0;      // usage at turn start
-var tok_out: i64 = 0;
+var tok_out: i64 = 0;     // session output tokens at turn start
+var live = jc::Usage { 0, 0 };   // usage the running turn updates (spinner + footer read it)
+var ctx_win: i64 = 0;     // model context window (pricing), 0 unknown
 var turn_t0: f64 = 0.0;
 var stream_bytes: i64 = 0;
 var todo: u8[>..];        // tools::list_todos output, shown as a pinned strip
@@ -571,7 +574,7 @@ fn draw() {
         let secs = (t - turn_t0) as i64;
         let verb = VERBS[((turn_t0 * 7.0) as i64 + secs / 4) % VERBS.len];
         f.append(str("\x1b[38;5;214m", frames[spin % 6], " ", verb, "…\x1b[0;2m (", secs, "s · ↑ ",
-            kfmt(tok_in), " ↓ ", kfmt(tok_out + stream_bytes / 4), " tokens · esc to interrupt)\x1b[0m"));
+            kfmt(if live.last_input_tokens > 0 { live.last_input_tokens } else { tok_in }), " ↓ ", kfmt(max(live.output_tokens - tok_out, stream_bytes / 4)), " tokens · esc to interrupt)\x1b[0m"));
     } else if scroll > 0 {
         f.append(str("\x1b[2m  ↑ scrolled ", scroll, " lines · PgDn to return\x1b[0m"));
     }
@@ -641,12 +644,14 @@ fn draw() {
     var ft: u8[>..] = [];
     ft.append("  "); mode_badge(ft);
     ft.append("\x1b[2m (shift+tab to cycle)\x1b[0m");
-    let pct = ctx_tokens * 100 / 200000;
+    let win = if ctx_win > 0 { ctx_win } else { 200000 };
+    let pct = if live.last_input_tokens > 0 && ctx_win > 0 { live.last_input_tokens * 100 / ctx_win } else { ctx_tokens * 100 / win };
     let pc = if pct >= 80 { "\x1b[31m" } else if pct >= 50 { "\x1b[33m" } else { "\x1b[2m" };
     var right: u8[>..] = [];
     if note.len > 0 { right.append("\x1b[33m"); right.append(note); right.append("\x1b[0m"); }
     else {
         right.append(pc); right.append(str("◔ ", pct, "% ctx")); right.append("\x1b[0;2m · ");
+        if live.cost_usd > 0.0 { var c: u8[>..] = []; format_flt(c, live.cost_usd, 3); right.append(str("$", c, " · ")); }
         right.append(if busy { "esc interrupt" } else if file_popup() { "tab insert file" } else { "? / for commands · ctrl+r history" });
         right.append(RESET);
     }

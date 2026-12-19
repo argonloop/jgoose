@@ -6,7 +6,7 @@ import json;
 import src.types;
 import src.sys;
 
-struct Args { resume: u8[..64], list_sessions: bool, help: bool, version: bool, plain: bool, prompt: u8[>..] }
+struct Args { resume: u8[..64], list_sessions: bool, help: bool, version: bool, plain: bool, print: bool = false, json: bool = false, prompt: u8[>..] }
 fn new_args() -> Args { return Args { resume: [], list_sessions: false, help: false, version: false, plain: false, prompt: [] }; }
 fn new_config() -> jc::Config { return jc::Config { provider: [], model: [], api_key: [], base_url: [], max_tokens: 8192, cwd: [], home: [], session_id: [], auto_approve: false, mode: 0, verbose: false }; }
 
@@ -44,7 +44,7 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
     var i = 1;
     while i < argv.len {
         let a = argv[i];
-        let need = a == "--provider" || a == "--model" || a == "--resume";
+        let need = a == "--provider" || a == "--model" || a == "--resume" || a == "-p";
         if need && i + 1 >= argv.len { err.append(str("missing value for ", a)); return false; }
         if a == "--provider" { flag_provider.append(argv[i + 1]); i += 2; }
         else if a == "--model" { flag_model.append(argv[i + 1]); i += 2; }
@@ -52,6 +52,10 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
             guard argv[i + 1].len <= 64 else { err.append("session id too long"); return false; }
             args.resume.append(argv[i + 1]); i += 2;
         }
+        else if a == "-p" { args.print = true; if p.len > 0 { p.push(' '); } p.append(argv[i + 1]); i += 2; }
+        else if a == "--print" { args.print = true; i++; }
+        else if a == "--json" { args.json = true; i++; }
+        else if a == "-" { if p.len > 0 { p.push(' '); } p.append("-"); i++; }
         else if a == "--sessions" { args.list_sessions = true; i++; }
         else if a == "--yes" || a == "-y" { cfg.auto_approve = true; i++; }
         else if a == "--plain" { args.plain = true; i++; }
@@ -62,11 +66,16 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
         else if a.len > 1 && a[0] == '-' { err.append(str("unknown flag: ", a)); return false; }
         else { if p.len > 0 { p.push(' '); } p.append(a); i++; }
     }
+    if p == "-" { p.clear(); ::read_stdin(p); }
     args.prompt.append(p);
+    if args.print || args.json { cfg.headless = true; }
+    // --model id@provider
+    let at = find(flag_model, "@");
+    if at > 0 && flag_provider.len == 0 { flag_provider.append(flag_model[at + 1 ..]); flag_model.resize(at); }
 
     // config file
     var file_provider: u8[>..] = []; var file_model: u8[>..] = []; var file_url: u8[>..] = [];
-    var file_max: i64 = 0;
+    var file_max: i64 = 0; var file_fb: u8[>..] = [];
     var text: u8[>..] = [];
     if ::read_file(str(home, "/config.json"), text) {
         var r = json::reader(text);
@@ -76,6 +85,7 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
             else if key == "model" { file_model.append(json::read_string(r, scratch)); }
             else if key == "base_url" { file_url.append(json::read_string(r, scratch)); }
             else if key == "max_tokens" { file_max = json::read_int(r); }
+            else if key == "fallback_model" { file_fb.append(json::read_string(r, scratch)); }
             else { json::skip(r); }
         };
         if !json::finish(r) { err.append(str("config.json: ", json::message(r))); return false; }
@@ -106,6 +116,7 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
     if file_applies && file_model.len > 0 { cfg.model.clear(); cfg.model.append(file_model); }
     if file_applies && file_url.len > 0 { cfg.base_url.clear(); cfg.base_url.append(file_url); }
     if file_max > 0 { cfg.max_tokens = file_max; }
+    if file_fb.len > 0 && file_fb.len <= 128 { cfg.fallback_model.clear(); cfg.fallback_model.append(file_fb); }
 
     var em: u8[>..] = []; var eu: u8[>..] = [];
     if ::env("JCODE_MODEL", em) && em.len > 0 { cfg.model.clear(); cfg.model.append(em); }
@@ -126,12 +137,15 @@ fn usage() {
     print("  --model M      model name");
     print("  --resume ID    continue a saved session");
     print("  --sessions     list saved sessions");
+    print("  -p PROMPT      headless: print only the final answer (PROMPT '-' reads stdin)");
+    print("  --print        headless with the positional prompt");
+    print("  --json         headless, print one JSON object {result, session, model, usage, cost_usd, is_error}");
     print("  --yes, -y      run tools without asking");
     print("  --verbose, -v  verbose output");
     print("  --help, -h     this help");
     print("  --version, -V  print version");
     print("env: ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY JCODE_PROVIDER JCODE_MODEL JCODE_BASE_URL JCODE_HOME");
-    print("config: ~/.jcode-goose/config.json {provider, model, base_url, max_tokens}");
+    print("config: ~/.jcode-goose/config.json {provider, model, base_url, max_tokens, fallback_model}");
 }
 
 // User-facing provider name: OpenRouter runs on the OpenAI-compatible client, so derive it from the URL.
@@ -160,6 +174,36 @@ fn save_default(cfg: const jc::Config&) -> bool {
     out.append(",\n  "); json::format_key(out, "model"); json::format_string(out, cfg.model);
     if cfg.base_url != def.base_url { out.append(",\n  "); json::format_key(out, "base_url"); json::format_string(out, cfg.base_url); }
     if max_tok > 0 { out.append(",\n  "); json::format_key(out, "max_tokens"); json::format_int(out, max_tok); }
+    if cfg.fallback_model.len > 0 { out.append(",\n  "); json::format_key(out, "fallback_model"); json::format_string(out, cfg.fallback_model); }
+    out.append("\n}\n");
+    return ::write_file_atomic(path, out);
+}
+
+// Writes cfg.fallback_model into <home>/config.json as "fallback_model" (removed when empty),
+// keeping the file's provider, model, base_url and max_tokens.
+fn save_fallback(cfg: const jc::Config&) -> bool {
+    let path = str(cfg.home, "/config.json");
+    var prov: u8[>..] = []; var model: u8[>..] = []; var url: u8[>..] = [];
+    var max_tok: i64 = 0;
+    var text: u8[>..] = [];
+    if ::read_file(path, text) {
+        var r = json::reader(text);
+        var scratch: u8[>..] = [];
+        json::each_member(r) { key =>
+            if key == "provider" { prov.append(json::read_string(r, scratch)); }
+            else if key == "model" { model.append(json::read_string(r, scratch)); }
+            else if key == "base_url" { url.append(json::read_string(r, scratch)); }
+            else if key == "max_tokens" { max_tok = json::read_int(r); }
+            else { json::skip(r); }
+        };
+    }
+    var out: u8[>..] = []; out.push('{');
+    var first = true;
+    if prov.len > 0 { out.append("\n  "); json::format_key(out, "provider"); json::format_string(out, prov); first = false; }
+    if model.len > 0 { if !first { out.push(','); } out.append("\n  "); json::format_key(out, "model"); json::format_string(out, model); first = false; }
+    if url.len > 0 { if !first { out.push(','); } out.append("\n  "); json::format_key(out, "base_url"); json::format_string(out, url); first = false; }
+    if max_tok > 0 { if !first { out.push(','); } out.append("\n  "); json::format_key(out, "max_tokens"); json::format_int(out, max_tok); first = false; }
+    if cfg.fallback_model.len > 0 { if !first { out.push(','); } out.append("\n  "); json::format_key(out, "fallback_model"); json::format_string(out, cfg.fallback_model); }
     out.append("\n}\n");
     return ::write_file_atomic(path, out);
 }

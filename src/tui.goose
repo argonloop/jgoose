@@ -12,9 +12,10 @@ import src.tools;
 import src.session;
 import src.commands;
 import src.tui_view;
+import src.tui_attach;
+import src.pricing;
 
 let VERSION = "0.2.0";
-let MAX_ATTACH: i64 = 100000;
 
 var hist: u8[>..];        // sent inputs, each followed by 0x00
 var hist_idx: i64 = -1;   // entry being shown while browsing, -1 = draft
@@ -39,6 +40,8 @@ fn update_status(cfg: const jc::Config&, history: const jc::Msg[:], usage: const
     tv::ctx_tokens = bytes / 4 + 3000;
     tv::model_label.clear(); tv::model_label.append(str(config::provider_label(cfg), " · ", cfg.model));
     tv::mode = cfg.mode;
+    tv::ctx_win = pricing::context_window(cfg);
+    if !tv::busy { tv::live = usage; }
     tv::todo.clear(); tools::todo_lines(tv::todo);
     var cwd: u8[>..] = []; short_cwd(cfg, cwd);
     tv::set_header(str("jgoose ", VERSION, " · ", config::provider_label(cfg), " · ", cfg.model, " · ", cfg.session_id,
@@ -72,6 +75,7 @@ fn render_history(history: const jc::Msg[:]) {
             }
             else if b.kind == jc::TEXT { tv::add(tv::K_TEXT, b.text); }
             else if b.kind == jc::THINKING { tv::add(tv::K_THINK, b.text); }
+            else if b.kind == jc::IMAGE { tv::add(tv::K_INFO, str("  [image: ", b.id, "]")); }
             else if b.kind == jc::TOOL_USE { ui::tool_start(b.name, b.text); }
             else if b.kind == jc::TOOL_RESULT { ui::tool_end(b.name, b.text, b.is_error); }
         }
@@ -116,49 +120,19 @@ fn hist_search() {
     var e: u8[>..] = []; hist_get(n - 1 - r, e); tv::set_input(e);
 }
 
-// ---------- @file attachments ----------
-
-// Appends a <file> block for every @path in text that names an existing file.
-fn attach_files(cfg: const jc::Config&, text: const u8[:], out: u8[>..]&) {
-    var seen: u8[>..] = [];
-    var i = 0;
-    while i < text.len {
-        let at_start = i == 0 || text[i - 1] == ' ' || text[i - 1] == '\n';
-        if text[i] == '@' && at_start {
-            var j = i + 1;
-            while j < text.len && text[j] != ' ' && text[j] != '\n' { j++; }
-            var p = text[i + 1..j];
-            while p.len > 0 && (p[p.len - 1] == ',' || p[p.len - 1] == '.' || p[p.len - 1] == ')') { p = p[..p.len - 1]; }
-            if p.len > 0 && find(seen, str("\n", p, "\n")) < 0 {
-                var full: u8[>..] = [];
-                if p[0] == '/' { full.append(p); } else { full.append(cfg.cwd); full.push('/'); full.append(p); }
-                var body: u8[>..] = [];
-                if ::file_exists(full) && ::read_file(full, body) {
-                    seen.append(str("\n", p, "\n"));
-                    var trunc = false;
-                    if body.len > MAX_ATTACH { body.resize(MAX_ATTACH); trunc = true; }
-                    out.append(str("\n\n<file path=\"", p, "\">\n", body));
-                    if trunc { out.append("\n... (truncated at 100KB)"); }
-                    out.append("\n</file>");
-                }
-            }
-            i = j; continue;
-        }
-        i++;
-    }
-}
-
 // ---------- turns ----------
 
 // One agent turn on `text`. keep=false (/btw) drops the exchange afterwards.
-fn turn(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, text: const u8[:], shown: const u8[:], keep: bool, echo: bool) {
+fn turn(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, msg: const jc::Msg&, shown: const u8[:], keep: bool, echo: bool) {
     if echo { tv::add(tv::K_USER, shown); }
     let n0 = history.len;
-    history.push(user_msg(text));
+    history.push(copy(msg));
     update_status(cfg, history, usage);
-    tv::tok_in = tv::ctx_tokens; tv::tok_out = 0; tv::stream_bytes = 0; tv::turn_t0 = ::clock();
+    tv::tok_in = tv::ctx_tokens; tv::tok_out = usage.output_tokens; tv::stream_bytes = 0; tv::turn_t0 = ::clock();
+    tv::live = usage;
     tv::busy = true; tv::scroll = 0; tv::draw();
-    agent::run_turn(cfg, history, usage);
+    agent::run_turn(cfg, history, tv::live);
+    usage = tv::live;
     tv::busy = false;
     cfg.mode = tv::mode;   // Shift+Tab pressed during the turn
     if keep { session::save(cfg, history); return; }
@@ -204,7 +178,7 @@ fn resume_picker(cfg: jc::Config&, history: jc::Msg[>..]&) {
 
 // Runs the interactive window until the user quits. Saves the session after each turn.
 fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
-    var cl: u8[>..] = []; commands::list(cl); tv::set_cmds(cl);
+    var cl: u8[>..] = []; commands::list(cl); commands::list_custom(cfg, cl); tv::set_cmds(cl);
     tv::files_root.clear(); tv::files_root.append(cfg.cwd);
     hist_path.clear(); hist_path.append(cfg.home); hist_path.append("/history");
     hist.clear(); ::read_file(hist_path, hist);
@@ -241,6 +215,11 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
             tv::edit_key(tv::KEY_DEL); continue;
         }
         if k == 18 && !tv::pasting { hist_search(); continue; }
+        if k == 22 && !tv::pasting {   // Ctrl+V: image from the clipboard
+            let tag = att::paste_clipboard(cfg);
+            if tag.len > 0 { tv::insert_str(tag); } else { tv::note.clear(); tv::note.append("no image on the clipboard"); }
+            continue;
+        }
         if k == tv::KEY_ESC { if has_pop { if tv::file_popup() { tv::insert(' '); } else { tv::clear_input(); } } tv::scroll = 0; continue; }
         if k == 9 && !tv::pasting { if has_pop { tv::accept_popup(); } continue; }
         if k == tv::KEY_SHIFT_TAB { tv::cycle_mode(); cfg.mode = tv::mode; continue; }
@@ -269,14 +248,18 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
                 if act == commands::QUIT { break; }
                 if act == commands::CLEAR_VIEW { tv::clear_transcript(); }
                 if act == commands::RELOAD_VIEW { render_history(history); }
-                if act == commands::SEND { turn(cfg, history, usage, p, p, true, false); }
-                if act == commands::SIDE { turn(cfg, history, usage, p, p, false, false); }
+                if act == commands::SEND { let um = user_msg(p); turn(cfg, history, usage, um, p, true, false); }
+                if act == commands::SIDE { let um = user_msg(p); turn(cfg, history, usage, um, p, false, false); }
             } else {
                 var p: u8[>..] = [];
                 tv::add(tv::K_USER, shown); tv::draw();
                 if agent::preprocess(cfg, text, p) == 1 { continue; }
-                attach_files(cfg, shown, p);
-                turn(cfg, history, usage, p, shown, true, false);
+                var notes: u8[>..] = [];
+                let msg = att::build(cfg, p, notes);
+                if notes.len > 0 { ui::error(trim_end(notes)); }
+                var nimg = 0; for b in msg.blocks { if b.kind == jc::IMAGE { nimg++; } }
+                if nimg > 0 { ui::info(str("  attached ", nimg, " image", if nimg > 1 { "s" } else { "" })); }
+                turn(cfg, history, usage, msg, shown, true, false);
             }
             continue;
         }

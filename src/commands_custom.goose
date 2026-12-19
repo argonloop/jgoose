@@ -1,0 +1,140 @@
+// Custom slash commands (markdown prompt files) and /export. OWNER: slash-commands lane.
+namespace cmdx;
+import std;
+import os;
+import src.types;
+import src.ui;
+
+// Search order: project dirs first, then global; the first file found for a name wins.
+fn dirs(cfg: const jc::Config&, out: u8[>..]&) {
+    out.append(str(cfg.cwd, "/.jgoose/commands\n", cfg.cwd, "/.claude/commands\n", cfg.home, "/commands\n"));
+}
+
+// Splits an optional "---\n...\n---" frontmatter off text. desc gets "description:"; body gets the rest.
+fn parse(text: const u8[:], desc: u8[>..]&, body: u8[>..]&) {
+    var rest = text[..];
+    if starts_with(text, "---\n") || starts_with(text, "---\r\n") {
+        let a = find(text, "\n") + 1;
+        let e = find(text[a..], "\n---");
+        if e >= 0 {
+            each_split(text[a .. a + e], '\n') {
+                let k, v, has = split_once(it, ':');
+                if has && trim(k) == "description" && desc.len == 0 {
+                    var d = trim(v);
+                    if d.len >= 2 && (d[0] == '"' || d[0] == '\'') && d[d.len - 1] == d[0] { d = d[1 .. d.len - 1]; }
+                    desc.append(d);
+                }
+            };
+            var s = a + e + 4;
+            while s < text.len && text[s] != '\n' { s++; }
+            rest = text[min(s + 1, text.len) ..];
+        }
+    }
+    body.append(trim(rest));
+    if desc.len == 0 {
+        var done = false;
+        each_split(body, '\n') { let t = trim(it); if !done && t.len > 0 { ui::oneline(desc, t, 60); done = true; } };
+    }
+}
+
+// Valid command name: letters, digits, '-', '_', ':'.
+fn valid(n: const u8[:]) -> bool {
+    guard n.len > 0 else { return false; }
+    for c in n { guard (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == ':' else { return false; } }
+    return true;
+}
+
+// Appends "name\tdescription\n" for every custom command (first definition wins).
+fn list(cfg: const jc::Config&, out: u8[>..]&) {
+    var seen: u8[>..] = []; seen.push('\n');
+    var ds: u8[>..] = []; dirs(cfg, ds);
+    each_split(ds, '\n') { guard it.len > 0; let d = it;
+        var names: u8[>..] = [];
+        guard ::list_dir(d, names);
+        each_split(names, '\n') {
+            guard it.len > 3 && ends_with(it, ".md");
+            let n = it[.. it.len - 3];
+            guard valid(n) && find(seen, str("\n", n, "\n")) < 0;
+            seen.append(n); seen.push('\n');
+            var text: u8[>..] = []; ::read_file(str(d, "/", it), text);
+            var desc: u8[>..] = []; var body: u8[>..] = []; parse(text, desc, body);
+            out.append(str(n, "\t", desc, "\n"));
+        };
+    };
+}
+
+// Looks up a custom command; fills body and desc. False if none.
+fn find_cmd(cfg: const jc::Config&, name: const u8[:], desc: u8[>..]&, body: u8[>..]&) -> bool {
+    guard valid(name) else { return false; }
+    var ds: u8[>..] = []; dirs(cfg, ds);
+    var found = false;
+    each_split(ds, '\n') {
+        guard !found && it.len > 0;
+        var text: u8[>..] = [];
+        if ::read_file(str(it, "/", name, ".md"), text) { parse(text, desc, body); found = true; }
+    };
+    return found;
+}
+
+// Replaces $ARGUMENTS with args and $1..$9 with the whitespace-separated words of args.
+fn substitute(body: const u8[:], args: const u8[:], out: u8[>..]&) {
+    var words: u8[>..] = [];   // each word followed by '\n'
+    each_split(args, ' ') { let t = trim(it); if t.len > 0 { words.append(t); words.push('\n'); } };
+    var i = 0;
+    while i < body.len {
+        if starts_with(body[i..], "$ARGUMENTS") { out.append(args); i += 10; continue; }
+        if body[i] == '$' && i + 1 < body.len && body[i + 1] >= '1' && body[i + 1] <= '9' {
+            let k = (body[i + 1] - '0') as i64;
+            var j = 1;
+            each_split(words, '\n') { if j == k && it.len > 0 { out.append(it); } j++; };
+            i += 2; continue;
+        }
+        out.push(body[i]); i++;
+    }
+}
+
+// ---------- /export ----------
+
+fn fence(out: u8[>..]&, lang: const u8[:], body: const u8[:]) {
+    let f = if find(body, "```") >= 0 { "~~~~" } else { "```" };
+    out.append(str(f, lang, "\n", trim_end(body), "\n", f, "\n"));
+}
+
+// Session as markdown: user/assistant text, tool calls as collapsed <details> with input and output.
+fn export_md(cfg: const jc::Config&, history: const jc::Msg[:], out: u8[>..]&) {
+    out.append(str("# jgoose session ", cfg.session_id, "\n\nmodel: `", cfg.model, "`\n"));
+    var last_role: i64 = -1;
+    for m in history {
+        var has_text = false;
+        for b in m.blocks { if b.kind == jc::TEXT || b.kind == jc::IMAGE || (b.kind == jc::TOOL_USE) { has_text = true; } }
+        guard has_text;
+        if m.role != last_role {
+            out.append(if m.role == jc::USER { "\n## User\n\n" } else { "\n## Assistant\n\n" });
+            last_role = m.role;
+        }
+        for b in m.blocks {
+            if b.kind == jc::TEXT && b.text.len > 0 { out.append(trim_end(b.text)); out.append("\n\n"); }
+            else if b.kind == jc::IMAGE { out.append(str("*[image: ", b.id, "]*\n\n")); }
+            else if b.kind == jc::TOOL_USE {
+                var s: u8[>..] = []; ui::summarize(s, b.text);
+                var res: u8[>..] = []; var err = false; var got = false;
+                for m2 in history { for r in m2.blocks { if !got && r.kind == jc::TOOL_RESULT && r.id == b.id { res.append(r.text); err = r.is_error; got = true; } } }
+                out.append(str("<details>\n<summary>", if err { "✗ " } else { "" }, b.name, ": ", s, "</summary>\n\n**Input**\n\n"));
+                fence(out, "json", b.text);
+                out.append(if err { "\n**Error**\n\n" } else { "\n**Output**\n\n" });
+                fence(out, "", if got { res[..] } else { "(no result)" });
+                out.append("\n</details>\n\n");
+            }
+        }
+    }
+}
+
+// Writes the export; path "" means ./jgoose-<session>.md. Appends the written path to `written`.
+fn export_file(cfg: const jc::Config&, history: const jc::Msg[:], path: const u8[:], written: u8[>..]&) -> bool {
+    if path.len == 0 { written.append(str(cfg.cwd, "/jgoose-", cfg.session_id, ".md")); }
+    else if path[0] == '/' { written.append(path); }
+    else if path[0] == '~' { var h: u8[>..] = []; ::env("HOME", h); written.append(str(h, path[1..])); }
+    else { written.append(str(cfg.cwd, "/", path)); }
+    var md: u8[>..] = []; export_md(cfg, history, md);
+    return ::write_file(written, md);
+}

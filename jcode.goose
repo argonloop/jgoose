@@ -9,6 +9,9 @@ import src.session;
 import src.agent;
 import src.commands;
 import src.tui;
+import src.tui_attach;
+import src.mcp;
+import json;
 
 let VERSION = "0.2.0";
 
@@ -35,16 +38,45 @@ fn main() {
         var id: u8[>..] = []; session::new_id(id); cfg.session_id.clear(); cfg.session_id.append(id);
     }
     var usage = jc::Usage { 0, 0 };
-    if args.prompt.len > 0 {
-        history.push(user_msg(args.prompt));
+    ui::headless = cfg.headless;
+    mcp::start(cfg);
+    if cfg.headless || args.prompt.len > 0 {
+        guard args.prompt.len > 0 else { ui::error("no prompt (use -p \"task\" or -p - to read stdin)"); mcp::stop(); exit(2); }
+        var notes: u8[>..] = [];
+        history.push(att::build(cfg, args.prompt, notes));
+        if notes.len > 0 { ui::error(trim_end(notes)); }
+        let n0 = history.len;
         let ok = agent::run_turn(cfg, history, usage);
         session::save(cfg, history);
-        print("");
+        mcp::stop();
+        if !cfg.headless { print(""); exit(if ok { 0 } else { 1 }); }
+        // final assistant text: text blocks of the last assistant message
+        var result: u8[>..] = [];
+        var idx = 0;
+        for m in history { idx++; guard idx > n0 && m.role == jc::ASSISTANT;
+            var t: u8[>..] = [];
+            for b in m.blocks { if b.kind == jc::TEXT { t.append(b.text); } }
+            if t.len > 0 { result.clear(); result.append(t); } }
+        if args.json {
+            var o: u8[>..] = [];
+            o.push('{'); json::format_key(o, "result"); json::format_string(o, result);
+            o.push(','); json::format_key(o, "session"); json::format_string(o, cfg.session_id);
+            o.push(','); json::format_key(o, "model"); json::format_string(o, cfg.model);
+            o.push(','); json::format_key(o, "usage"); o.push('{');
+            json::format_key(o, "input_tokens"); json::format_int(o, usage.input_tokens); o.push(',');
+            json::format_key(o, "output_tokens"); json::format_int(o, usage.output_tokens); o.push('}');
+            o.push(','); json::format_key(o, "cost_usd"); format_flt(o, usage.cost_usd, 6);
+            o.push(','); json::format_key(o, "is_error"); json::format_bool(o, !ok);
+            o.append("}\n");
+            ::write_stdout(o);
+        } else if result.len > 0 { ::write_stdout(trim_end(result)); ::write_stdout("\n"); }
+        ::flush_stdout();
         exit(if ok { 0 } else { 1 });
     }
     if sys::isatty(0) != 0 && sys::isatty(1) != 0 && !args.plain {
         tui::run(cfg, history, usage);
         session::save(cfg, history);
+        mcp::stop();
         return;
     }
     ui::info(str("jgoose ", VERSION, " | ", config::provider_label(cfg), " · ", cfg.model, " | session ", cfg.session_id, " | /help, /quit"));
@@ -57,9 +89,15 @@ fn main() {
             let act = commands::dispatch(cfg, history, usage, line, p);
             if act == commands::QUIT { break; }
             guard act == commands::SEND || act == commands::SIDE else { continue; }
-        } else if agent::preprocess(cfg, line, p) == 1 { continue; }
-        history.push(user_msg(p));
+            history.push(user_msg(p));
+        } else {
+            if agent::preprocess(cfg, line, p) == 1 { continue; }
+            var notes: u8[>..] = [];
+            history.push(att::build(cfg, p, notes));
+            if notes.len > 0 { ui::error(trim_end(notes)); }
+        }
         agent::run_turn(cfg, history, usage);
         session::save(cfg, history);
     }
+    mcp::stop();
 }

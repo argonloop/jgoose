@@ -6,7 +6,11 @@ import src.sys;
 import src.tui_view;
 import src.tools;
 
-fn color_out() -> bool { return sys::isatty(1) != 0; }
+// Headless (-p): the final answer alone goes to stdout (printed by the caller); streamed text is
+// suppressed, tool rows and info go to stderr, and interactive questions are denied.
+var headless = false;
+fn color_out() -> bool { return !headless && sys::isatty(1) != 0; }
+fn w(s: const u8[:]) { if headless { ::write_stderr(s); } else { ::write_stdout(s); } }
 fn color_err() -> bool { return sys::isatty(2) != 0; }
 fn esc(code: const u8[:]) { if color_out() { ::write_stdout(code); } }
 
@@ -45,10 +49,12 @@ fn summarize(out: u8[>..]&, input_json: const u8[:]) {
 var in_thinking = false;   // plain mode: break the line when reasoning ends
 fn stream_text(s: const u8[:]) {
     if tv::active { tv::append(tv::K_TEXT, s); tv::draw_soon(); return; }
+    if headless { return; }
     if in_thinking { in_thinking = false; ::write_stdout("\n\n"); }
     ::write_stdout(s); ::flush_stdout(); }   // assistant text delta
 fn stream_thinking(s: const u8[:]) {
     if tv::active { tv::append(tv::K_THINK, s); tv::draw_soon(); return; }
+    if headless { return; }
     if !in_thinking { in_thinking = true; esc(DIM); ::write_stdout("thinking: "); esc(RESET); }
     esc(ITAL); ::write_stdout(s); esc(RESET); ::flush_stdout(); }
 
@@ -57,6 +63,7 @@ fn tool_start(name: const u8[:], input_json: const u8[:]) {
     summarize(l, input_json);
     if tv::active { tv::add(tv::K_RUN, str(name, "\x1f", l)); tv::draw(); return; }
     in_thinking = false;
+    if headless { w(str("> ", name, " ", l, "\n")); return; }
     ::write_stdout("\n"); esc(DIM); ::write_stdout(str("> ", name, " ", l)); esc(RESET); ::write_stdout("\n"); ::flush_stdout();
 }
 
@@ -76,14 +83,15 @@ fn tool_end(name: const u8[:], output: const u8[:], is_error: bool) {
         tv::add(tv::K_PREV, trim_end(t)); tv::draw(); return;
     }
     if is_error { esc(RED); } else { esc(DIM); }
-    ::write_stdout(prev);
-    if total > lines + 1 { ::write_stdout(str("  ... (", total, " lines, ", output.len, " bytes)\n")); }
-    if is_error && output.len == 0 { ::write_stdout(str("  ", name, " failed\n")); }
+    w(prev);
+    if total > lines + 1 { w(str("  ... (", total, " lines, ", output.len, " bytes)\n")); }
+    if is_error && output.len == 0 { w(str("  ", name, " failed\n")); }
     esc(RESET); ::flush_stdout();
 }
 
 fn info(s: const u8[:]) {
     if tv::active { tv::add(tv::K_INFO, s); tv::draw(); return; }
+    if headless { w(s); w("\n"); return; }
     esc(CYAN); ::write_stdout(s); esc(RESET); ::write_stdout("\n"); ::flush_stdout(); }
 fn error(s: const u8[:]) {
     if tv::active { tv::add(tv::K_ERR, s); tv::draw(); return; }
@@ -95,6 +103,7 @@ fn error(s: const u8[:]) {
 // Ask yes/no on the terminal. Returns true for yes.
 fn confirm(q: const u8[:]) -> bool {
     if tv::active { return tv::pick(q, "Yes\nNo", '\n', false, true) == 0; }
+    if headless { w(str(q, " -> denied (headless; pass --yes to allow)\n")); return false; }
     esc(BOLD); ::write_stdout(q); ::write_stdout(" [y/N] "); esc(RESET); ::flush_stdout();
     var l: u8[>..] = []; guard ::read_line(l) else { return false; }
     let t = trim(l);
@@ -119,6 +128,7 @@ fn choose(q: const u8[:], options: const u8[:]) -> i64 {
         tv::add(tv::K_INFO, str("  ", q, " → ", if r < 0 { "cancelled" } else { label[..] })); tv::draw();
         return r;
     }
+    if headless { w(str(q, " -> denied (headless; pass --yes to allow)\n")); return -1; }
     ::write_stdout(q); ::write_stdout("\n");
     var i = 0;
     each_split(options, '\n') { i++; ::write_stdout(str("  ", i, ") ", it, "\n")); };

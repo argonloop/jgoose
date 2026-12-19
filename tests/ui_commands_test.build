@@ -1,0 +1,5 @@
+// Test build for O11/O12/O8 (export, custom commands, fallback config). Run with JCODE_HOME set to a temp dir.
+c_headers = ["../native/shim.h"];
+c_sources = ["../native/anchor.c"];
+c_libs = ["curl"];
+output = "ui_commands_test";

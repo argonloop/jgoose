@@ -217,7 +217,22 @@ static int32_t jc_isatty(int32_t fd) { return isatty(fd); }
 static struct termios jc_saved_termios;
 static int jc_raw_on = 0;
 /* enable=1: raw mode (no echo, no canonical, no signals, no flow control); 0: restore. */
+static void jc_term_restore_hard(void) {
+    if (!jc_raw_on) return;
+    static const char seq[] = "\x1b[?2004l\x1b[0m\x1b[?25h\x1b[?1049l";
+    ssize_t w = write(1, seq, sizeof seq - 1); (void)w;
+    tcsetattr(0, TCSANOW, &jc_saved_termios);
+    jc_raw_on = 0;
+}
+static void jc_term_signal(int sig) { jc_term_restore_hard(); signal(sig, SIG_DFL); raise(sig); }
 static int32_t jc_term_raw(int32_t enable) {
+    static int hooks = 0;
+    if (enable && !hooks) {
+        hooks = 1;
+        atexit(jc_term_restore_hard);
+        signal(SIGTERM, jc_term_signal); signal(SIGHUP, jc_term_signal);
+        signal(SIGABRT, jc_term_signal); signal(SIGSEGV, jc_term_signal);
+    }
     if (enable && !jc_raw_on) {
         if (tcgetattr(0, &jc_saved_termios) != 0) return 0;
         struct termios t = jc_saved_termios;
@@ -226,10 +241,10 @@ static int32_t jc_term_raw(int32_t enable) {
         t.c_cflag |= CS8;
         t.c_lflag &= ~(ECHO | ICANON | IEXTEN | ISIG);
         t.c_cc[VMIN] = 0; t.c_cc[VTIME] = 0;
-        if (tcsetattr(0, TCSAFLUSH, &t) != 0) return 0;
+        if (tcsetattr(0, TCSANOW, &t) != 0) return 0;
         jc_raw_on = 1;
     } else if (!enable && jc_raw_on) {
-        tcsetattr(0, TCSAFLUSH, &jc_saved_termios);
+        tcsetattr(0, TCSANOW, &jc_saved_termios);
         jc_raw_on = 0;
     }
     return 1;

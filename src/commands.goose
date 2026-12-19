@@ -582,7 +582,11 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
         var out: u8[>..] = [];
         if arg == "list" { undo::list(cfg, out); ui::info(if out.len > 0 { trim_end(out) } else { "no checkpoints" }); return NONE; }
         guard arg.len == 0 else { ui::error("usage: /undo  or  /undo list"); return NONE; }
-        if undo::undo(cfg, out) { ui::info(trim_end(out)); } else { ui::error(trim_end(out)); }
+        if undo::undo(cfg, out) {
+            ui::info(trim_end(out));
+            // Tell the model on its next turn, so it does not assume its earlier edits are still there.
+            agent::pending_note.append(str("<user-undo>\nThe user ran /undo. These files were restored to their state before the last change; re-read them before relying on earlier edits:\n", trim_end(out), "\n</user-undo>\n"));
+        } else { ui::error(trim_end(out)); }
         return NONE;
     }
     if cmd == "cost" {

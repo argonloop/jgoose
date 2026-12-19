@@ -9,12 +9,59 @@ import os;
 import json;
 import src.types;
 import src.sys;
+import src.tools_path;
 
 let TIMEOUT_MS: i64 = 60000;
 
 fn files(cfg: const jc::Config&, out: u8[>..]&) {
     out.append(str(cfg.home, "/hooks.json\n"));
     out.append(str(cfg.cwd, "/.jgoose/hooks.json\n"));
+}
+
+// ---- project hook trust: <home>/trusted_hooks lines "<hash hex>\t<normalized cwd>" ----
+
+fn project_file(cfg: const jc::Config&, out: u8[>..]&) { out.append(str(cfg.cwd, "/.jgoose/hooks.json")); }
+
+fn trust_line(cfg: const jc::Config&, text: const u8[:], out: u8[>..]&) {
+    format_int(out, hash(text) as i64, 16, 16, '0');
+    out.push('\t'); tpath::norm(cfg.cwd, out);
+}
+
+// True if the project hooks file exists and its exact content was trusted for this directory.
+fn project_trusted(cfg: const jc::Config&) -> bool {
+    var pf: u8[>..] = []; project_file(cfg, pf);
+    var text: u8[>..] = [];
+    guard ::read_file(pf, text) else { return false; }
+    var want: u8[>..] = []; trust_line(cfg, text, want);
+    var store: u8[>..] = []; ::read_file(str(cfg.home, "/trusted_hooks"), store);
+    var ok = false;
+    each_split(store, '\n') { if it == want { ok = true; } };
+    return ok;
+}
+
+// Appends a notice if ./.jgoose/hooks.json exists but is not trusted (so its hooks are skipped). Empty otherwise.
+fn untrusted_notice(cfg: const jc::Config&, out: u8[>..]&) {
+    var pf: u8[>..] = []; project_file(cfg, pf);
+    guard ::file_exists(pf) && !project_trusted(cfg) else { return; }
+    out.append(str("project hooks in ", pf, " are not trusted and will not run. Review the file, then run /hooks trust to enable them (re-trust after any change)."));
+}
+
+// Trusts the current content of ./.jgoose/hooks.json for this directory (for `/hooks trust`). Appends a message.
+fn trust_project(cfg: const jc::Config&, out: u8[>..]&) -> bool {
+    var pf: u8[>..] = []; project_file(cfg, pf);
+    var text: u8[>..] = [];
+    if !::read_file(pf, text) { out.append(str("no project hooks file at ", pf)); return false; }
+    if project_trusted(cfg) { out.append(str("already trusted: ", pf)); return true; }
+    var line: u8[>..] = []; trust_line(cfg, text, line); line.push('\n');
+    ::make_dir(cfg.home);
+    if !::append_file(str(cfg.home, "/trusted_hooks"), line) { out.append("cannot write trust store"); return false; }
+    out.append(str("trusted project hooks: ", pf));
+    return true;
+}
+
+// Tools that plan mode refuses anyway; their hooks are skipped there.
+fn plan_blocked(cfg: const jc::Config&, tool: const u8[:]) -> bool {
+    return cfg.mode == jc::MODE_PLAN && (tool == "bash" || tool == "write" || tool == "edit" || tool == "multiedit" || tool == "subagent");
 }
 
 // True if matcher ("" / "*" / "a|b" / exact tool name) matches tool.
@@ -31,6 +78,7 @@ fn each_command<F>(cfg: const jc::Config&, event: const u8[:], tool: const u8[:]
     var fl: u8[>..] = []; files(cfg, fl);
     each_split(fl, '\n') { path =>
         guard path.len > 0;
+        guard !ends_with(path, "/.jgoose/hooks.json") || project_trusted(cfg);
         var text: u8[>..] = [];
         guard ::read_file(path, text);
         var doc: json::Node[>..] = []; var dec: u8[>..] = [];
@@ -78,13 +126,18 @@ fn run_hook(cfg: const jc::Config&, cmd: const u8[:], input: const u8[:], out: u
 fn payload(event: const u8[:], tool: const u8[:], input: const u8[:], output: const u8[:], with_output: bool, out: u8[>..]&) {
     out.append("{\"hook_event_name\":"); json::format_string(out, event);
     out.append(",\"tool_name\":"); json::format_string(out, tool);
-    out.append(",\"tool_input\":"); out.append(if trim(input).len > 0 { input } else { "{}" });
+    out.append(",\"tool_input\":");
+    var doc: json::Node[>..] = []; var dec: u8[>..] = [];
+    let t = trim(input);
+    let root, _e = json::parse(if t.len > 0 { t } else { "{}" }, doc, dec);
+    if root { out.append(if t.len > 0 { t } else { "{}" }); } else { json::format_string(out, input); }
     if with_output { out.append(",\"tool_output\":"); json::format_string(out, output); }
     out.push('}');
 }
 
 // Runs PreToolUse hooks matching `tool`. Returns false (and appends the reason) if a hook blocks the call.
 fn pre_tool(cfg: const jc::Config&, tool: const u8[:], input: const u8[:], reason: u8[>..]&) -> bool {
+    guard !plan_blocked(cfg, tool) else { return true; }
     var p: u8[>..] = []; payload("PreToolUse", tool, input, "", false, p);
     var ok = true;
     each_command(cfg, "PreToolUse", tool) { c =>
@@ -101,6 +154,7 @@ fn pre_tool(cfg: const jc::Config&, tool: const u8[:], input: const u8[:], reaso
 
 // Runs PostToolUse hooks matching `tool`; may append hook output to `output`.
 fn post_tool(cfg: const jc::Config&, tool: const u8[:], input: const u8[:], output: u8[>..]&, ok: bool) {
+    guard !plan_blocked(cfg, tool) else { return; }
     var p: u8[>..] = []; payload("PostToolUse", tool, input, output, true, p);
     var extra: u8[>..] = [];
     each_command(cfg, "PostToolUse", tool) { c =>
@@ -124,7 +178,8 @@ fn status(cfg: const jc::Config&, out: u8[>..]&) {
         let root, err = json::parse(text, doc, dec);
         if !root { out.append(str(path, ": invalid JSON: ", err, "\n")); }
         guard root;
-        out.append(str(path, ":\n"));
+        let untrusted = ends_with(path, "/.jgoose/hooks.json") && !project_trusted(cfg);
+        out.append(str(path, if untrusted { " (UNTRUSTED, not run; /hooks trust to enable):\n" } else { ":\n" }));
         let hk = json::member(root, "hooks");
         guard hk;
         json::each(hk) { ev =>

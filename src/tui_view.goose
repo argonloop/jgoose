@@ -71,22 +71,47 @@ var pk_q: u8[>..];
 var pk_sel: i64 = 0;
 
 fn is_cont(c: u8) -> bool { return (c & 0xC0) == 0x80; }
-fn cols(s: const u8[:]) -> i64 { var n = 0; for c in s { if !is_cont(c) { n++; } } return n; }
-// Columns, skipping ANSI CSI sequences.
-fn vcols(s: const u8[:]) -> i64 {
-    var n = 0; var i = 0;
-    while i < s.len {
-        if s[i] == 27 { i++; if i < s.len && s[i] == '[' { i++; while i < s.len && !(s[i] >= '@' && s[i] <= '~') { i++; } } i++; continue; }
-        if !is_cont(s[i]) { n++; }
-        i++;
-    }
-    return n;
+// Display columns (CJK/emoji 2, combining 0), skipping ANSI escapes.
+fn cols(s: const u8[:]) -> i64 { return md::vis_width(s); }
+fn vcols(s: const u8[:]) -> i64 { return md::vis_width(s); }
+// Column width of the character starting at s[i] (0 for continuation bytes).
+fn cw_at(s: const u8[:], i: i64) -> i64 {
+    if is_cont(s[i]) { return 0; }
+    let _n, w = md::char_at(s, i);
+    return w;
 }
 
-// Append s cut to at most n columns.
+// Append s cut to at most n columns (escapes copied, never split a wide char).
 fn trunc(out: u8[>..]&, s: const u8[:], n: i64) {
-    var k = 0;
-    for c in s { if !is_cont(c) { guard k < n else { break; } k++; } out.push(c); }
+    var k = 0; var i = 0;
+    while i < s.len {
+        if s[i] == 27 { let e = md::esc_len(s, i); out.append(s[i..i + e]); i += e; continue; }
+        let b, w = md::char_at(s, i);
+        guard k + w <= n else { break; }
+        k += w; out.append(s[i..min(i + b, s.len)]); i += b;
+    }
+}
+
+// Copies untrusted text with terminal controls neutralized: ESC and other C0 bytes dropped
+// (keeps \n, \t, and 0x1f as the tool-row separator), DEL and C1 codepoints U+0080-U+009F
+// dropped, stray/invalid UTF-8 bytes replaced by U+FFFD so 8-bit C1 bytes never reach the tty.
+fn sanitize(s: const u8[:], out: u8[>..]&) {
+    var i = 0;
+    while i < s.len {
+        let c = s[i];
+        if c < 0x80 {
+            if c == '\t' { out.append("    "); }
+            else if c == '\n' || c == 0x1f || (c >= 32 && c != 127) { out.push(c); }
+            i++; continue;
+        }
+        var n = 0;
+        if (c & 0xE0) == 0xC0 && c >= 0xC2 { n = 2; } else if (c & 0xF0) == 0xE0 { n = 3; } else if (c & 0xF8) == 0xF0 && c <= 0xF4 { n = 4; }
+        var ok = n > 0 && i + n <= s.len;
+        if ok { for k in 1..n { if !is_cont(s[i + k]) { ok = false; } } }
+        if !ok { out.append("\xEF\xBF\xBD"); i++; continue; }
+        if c == 0xC2 && s[i + 1] < 0xA0 { i += 2; continue; }   // C1 control
+        out.append(s[i..i + n]); i += n;
+    }
 }
 fn spaces(out: u8[>..]&, n: i64) { var k = n; while k > 0 { out.push(' '); k--; } }
 fn rep(out: u8[>..]&, s: const u8[:], n: i64) { var k = n; while k > 0 { out.append(s); k--; } }
@@ -96,10 +121,7 @@ fn set_cmds(s: const u8[:]) { cmds.clear(); cmds.append(s); }
 
 // ---------- transcript ----------
 
-fn clean_push(c: u8) {
-    if c == '\t' { tr.append("    "); }
-    else if c == '\n' || c == 0x1f || c >= 32 { if c != 127 { tr.push(c); } }
-}
+fn clean_push(c: u8) { if c != 1 { tr.push(c); } }
 fn add(kind: u8, text: const u8[:]) {
     tr.push(1); tr.push(kind); last_kind = kind;
     for c in text { clean_push(c); }
@@ -114,13 +136,13 @@ fn append(kind: u8, text: const u8[:]) {
     if busy { stream_bytes += text.len; }
     for c in text { clean_push(c); }
 }
-fn clear_transcript() { tr.clear(); last_kind = 0; scroll = 0; full_clear = true; }
+fn clear_transcript() { tr.clear(); last_kind = 0; scroll = 0; full_clear = true; lc_dirty = true; }
 
 // Marks the oldest still-running tool row as finished.
 fn finish_tool(ok: bool) {
     var i = 0;
     while i + 1 < tr.len {
-        if tr[i] == 1 && tr[i + 1] == K_RUN { tr[i + 1] = if ok { K_OK } else { K_FAIL }; return; }
+        if tr[i] == 1 && tr[i + 1] == K_RUN { tr[i + 1] = if ok { K_OK } else { K_FAIL }; lc_dirty = true; return; }
         i++;
     }
 }
@@ -146,7 +168,7 @@ fn wrap_line(ln: const u8[:], width: i64, p1: const u8[:], p2: const u8[:], styl
     while pos < ln.len {
         var i = pos; var c = 0; var sp = -1;
         while i < ln.len {
-            if !is_cont(ln[i]) { guard c < avail else { break; } c++; }
+            if !is_cont(ln[i]) { let w = cw_at(ln, i); guard c + w <= avail else { break; } c += w; }
             if ln[i] == ' ' { sp = i; }
             i++;
         }
@@ -209,15 +231,38 @@ fn render_seg(kind: u8, text: const u8[:], width: i64) {
     each_split(text, '\n') { wrap_line(it, width, p1, "  ", style, first, shaded); first = false; };
 }
 
+// Render cache: every segment before the last one is final, so its visual lines are kept.
+// Only the last (possibly streaming) segment is re-rendered; width/label changes, clears and
+// finish_tool force a full relayout. Nothing changed means no work at all.
+var lc_dirty: bool = true;
+var lc_w: i64 = -1;
+var lc_trlen: i64 = -1;
+var lc_at: i64 = 0;        // tr offset of the last segment
+var lc_vl: i64 = 0;        // vl/vo sizes before the last segment
+var lc_vo: i64 = 0;
+var lc_prev: u8 = 0;       // prev kind before the last segment
+var lc_label: u8[>..];
 fn layout(width: i64) {
-    vl.clear(); vo.clear();
+    if lc_label[..] != model_label[..] { lc_dirty = true; lc_label.clear(); lc_label.append(model_label); }
+    if width != lc_w { lc_dirty = true; }
+    if !lc_dirty && tr.len == lc_trlen { return; }
     var prev: u8 = 0;
     var i = 0;
+    if lc_dirty || lc_at > tr.len {
+        vl.clear(); vo.clear();
+    } else {
+        vl.resize(lc_vl); vo.resize(lc_vo); prev = lc_prev; i = lc_at;
+    }
+    lc_dirty = false; lc_w = width;
+    var clean: u8[>..] = [];
     while i < tr.len {
         let kind = tr[i + 1];
         var j = i + 2;
         while j < tr.len && tr[j] != 1 { j++; }
-        var body = tr[i + 2..j];
+        if j >= tr.len { lc_at = i; lc_vl = vl.len; lc_vo = vo.len; lc_prev = prev; }
+        clean.clear();
+        if kind == K_BANNER { clean.append(tr[i + 2..j]); } else { sanitize(tr[i + 2..j], clean); }
+        var body = clean[..];
         if kind == K_TEXT || kind == K_THINK { body = trim(body); }
         if body.len > 0 || kind == K_USER {
             let sep = prev != 0 && !(kind == K_PREV && is_tool(prev)) && !(kind == K_INFO && prev == K_INFO);
@@ -227,13 +272,20 @@ fn layout(width: i64) {
         }
         i = j;
     }
+    lc_trlen = tr.len;
 }
 
 // ---------- composer ----------
 
 fn insert(c: u8) { insert_at(inp, cur, c); cur++; }
-fn insert_str(s: const u8[:]) { for c in s { insert(c); } }
-fn del_range(a: i64, b: i64) { var n = b - a; while n > 0 { remove_at(inp, a); n--; } if cur > a { cur = max(a, cur - (b - a)); } }
+// Replaces inp[a..b] with s in one pass.
+fn splice(a: i64, b: i64, s: const u8[:]) {
+    var t: u8[>..] = [];
+    t.append(inp[..a]); t.append(s); t.append(inp[b..]);
+    inp.clear(); inp.append(t);
+}
+fn insert_str(s: const u8[:]) { splice(cur, cur, s); cur += s.len; }
+fn del_range(a: i64, b: i64) { guard b > a; splice(a, b, ""); if cur > a { cur = max(a, cur - (b - a)); } }
 fn set_input(s: const u8[:]) { inp.clear(); inp.append(s); cur = inp.len; }
 fn clear_input() { inp.clear(); cur = 0; pop_sel = 0; }
 fn prev_char(i: i64) -> i64 { var j = i - 1; while j > 0 && is_cont(inp[j]) { j--; } return max(j, 0); }
@@ -289,18 +341,37 @@ fn edit_key(k: i32) -> bool {
 
 // ---------- bracketed paste ----------
 
-fn paste_begin() { pasting = true; paste_at = cur; }
-fn paste_end() {
+// Reads a bracketed paste literally up to ESC[201~ (no byte acts as a key), neutralizes
+// control bytes, and inserts it with one splice (big pastes collapse to a tag).
+fn paste_read() {
+    pasting = true; paste_at = cur;
+    var raw: u8[>..] = [];
+    let END = "\x1b[201~";
+    var m = 0;   // bytes of END matched so far
+    loop {
+        let b = sys::read_byte(if m > 0 { 100 } else { 2000 });
+        guard b >= 0 else { break; }   // timeout/EOF: end of a broken paste
+        if b == END[m] { m++; if m == END.len { break; } continue; }
+        if m > 0 { raw.append(END[..m]); m = 0; if b == END[0] { m = 1; continue; } }
+        raw.push(b as u8);
+    }
+    // \r\n and \r become \n
+    var nl: u8[>..] = [];
+    for k in 0..raw.len { let c = raw[k]; if c == 13 { if k + 1 < raw.len && raw[k + 1] == 10 { continue; } nl.push(10); } else { nl.push(c); } }
+    var body: u8[>..] = [];
+    sanitize(nl, body);
+    var t: u8[>..] = [];
+    for c in body { if c != 0x1f { t.push(c); } }
     pasting = false;
-    guard paste_at <= cur && cur <= inp.len;
-    let body = inp[paste_at..cur];
-    let lines = count(trim_end(body)) { c => c == '\n' } + 1;
-    guard lines > 5 || body.len > 500;
-    npastes++;
-    pastes.append(body); pastes.push(0);
-    let a = paste_at;
-    del_range(a, cur);
-    insert_str(str("[Pasted text #", npastes, " +", lines, " lines]"));
+    guard t.len > 0;
+    var lines = 1;
+    let te = trim_end(t);
+    for c in te { if c == '\n' { lines++; } }
+    if lines > 5 || t.len > 500 {
+        npastes++;
+        pastes.append(t); pastes.push(0);
+        insert_str(str("[Pasted text #", npastes, " +", lines, " lines]"));
+    } else { insert_str(t); }
 }
 // Copies text into out with every "[Pasted text #N +L lines]" replaced by the paste.
 fn expand_pastes(text: const u8[:], out: u8[>..]&) {
@@ -494,7 +565,8 @@ fn draw_picker(f: u8[>..]&, h: i64, w: i64) -> i64 {
             for c in a { if c == '\n' { line.append("⏎ "); } else { line.push(c); } }
             if has { line.append("  "); for c in b { line.push(if c == '\n' { ' ' } else { c }); } }
         } else if n == 0 { line.append("   (no matches)"); }
-        var lb: u8[>..] = []; trunc(lb, line, w - 3);
+        var sl: u8[>..] = []; sanitize(line, sl);
+        var lb: u8[>..] = []; trunc(lb, sl, w - 3);
         if vi == pk_sel && vi < n { f.append("\x1b[1;36m"); } else { f.append("\x1b[0m"); }
         f.append(lb); spaces(f, w - 2 - cols(lb)); f.append("\x1b[0;36m│\x1b[0m");
     }
@@ -509,6 +581,7 @@ fn draw() {
     guard active;
     last_draw = ::clock();
     let sz = sys::term_size();
+    if sz != last_size { last_size = sz; full_clear = true; }
     let h = max(sz / 65536, 8); let w = max(sz % 65536, 30);
     var f: u8[>..] = [];
     f.append("\x1b[?25l");
@@ -520,10 +593,11 @@ fn draw() {
     var col = 0; var start = 0; var crow = 0; var ccol = 0;
     for i in 0..inp.len {
         let c = inp[i];
-        if c != '\n' && !is_cont(c) && col >= cw { rs.push(start); re.push(i); start = i; col = 0; }
+        let ww = if c == '\n' || is_cont(c) { 0 } else { cw_at(inp, i) };
+        if c != '\n' && !is_cont(c) && col + ww > cw && col > 0 { rs.push(start); re.push(i); start = i; col = 0; }
         if i == cur { crow = rs.len; ccol = col; }
         if c == '\n' { rs.push(start); re.push(i); start = i + 1; col = 0; }
-        else if !is_cont(c) { col++; }
+        else { col += ww; }
     }
     if cur >= inp.len { crow = rs.len; ccol = col; }
     rs.push(start); re.push(inp.len);
@@ -671,7 +745,8 @@ fn draw() {
 fn hint() -> const u8[:] { return "Enter send · Alt+Enter/Ctrl+J newline · PgUp/PgDn scroll · / commands · @ files · Ctrl+R history · Shift+Tab mode · Esc cancel · Ctrl+D quit"; }
 
 // Redraw at most ~30 times a second (streaming).
-fn draw_soon() { if ::clock() - last_draw >= 0.033 { draw(); } }
+var last_size: i32 = 0;
+fn draw_soon() { if ::clock() - last_draw >= 0.033 || sys::term_size() != last_size { draw(); } }
 
 // ---------- terminal ----------
 
@@ -718,7 +793,7 @@ fn read_key(timeout_ms: i32) -> i32 {
     if fin == '~' {
         if param == 1 || param == 7 { return KEY_HOME; } if param == 4 || param == 8 { return KEY_END; }
         if param == 3 { return KEY_DEL; } if param == 5 { return KEY_PGUP; } if param == 6 { return KEY_PGDN; }
-        if param == 200 { paste_begin(); } if param == 201 { paste_end(); return KEY_PASTED; }
+        if param == 200 { paste_read(); return KEY_PASTED; }
     }
     return KEY_NONE;
 }

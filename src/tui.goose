@@ -14,8 +14,8 @@ import src.commands;
 import src.tui_view;
 import src.tui_attach;
 import src.pricing;
+import src.hooks;
 
-let VERSION = "0.3.0";
 
 var hist: u8[>..];        // sent inputs, each followed by 0x00
 var hist_idx: i64 = -1;   // entry being shown while browsing, -1 = draft
@@ -44,7 +44,7 @@ fn update_status(cfg: const jc::Config&, history: const jc::Msg[:], usage: const
     if !tv::busy { tv::live = usage; }
     tv::todo.clear(); tools::todo_lines(tv::todo);
     var cwd: u8[>..] = []; short_cwd(cfg, cwd);
-    tv::set_header(str("jgoose ", VERSION, " · ", config::provider_label(cfg), " · ", cfg.model, " · ", cfg.session_id,
+    tv::set_header(str("jgoose ", jc::VERSION, " · ", config::provider_label(cfg), " · ", cfg.model, " · ", cfg.session_id,
         " · ↑", usage.input_tokens, " ↓", usage.output_tokens, " tok · ", cwd));
 }
 
@@ -52,7 +52,7 @@ fn banner(cfg: const jc::Config&) {
     var cwd: u8[>..] = []; short_cwd(cfg, cwd);
     let y = "\x1b[38;5;214m"; let d = "\x1b[2m"; let r = "\x1b[0m"; let b = "\x1b[1m";
     var t: u8[>..] = [];
-    t.append(str(y, "   __     ", r, b, "jgoose", r, d, " v", VERSION, r, "\n"));
+    t.append(str(y, "   __     ", r, b, "jgoose", r, d, " v", jc::VERSION, r, "\n"));
     t.append(str(y, " >(o )___ ", r, d, "model ", r, "\x02\n"));   // \x02 = live model, kept current after /model
     t.append(str(y, "  ( ._> / ", r, d, "cwd   ", r, cwd, "\n"));
     t.append(str(y, "   `---'  ", r, d, "session ", cfg.session_id, r, "\n"));
@@ -186,7 +186,9 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
     tv::enter();
     render_history(history);
     if history.len == 0 { banner(cfg); }
-    else { ui::info(str("jgoose ", VERSION, " · ", config::provider_label(cfg), " · ", cfg.model, " · resumed ", cfg.session_id)); }
+    else { ui::info(str("jgoose ", jc::VERSION, " · ", config::provider_label(cfg), " · ", cfg.model, " · resumed ", cfg.session_id)); }
+    var hn: u8[>..] = []; hooks::untrusted_notice(cfg, hn);
+    if hn.len > 0 { ui::info(trim_end(hn)); }
     var armed = false;   // Ctrl+C pressed once on an empty composer
     var last_size = 0;
     loop {

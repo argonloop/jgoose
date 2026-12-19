@@ -30,23 +30,54 @@ fn context_percent(cfg: const jc::Config&, history: const jc::Msg[>..]&, usage: 
     return used * 100 / win;
 }
 
-// Summarizes history into one user/assistant exchange. False (err set) on failure; history is untouched then.
+fn append_block(tr: u8[>..]&, role: u8, b: const jc::Block&, cap: i64) {
+    if b.kind == jc::TEXT { tr.append(if role == jc::USER { "USER: " } else { "ASSISTANT: " }); }
+    else if b.kind == jc::TOOL_USE { tr.append(str("TOOL CALL ", b.name, ": ")); }
+    else if b.kind == jc::TOOL_RESULT { tr.append(if b.is_error { "TOOL ERROR: " } else { "TOOL RESULT: " }); }
+    else { return; }
+    if b.text.len > cap { tr.append(b.text[0 .. cap]); tr.append(" ...(truncated)"); } else { tr.append(b.text); }
+    tr.append("\n\n");
+}
+
+// Byte budget for the summary request's transcript: about half the context window (4 bytes/token).
+fn transcript_budget(cfg: const jc::Config&) -> i64 {
+    let win = if window_override > 0 { window_override } else { pricing::context_window(cfg) };
+    return if win > 0 { win * 2 } else { 200000 };
+}
+
+// Summarizes history into one user/assistant exchange. The most recent user turn is kept verbatim
+// after the summary when it is small. Old tool outputs are capped and, if the transcript is still over
+// budget, the oldest part is dropped so the summary request fits. False (err set) on failure; history untouched.
 fn compact(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, err: u8[>..]&) -> bool {
     guard history.len > 0 else { err.append("nothing to compact"); return false; }
+    let budget = transcript_budget(cfg);
+    // Find the start of the last user turn (a user message with text) and the size of the tail from there.
+    var last_turn: i64 = -1;
+    var idx: i64 = 0;
+    for m in history {
+        var has_text = false;
+        for b in m.blocks { if b.kind == jc::TEXT { has_text = true; } }
+        if m.role == jc::USER && has_text { last_turn = idx; }
+        idx++;
+    }
+    var tail_bytes: i64 = 0;
+    idx = 0;
+    for m in history { if last_turn >= 0 && idx >= last_turn { for b in m.blocks { tail_bytes += b.text.len + b.name.len; } } idx++; }
+    let keep_from = if last_turn > 0 && tail_bytes < budget / 4 { last_turn } else { history.len };
+
+    var body: u8[>..] = [];
+    idx = 0;
+    for m in history {
+        guard idx < keep_from; idx++;
+        let cap = if keep_from - idx < 6 { 2000 } else { 500 };
+        for b in m.blocks { append_block(body, m.role, b, cap); }
+    }
     var tr: u8[>..] = [];
     tr.append("Summarize this conversation:\n\n");
-    for m in history {
-        for b in m.blocks {
-            if b.kind == jc::TEXT { tr.append(if m.role == jc::USER { "USER: " } else { "ASSISTANT: " }); tr.append(b.text); }
-            else if b.kind == jc::TOOL_USE { tr.append(str("TOOL CALL ", b.name, ": ", b.text)); }
-            else if b.kind == jc::TOOL_RESULT {
-                tr.append(if b.is_error { "TOOL ERROR: " } else { "TOOL RESULT: " });
-                if b.text.len > 2000 { tr.append(b.text[0 .. 2000]); tr.append(" ...(truncated)"); } else { tr.append(b.text); }
-            }
-            else { continue; }
-            tr.append("\n\n");
-        }
-    }
+    if body.len > budget {
+        tr.append("...(earlier conversation omitted)\n\n");
+        tr.append(body[body.len - budget ..]);
+    } else { tr.append(body); }
     var sys_p: u8[>..] = [];
     sys_p.append("You summarize a coding-agent conversation so it can continue with a much smaller context. ");
     sys_p.append("Write a dense summary covering: the user's goals and constraints, decisions made, files read or changed (with paths), commands run and their key results, errors encountered, and the exact current state and next steps. ");
@@ -55,24 +86,38 @@ fn compact(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, er
     tmp.push(ctext_msg(jc::USER, tr));
     guard provider::complete(cfg, sys_p, "", tmp, usage, err) else { return false; }
     var summary: u8[>..] = [];
-    var idx = 0;
+    idx = 0;
     for m in tmp { idx++; guard idx == tmp.len && m.role == jc::ASSISTANT; for b in m.blocks { if b.kind == jc::TEXT { summary.append(b.text); } } }
     guard summary.len > 0 else { err.append("empty summary"); return false; }
+    var tail: jc::Msg[>..] = [];
+    idx = 0;
+    for m in history { if idx >= keep_from { tail.push(copy(m)); } idx++; }
     history.clear();
     history.push(ctext_msg(jc::USER, "Summary of the conversation so far (compacted). Continue from here."));
     history.push(ctext_msg(jc::ASSISTANT, summary));
+    for m in tail { history.push(copy(m)); }
     usage.last_input_tokens = 0;   // unknown until the next request; history bytes/4 is used meanwhile
     return true;
 }
+
+// After a failed auto-compact, skip this many maybe_compact calls before trying again.
+var compact_backoff: i64 = 0;
 
 // Called before each provider request in run_turn. Compacts when over 80% and leaves history ending in a
 // user message so the turn can continue. Returns true if it compacted.
 fn maybe_compact(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) -> bool {
     let pct = context_percent(cfg, history, usage);
     guard pct > 80 && history.len > 2 else { return false; }
+    if compact_backoff > 0 { compact_backoff--; return false; }
     ui::info(str("⟳ context ", pct, "% full, compacting…"));
     var err: u8[>..] = [];
-    guard compact(cfg, history, usage, err) else { ui::error(str("auto-compact failed: ", err)); return false; }
-    history.push(ctext_msg(jc::USER, "Context was compacted automatically. Continue the current task from the summary above."));
+    guard compact(cfg, history, usage, err) else {
+        compact_backoff = 10;
+        ui::error(str("auto-compact failed: ", err, " (will retry in 10 steps)"));
+        return false;
+    }
+    var last_user = false;
+    for m in history { last_user = m.role == jc::USER; }
+    if !last_user { history.push(ctext_msg(jc::USER, "Context was compacted automatically. Continue the current task from the summary above.")); }
     return true;
 }

@@ -28,10 +28,11 @@ let CLEAR_VIEW: i32 = 3;   // /cls: clear the rendered transcript only
 let RELOAD_VIEW: i32 = 4;  // history replaced (/clear, /resume, /rewind): re-render transcript from history
 let SIDE: i32 = 5;         // /btw: ask `prompt` without keeping it in history
 
-let VERSION = "0.3.0";     // keep in sync with jcode.goose
 
 // Messages removed by the last /rewind, restored by /rewind undo.
 var rewound: jc::Msg[>..] = [];
+// History length at the time of that rewind: restored messages go back at this index.
+var rewound_at: i64 = 0;
 
 // ---- command table: name, short description (for /help and autocomplete) ----
 let NAMES = ["help", "quit", "exit", "version", "id", "info", "context", "usage", "config", "model", "auth",
@@ -108,7 +109,7 @@ fn long_help(name: const u8[:], out: u8[>..]&) -> bool {
     else if name == "cost" { out.append("/cost\nShow the session cost in USD, input/output tokens, and the last request's context use against the model's context window."); }
     else if name == "fallback" { out.append("/fallback\nShow the fallback model.\n\n/fallback <model>[@provider]\nUse <model> when a request still fails after retries (saved in config.json).\n\n/fallback off\nDisable the fallback."); }
     else if name == "mcp" { out.append("/mcp\nShow MCP servers (from mcp.json) and their tools."); }
-    else if name == "hooks" { out.append("/hooks\nShow configured PreToolUse/PostToolUse hooks."); }
+    else if name == "hooks" { out.append("/hooks\nShow configured PreToolUse/PostToolUse hooks.\n\n/hooks trust\nTrust this project's hooks so they run."); }
     else if name == "fast" { out.append("/fast\nToggle fast mode. Not supported by this provider yet."); }
     else {
         for u in UNAVAILABLE { if u == name { out.append(str("/", name, "\nNot available in jgoose.")); return true; } }
@@ -141,6 +142,7 @@ fn count_prompts(history: const jc::Msg[:]) -> i64 {
 
 fn new_session(cfg: jc::Config&) {
     var id: u8[>..] = []; session::new_id(id); cfg.session_id.clear(); cfg.session_id.append(id);
+    rewound.clear();
 }
 
 fn bookmarks_path(cfg: const jc::Config&, out: u8[>..]&) { out.append(cfg.home); out.append("/bookmarks.json"); }
@@ -348,7 +350,11 @@ fn rewind(history: jc::Msg[>..]&, arg: const u8[:]) -> i32 {
     }
     if arg == "undo" {
         guard rewound.len > 0 else { ui::error("nothing to undo"); return NONE; }
-        for m in rewound { history.push(copy(m)); }
+        var merged: jc::Msg[>..] = [];
+        var i: i64 = 0;
+        for m in history { if i == rewound_at { for r in rewound { merged.push(copy(r)); } } merged.push(copy(m)); i++; }
+        if i <= rewound_at { for r in rewound { merged.push(copy(r)); } }
+        history.clear(); for m in merged { history.push(copy(m)); }
         let k = rewound.len;
         rewound.clear();
         ui::info(str("restored ", k, " messages"));
@@ -367,6 +373,7 @@ fn rewind(history: jc::Msg[>..]&, arg: const u8[:]) -> i32 {
     }
     history.clear(); for m in keep { history.push(copy(m)); }
     rewound.clear(); for m in drop { rewound.push(copy(m)); }
+    rewound_at = keep.len;
     ui::info(str("rewound to message ", n, " (", rewound.len, " messages removed, /rewind undo restores)"));
     return RELOAD_VIEW;
 }
@@ -420,8 +427,8 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
         } else { show_help(cfg, out); }
         ui::info(out); return NONE;
     }
-    if cmd == "version" { ui::info(str("jgoose ", VERSION, " (Goose rebuild of jcode)")); return NONE; }
-    if cmd == "id" { ui::info(str("session: ", cfg.session_id, "\nversion: jgoose ", VERSION)); return NONE; }
+    if cmd == "version" { ui::info(str("jgoose ", jc::VERSION, " (Goose rebuild of jcode)")); return NONE; }
+    if cmd == "id" { ui::info(str("session: ", cfg.session_id, "\nversion: jgoose ", jc::VERSION)); return NONE; }
     if cmd == "info" {
         var bms: Bm[>..] = []; load_bookmarks(cfg, bms);
         var name: u8[>..] = [];
@@ -609,7 +616,14 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
         return NONE;
     }
     if cmd == "mcp" { var out: u8[>..] = []; mcp::status(out); ui::info(trim_end(out)); return NONE; }
-    if cmd == "hooks" { var out: u8[>..] = []; hooks::status(cfg, out); ui::info(trim_end(out)); return NONE; }
+    if cmd == "hooks" {
+        var out: u8[>..] = [];
+        if arg == "trust" {
+            if hooks::trust_project(cfg, out) { ui::info(trim_end(out)); } else { ui::error(trim_end(out)); }
+            return NONE;
+        }
+        hooks::status(cfg, out); hooks::untrusted_notice(cfg, out); ui::info(trim_end(out)); return NONE;
+    }
     if cmd == "effort" || cmd == "fast" { ui::info(str("/", cmd, " is not supported by this provider yet")); return NONE; }
     block {
         var cd: u8[>..] = []; var cb: u8[>..] = [];

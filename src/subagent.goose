@@ -14,6 +14,9 @@ let TIMEOUT_S: f64 = 600.0;
 let OUT_CAP: i64 = 200000;
 let INSTRUCTION: const u8[:] = "\n\nYou are a subagent running non-interactively. Work autonomously to complete the task without asking questions. End with a concise report of what you did and found.";
 
+// Comma-separated tools the user allowed for this session (kept in sync by agent::allow); children inherit them.
+var grants: u8[>..] = [];
+
 // Test hook: when non-empty, used instead of self_exe.
 var exe_override: u8[>..] = [];
 
@@ -22,7 +25,7 @@ struct Child { h: i32, done: bool, timed_out: bool, code: i32, desc: u8[..256], 
 // Appends ",{tool}" for the "subagent" tool (Anthropic tool shape).
 fn schema_json(out: u8[>..]&) {
     out.append(",{\"name\":\"subagent\",\"description\":");
-    json::format_string(out, "Run 1-6 independent tasks in parallel, each in its own autonomous child agent (same working directory, all tools auto-approved). Each child gets only its prompt, so make prompts self-contained. Returns each task's final report, error status and cost.");
+    json::format_string(out, "Run 1-6 independent tasks in parallel, each in its own autonomous child agent (same working directory and the same permission mode as you; actions that would need user approval are refused in the child). Each child gets only its prompt, so make prompts self-contained. Returns each task's final report, error status and cost.");
     out.append(""","input_schema":{"type":"object","properties":{"tasks":{"type":"array","minItems":1,"maxItems":6,"items":{"type":"object","properties":{"description":{"type":"string","description":"Short label (3-8 words)"},"prompt":{"type":"string","description":"Full self-contained task for the child agent"}},"required":["description","prompt"]}},"model":{"type":"string","description":"Optional model id (default: current model)"}},"required":["tasks"]}}""");
 }
 
@@ -33,10 +36,19 @@ fn put(dst: u8[..200000]&, s: const u8[:]) {
 }
 
 fn kill_all(kids: Child[>..<]&) {
-    for &k in kids { if !k.done { sys::proc_kill(k.h); sys::proc_close(k.h); k.done = true; } }
+    // SIGTERM first so each child jgoose kills its own bash/MCP process groups, then SIGKILL.
+    for &k in kids { if !k.done { sys::proc_term(k.h); } }
+    for &k in kids {
+        if !k.done {
+            var junk: u8[>..] = [];
+            var n = 0;
+            while n < 10 && sys::proc_read(k.h, 50, junk) == 1 { n++; junk.clear(); }
+            sys::proc_kill(k.h); sys::proc_close(k.h); k.done = true;
+        }
+    }
 }
 
-// Runs the subagent tool: spawns `jgoose -p <task> --json --yes` children (parallel), appends their results.
+// Runs the subagent tool: spawns `jgoose -p <task> --json --mode M [--yes] [--allow ..]` children (parallel), appends their results.
 fn exec(cfg: const jc::Config&, input: const u8[:], out: u8[>..]&) -> bool {
     var doc: json::Node[>..] = []; var dec: u8[>..] = [];
     let root, perr = json::parse(if input.len == 0 { "{}" } else { input[..] }, doc, dec);
@@ -50,6 +62,14 @@ fn exec(cfg: const jc::Config&, input: const u8[:], out: u8[>..]&) -> bool {
     var model: u8[>..] = [];
     model.append(if hm && m0.len > 0 { m0 } else { cfg.model[..] });
     if find(model, "@") < 0 { model.push('@'); model.append(config::provider_label(cfg)); }
+    guard model.len <= 140 else { out.append("model id too long"); return false; }
+    // Children get exactly the parent's permissions: mode, --yes, and the session's "don't ask again" grants.
+    var perm: u8[>..] = [];
+    perm.append(if cfg.mode == jc::MODE_PLAN { " --mode plan" } else if cfg.mode == jc::MODE_AUTO_EDIT { " --mode auto-edit" } else { " --mode normal" });
+    if cfg.auto_approve { perm.append(" --yes"); }
+    var csv: u8[>..] = [];
+    each_split(grants, ',') { if it.len > 0 && it != "subagent" { if csv.len > 0 { csv.push(','); } csv.append(it); } };
+    if csv.len > 0 && csv.len <= 512 { perm.append(" --allow "); mcprpc::shell_quote(perm, csv); }
     var exe: u8[>..] = [];
     if exe_override.len > 0 { exe.append(exe_override); } else { sys::self_exe(exe); }
 
@@ -66,7 +86,7 @@ fn exec(cfg: const jc::Config&, input: const u8[:], out: u8[>..]&) -> bool {
             var cmd: u8[>..] = [];
             mcprpc::shell_quote(cmd, exe);
             cmd.append(" -p "); mcprpc::shell_quote(cmd, str(p, INSTRUCTION));
-            cmd.append(" --json --yes --model "); mcprpc::shell_quote(cmd, model);
+            cmd.append(" --json"); cmd.append(perm); cmd.append(" --model "); mcprpc::shell_quote(cmd, model);
             cmd.append(" </dev/null");
             k.h = sys::proc_open(cmd, cfg.cwd, 0);
             if k.h < 0 { k.done = true; put(k.out, "failed to spawn child process"); }

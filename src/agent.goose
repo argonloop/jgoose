@@ -13,6 +13,7 @@ import src.undo;
 import src.hooks;
 import src.mcp;
 import src.agent_compact;
+import src.subagent;
 
 // Tools allowed for the rest of the session ("Yes, and don't ask again"), one name per line.
 var allowed: u8[>..] = [];
@@ -37,9 +38,11 @@ fn is_allowed(name: const u8[:]) -> bool {
     each_split(allowed, '\n') { if it == name { hit = true; } };
     return hit;
 }
-fn allow(name: const u8[:]) { if !is_allowed(name) { allowed.append(name); allowed.push('\n'); } }
+fn allow(name: const u8[:]) {
+    if !is_allowed(name) { allowed.append(name); allowed.push('\n'); subagent::grants.append(name); subagent::grants.push(','); }
+}
 fn allowed_list(out: u8[>..]&) { out.append(allowed); }
-fn reset_allowed() { allowed.clear(); }
+fn reset_allowed() { allowed.clear(); subagent::grants.clear(); }
 
 fn mutating(name: const u8[:]) -> bool {
     return name == "bash" || name == "write" || name == "edit" || name == "multiedit" || name == "subagent" || mcp::owns(name);
@@ -53,12 +56,16 @@ let GATE_DENY: i32 = 2;     // user said no: error result, turn ends
 // Permission check for one tool call. May ask the user via ui::choose. On refuse/deny, out holds the message.
 fn gate(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>..]&) -> i32 {
     guard mutating(name) else { return GATE_RUN; }
-    if cfg.mode == jc::MODE_PLAN && !mcp::owns(name) {
+    if cfg.mode == jc::MODE_PLAN {
         out.append(str("refused: jgoose is in plan mode (read-only), so '", name, "' is not allowed. Research with read-only tools and present a plan instead; the user will switch modes to implement it."));
         return GATE_REFUSE;
     }
     if cfg.auto_approve || is_allowed(name) { return GATE_RUN; }
     if cfg.mode == jc::MODE_AUTO_EDIT && is_edit(name) { return GATE_RUN; }
+    if cfg.headless {   // nobody to ask: refuse this call, the model can continue with something else
+        out.append(str("refused: '", name, "' needs approval and this run is non-interactive (no --yes, not in --allow)."));
+        return GATE_REFUSE;
+    }
     var s: u8[>..] = []; ui::summarize(s, input);
     let c = ui::choose(str("Allow ", name, ": ", s, "?"),
                        str("Yes\nYes, and don't ask again for ", name, " this session\nNo, tell jgoose what to do differently"));

@@ -94,8 +94,17 @@ fn save(cfg: const jc::Config&, history: const jc::Msg[:]) -> bool {
     return ::write_file_atomic(p, out);
 }
 
-// Loads a session by id into history (appends). Returns false + err if missing/corrupt.
+// True for a plain session id: non-empty, no '/', '\\', '..', and not starting with '.' or '~'.
+fn valid_id(id: const u8[:]) -> bool {
+    guard id.len > 0 && id.len <= 128 && id[0] != '.' && id[0] != '~' else { return false; }
+    guard find(id, "..") < 0 else { return false; }
+    for c in id { guard c != '/' && c != '\\' && c != 0 else { return false; } }
+    return true;
+}
+
+// Loads a session by id into history (appends). Returns false + err if missing/corrupt/invalid id.
 fn load(cfg: const jc::Config&, id: const u8[:], history: jc::Msg[>..]&, err: u8[>..]&) -> bool {
+    guard valid_id(id) else { err.append(str("invalid session id: ", id)); return false; }
     var p: u8[>..] = []; path_of(cfg, id, p);
     var text: u8[>..] = [];
     guard ::read_file(p, text) else { err.append(str("session not found: ", id)); return false; }

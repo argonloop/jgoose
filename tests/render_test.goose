@@ -2,6 +2,7 @@ import std;
 import os;
 import src.markdown;
 import src.diff;
+import src.tui_view;
 
 var fails = 0;
 fn check(ok: bool, what: const u8[:]) { if !ok { print("FAIL ", what); fails++; } else { print("ok   ", what); } }
@@ -137,6 +138,48 @@ fn main() {
     ::write_stdout(c);
     check(find(c, "\x1b[32m+B") >= 0 && find(c, "\x1b[31m-b") >= 0 && find(c, "\x1b[36m@@") >= 0, "colorize colors");
     check(max_width(c) <= 12, "colorize truncates to width");
+
+    // F14: transcript layout cost with a big transcript (per-frame relayout)
+    for n in 0..8000 {
+        tv::add(tv::K_USER, str("question number ", n, " about something"));
+        tv::add(tv::K_TEXT, "Some **bold** answer with `code` and a list:\n- one\n- two\n\n```sh\necho hi\n```\n");
+    }
+    let t0 = ::clock(); tv::layout(100); let t1 = ::clock();
+    tv::append(tv::K_TEXT, " more"); tv::layout(100); let t2 = ::clock();
+    tv::layout(100); let t3 = ::clock();
+    print(str("layout full ", ((t1 - t0) * 1000.0) as i64, "ms, after append ", ((t2 - t1) * 1000.0) as i64, "ms, unchanged ", ((t3 - t2) * 1000.0) as i64, "ms, lines ", tv::vo.len));
+    check(t3 - t2 < 0.002 && t2 - t1 < 0.005, "cached layout is cheap");
+    var inc: u8[>..] = []; inc.append(tv::vl); let incn = tv::vo.len;
+    tv::lc_dirty = true; tv::layout(100);
+    check(inc[..] == tv::vl[..] && incn == tv::vo.len, "incremental layout == full relayout");
+    tv::layout(25);
+    check(tv::vo.len > incn, "resize relayouts at new width");
+
+    // C1 / ESC neutralized, widths
+    var sn: u8[>..] = [];
+    tv::sanitize("a\x1b[2Jb\xc2\x9bc\x9bd\te\x07", sn);
+    check(sn == "a[2Jbc\xEF\xBF\xBDd    e", str("sanitize controls (", sn, ")"));
+    check(tv::cols("日本") == 4 && tv::cols("e\xcc\x81") == 1 && tv::cols("🦆x") == 3, "display widths");
+    var tb: u8[>..] = []; tv::trunc(tb, "ab日本", 3);
+    check(tb == "ab", "trunc never splits a wide char");
+    tv::clear_transcript();
+    tv::add(tv::K_INFO, "x\xc2\x85y\x1b]0;pwn\x07");
+    tv::layout(80);
+    check(find(tv::vl, "\xc2\x85") < 0 && find(tv::vl, "\x1b]") < 0, "transcript has no C1/OSC");
+    tv::clear_transcript();
+    tv::add(tv::K_USER, "日本語日本語日本語日本語日本語日本語");
+    tv::layout(20);
+    var wok = true;
+    for li in 0..tv::vo.len { let e = if li + 1 < tv::vo.len { tv::vo[li + 1] } else { tv::vl.len }; if tv::cols(tv::vl[tv::vo[li]..e]) > 20 { wok = false; } }
+    check(wok, "wide-char wrap fits width");
+
+    // F15: 1MB splice
+    var big: u8[>..] = []; for q in 0..1000000 { big.push(if q % 80 == 79 { '\n' } else { 'x' }); }
+    let p0 = ::clock();
+    tv::insert_str(big); tv::del_range(10, 999990);
+    let p1 = ::clock();
+    print(str("1MB insert+delete ", ((p1 - p0) * 1000.0) as i64, "ms"));
+    check(tv::inp.len == 20 && p1 - p0 < 0.1, "bulk splice");
 
     if fails == 0 { print("ALL PASS"); } else { print(fails, " FAILED"); exit(1); }
 }

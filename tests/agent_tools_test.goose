@@ -9,6 +9,7 @@ import src.agent;
 import src.agent_compact;
 import src.undo;
 import src.hooks;
+import json;
 
 var fails = 0;
 fn check(name: const u8[:], pass: bool, detail: const u8[:]) {
@@ -49,6 +50,27 @@ fn main() {
     check("undo: mentions bash not tracked", find(u, "bash") >= 0, u);
     u.clear();
     check("undo: nothing left", !undo::undo(cfg, u), u);
+    // unreadable existing file is not recorded as absent
+    undo::begin_turn(cfg, "unreadable");
+    ::write_file(str(cfg.cwd, "/locked.txt"), "secret");
+    sys::run(str("chmod 000 ", cfg.cwd, "/locked.txt"), "", 5000, o);
+    var w: u8[>..] = [];
+    let sn = undo::snapshot_ok(cfg, str(cfg.cwd, "/./locked.txt"), w);
+    u.clear(); undo::undo(cfg, u);
+    sys::run(str("chmod 644 ", cfg.cwd, "/locked.txt"), "", 5000, o);
+    check("undo: unreadable file skipped, not deleted", !sn && find(w, "cannot read") >= 0 && ::file_exists(str(cfg.cwd, "/locked.txt")), w);
+    // missing backup does not truncate
+    undo::begin_turn(cfg, "missing backup");
+    ::write_file(str(cfg.cwd, "/m.txt"), "keep");
+    undo::snapshot(cfg, str(cfg.cwd, "/m.txt"));
+    undo::snapshot(cfg, str(cfg.cwd, "//m.txt"));
+    var l2: u8[>..] = []; undo::list(cfg, l2);
+    check("undo: path keyed normalized", find(l2, "missing backup (1 files)") >= 0, l2);
+    sys::run(str("rm -f ", cfg.home, "/checkpoints/t1/*/f0"), "", 5000, o);
+    ::write_file(str(cfg.cwd, "/m.txt"), "changed");
+    u.clear(); undo::undo(cfg, u);
+    var mm: u8[>..] = []; ::read_file(str(cfg.cwd, "/m.txt"), mm);
+    check("undo: missing backup skipped", mm == "changed" && find(u, "backup missing") >= 0, u);
 
     // O9 hooks
     ::write_file(str(dir, "/block.sh"), "#!/bin/sh\nin=$(cat)\ncase \"$in\" in *rm*) echo \"no rm allowed\" >&2; exit 2;; esac\nexit 0\n");
@@ -58,10 +80,33 @@ fn main() {
     ::write_file(str(cfg.cwd, "/.jgoose/hooks.json"), str("{\"hooks\":{\"PostToolUse\":[{\"matcher\":\"bash\",\"hooks\":[{\"type\":\"command\",\"command\":\"", dir, "/post.sh\"}]}]}}"));
     out.clear(); ok = agent::exec_tool(cfg, "bash", "{\"command\":\"rm a.txt\"}", out, denied);
     check("hooks: PreToolUse exit 2 blocks bash", !ok && find(out, "no rm allowed") >= 0 && ::file_exists(str(cfg.cwd, "/a.txt")), out);
+    var nt: u8[>..] = []; hooks::untrusted_notice(cfg, nt);
+    check("hooks: untrusted notice", find(nt, "not trusted") >= 0, nt);
+    out.clear(); ok = agent::exec_tool(cfg, "bash", "{\"command\":\"echo hello\"}", out, denied);
+    check("hooks: untrusted project hook skipped", ok && find(out, "post hook was here") < 0, out);
+    var tr: u8[>..] = [];
+    check("hooks: trust_project", hooks::trust_project(cfg, tr), tr);
+    nt.clear(); hooks::untrusted_notice(cfg, nt);
+    check("hooks: notice gone after trust", nt.len == 0, nt);
     out.clear(); ok = agent::exec_tool(cfg, "bash", "{\"command\":\"echo hello\"}", out, denied);
     check("hooks: PostToolUse appends text", ok && find(out, "hello") >= 0 && find(out, "post hook was here") >= 0, out);
     out.clear(); ok = agent::exec_tool(cfg, "ls", "{}", out, denied);
     check("hooks: non-matching tool untouched", ok && find(out, "post hook") < 0, out);
+    ::append_file(str(cfg.cwd, "/.jgoose/hooks.json"), " ");
+    out.clear(); ok = agent::exec_tool(cfg, "bash", "{\"command\":\"echo hi\"}", out, denied);
+    check("hooks: changed project file needs re-trust", ok && find(out, "post hook was here") < 0, out);
+    tr.clear(); hooks::trust_project(cfg, tr);
+    check("hooks: matcher * and a|b", hooks::matches("*", "x") && hooks::matches("read|bash", "bash") && !hooks::matches("read|bash", "ba"), "");
+    var pl: u8[>..] = []; hooks::payload("PreToolUse", "bash", "not json \"q\"", "", false, pl);
+    var pdoc: json::Node[>..] = []; var pdec: u8[>..] = [];
+    let proot, _pe = json::parse(pl, pdoc, pdec);
+    check("hooks: payload valid JSON for invalid input", proot != null, pl);
+    cfg.mode = jc::MODE_PLAN;
+    var rs: u8[>..] = [];
+    check("hooks: skipped in plan mode for blocked tools", hooks::pre_tool(cfg, "bash", "{\"command\":\"rm x\"}", rs), rs);
+    cfg.mode = jc::MODE_NORMAL;
+    out.clear(); ok = tools::exec(cfg, "write", "{\"file_path\":\".jgoose/hooks.json\",\"content\":\"{}\"}", out);
+    check("hooks: tools cannot write project hooks", !ok, out);
     var st: u8[>..] = []; hooks::status(cfg, st);
     check("hooks: status lists both", find(st, "PreToolUse [bash|edit]") >= 0 && find(st, "PostToolUse [bash]") >= 0, st);
 

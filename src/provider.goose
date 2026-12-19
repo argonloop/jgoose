@@ -46,6 +46,8 @@ fn complete_once(cfg: const jc::Config&, system: const u8[:], tools_json: const 
     var perr: u8[>..] = [];
     var pending: u8[>..] = [];
     var raw: u8[>..] = [];       // whole body, kept for error reporting
+    var ev: u8[>..] = [];        // data of the SSE event being accumulated
+    var has_data = false;
     var rc: i32 = 1;
     while rc == 1 {
         var chunk: u8[>..] = [];
@@ -64,11 +66,14 @@ fn complete_once(cfg: const jc::Config&, system: const u8[:], tools_json: const 
                 var line = pending[start..i];
                 if line.len > 0 && line[line.len - 1] == '\r' { line = line[..line.len - 1]; }
                 if starts_with(line, "data:") {
-                    let data = trim(line[5..]);
-                    if data.len > 0 && data != "[DONE]" {
-                        if anthropic { anthropic_event(data, p, cur_id, cur_name, cur_text, blocks, perr); }
-                        else { openai_event(data, p, cur_id, cur_name, cur_text, blocks, perr); }
-                    }
+                    // SSE: strip one optional leading space; multiple data lines join with '\n'.
+                    var d = line[5..];
+                    if d.len > 0 && d[0] == ' ' { d = d[1..]; }
+                    if has_data { ev.push('\n'); }
+                    ev.append(d); has_data = true;
+                } else if line.len == 0 && has_data {
+                    sse_dispatch(anthropic, ev, p, cur_id, cur_name, cur_text, blocks, perr);
+                    ev.clear(); has_data = false;
                 }
                 start = i + 1;
             }
@@ -81,6 +86,7 @@ fn complete_once(cfg: const jc::Config&, system: const u8[:], tools_json: const 
             pending.append(rest);
         }
     }
+    if has_data { sse_dispatch(anthropic, ev, p, cur_id, cur_name, cur_text, blocks, perr); }
     let status = sys::stream_status(h);
     sys::stream_close(h);
     guard status >= 200 && status < 300 else { format(err, "provider: HTTP ", status, ": "); short_error(raw, err); return false; }
@@ -93,6 +99,12 @@ fn complete_once(cfg: const jc::Config&, system: const u8[:], tools_json: const 
     usage.cost_usd += if p.has_cost { p.cost } else { pricing::cost(cfg, p.in_tok, p.out_tok) };
     history.push(jc::Msg { role: jc::ASSISTANT, blocks: copy(blocks) });
     return true;
+}
+
+fn sse_dispatch(anthropic: bool, data: const u8[:], p: Parser&, id: u8[>..]&, name: u8[>..]&, text: u8[>..]&, blocks: jc::Block[>..]&, perr: u8[>..]&) {
+    guard data.len > 0 && trim(data) != "[DONE]" else { return; }
+    if anthropic { anthropic_event(data, p, id, name, text, blocks, perr); }
+    else { openai_event(data, p, id, name, text, blocks, perr); }
 }
 
 struct Parser { kind: i64, index: i64, in_tok: i64, out_tok: i64, failed: bool, cost: f64, has_cost: bool }
@@ -420,6 +432,56 @@ fn short_error(raw: const u8[:], out: u8[>..]&) {
     if raw.len > 500 { out.append(raw[..500]); out.append("…"); } else { out.append(raw); }
 }
 
+fn tok_char(c: u8) -> bool { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.'; }
+fn lower(c: u8) -> u8 { return if c >= 'A' && c <= 'Z' { c + 32 } else { c }; }
+fn starts_ci(s: const u8[:], p: const u8[:]) -> bool {
+    guard s.len >= p.len else { return false; }
+    var i: i64 = 0;
+    while i < p.len { guard lower(s[i]) == p[i] else { return false; } i++; }
+    return true;
+}
+
+// Copies s to out with secrets masked: sk-... keys, Bearer tokens, and values of
+// api_key / apikey / api-key / x-api-key / authorization / token keys (JSON or header style).
+fn redact(s: const u8[:], out: u8[>..]&) {
+    var i: i64 = 0;
+    while i < s.len {
+        let prev_tok = i > 0 && tok_char(s[i - 1]);
+        if !prev_tok && starts_with(s[i..], "sk-") {
+            var e = i + 3; while e < s.len && tok_char(s[e]) { e++; }
+            if e - i >= 11 { out.append("sk-***"); i = e; continue; }
+        }
+        if !prev_tok && starts_ci(s[i..], "bearer ") {
+            var e = i + 7; while e < s.len && s[e] == ' ' { e++; }
+            let b = e; while e < s.len && tok_char(s[e]) { e++; }
+            if e > b { out.append(s[i .. i + 7]); out.append("***"); i = e; continue; }
+        }
+        var matched = false;
+        if !prev_tok {
+            for k in ["x-api-key", "api_key", "apikey", "api-key", "authorization", "access_token", "token"] {
+                guard !matched && starts_ci(s[i..], k);
+                var e = i + k.len;
+                guard e >= s.len || !tok_char(s[e]);
+                if e < s.len && s[e] == '"' { e++; }
+                while e < s.len && s[e] == ' ' { e++; }
+                guard e < s.len && (s[e] == ':' || s[e] == '='); e++;
+                while e < s.len && s[e] == ' ' { e++; }
+                var quoted = false;
+                if e < s.len && s[e] == '"' { quoted = true; e++; }
+                var vs = e;
+                if starts_ci(s[vs..], "bearer ") { vs += 7; e = vs; }
+                while e < s.len && s[e] != '"' && s[e] != ',' && s[e] != '}' && s[e] != '\n' && (quoted || s[e] != ' ') { e++; }
+                guard e > vs;
+                out.append(s[i .. vs]);
+                out.append("***");
+                i = e; matched = true;
+            }
+        }
+        if matched { continue; }
+        out.push(s[i]); i++;
+    }
+}
+
 fn retryable(err: const u8[:]) -> bool {
     for code in ["HTTP 429", "HTTP 500", "HTTP 502", "HTTP 503", "HTTP 504", "HTTP 529", "transport error"] {
         if find(err, code) >= 0 { return true; }
@@ -461,6 +523,7 @@ fn complete_retry(cfg: const jc::Config&, system: const u8[:], tools_json: const
     loop {
         var e: u8[>..] = [];
         if complete_once(cfg, system, tools_json, history, usage, e) { return true; }
+        var red: u8[>..] = []; redact(e, red); e.clear(); e.append(red);
         guard attempt < 4 && retryable(e) else { err.append(e); return false; }
         let wait_s = 1 << attempt;
         ui::info(str("⟳ ", e, " · retrying in ", wait_s, "s (attempt ", attempt + 1, "/4, esc to stop)"));

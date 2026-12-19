@@ -71,3 +71,52 @@ fn sse_pick(body: const u8[:], id: i64, out: u8[>..]&) -> bool {
     };
     return found;
 }
+
+// Appends s as a double-quoted curl config string (escapes \ " and control chars).
+fn curl_quote(out: u8[>..]&, s: const u8[:]) {
+    out.push('"');
+    for c in s {
+        if c == '\\' { out.append("\\\\"); }
+        else if c == '"' { out.append("\\\""); }
+        else if c == '\n' { out.append("\\n"); }
+        else if c == '\r' { out.append("\\r"); }
+        else if c == '\t' { out.append("\\t"); }
+        else if c < 32 { out.push(' '); }
+        else { out.push(c); }
+    }
+    out.push('"');
+}
+
+// Builds a curl config (fed via `curl -K -` on stdin) so headers, tokens and the body never appear on argv.
+// headers: "K: v\n" lines. Header lines containing CR/LF are impossible after splitting; empty ones are skipped.
+fn curl_config(out: u8[>..]&, url: const u8[:], headers: const u8[:], sid: const u8[:], body: const u8[:], timeout_s: i64) {
+    out.append("silent\nshow-error\nrequest = \"POST\"\ndump-header = \"-\"\n");
+    out.append("max-time = "); format(out, timeout_s); out.push('\n');
+    out.append("header = \"Content-Type: application/json\"\n");
+    out.append("header = \"Accept: application/json, text/event-stream\"\n");
+    out.append("header = \"MCP-Protocol-Version: 2025-06-18\"\n");
+    if sid.len > 0 { out.append("header = "); curl_quote(out, str("Mcp-Session-Id: ", sid)); out.push('\n'); }
+    each_split(headers, '\n') { h => let t = trim(h); if t.len > 0 { out.append("header = "); curl_quote(out, t); out.push('\n'); } };
+    out.append("data-binary = "); curl_quote(out, body); out.push('\n');
+    out.append("url = "); curl_quote(out, url); out.push('\n');
+}
+
+// Splits `curl -D -` output into the final header block and body. Returns the HTTP status (0 if none).
+fn split_response(raw: const u8[:], hdr: u8[>..]&, body: u8[>..]&) -> i64 {
+    var pos: i64 = 0;
+    var status: i64 = 0;
+    loop {
+        let rest = raw[pos..];
+        if !starts_with(rest, "HTTP/") { break; }
+        var end = find(rest, "\r\n\r\n"); var sep: i64 = 4;
+        if end < 0 { end = find(rest, "\n\n"); sep = 2; }
+        if end < 0 { end = rest.len; sep = 0; }
+        hdr.clear(); hdr.append(rest[..end]);
+        let sp = find(rest, " ");
+        status = 0;
+        if sp > 0 { var i = sp + 1; while i < end && rest[i] >= '0' && rest[i] <= '9' { status = status * 10 + (rest[i] - '0'); i++; } }
+        pos += end + sep;
+    }
+    body.append(raw[pos..]);
+    return status;
+}

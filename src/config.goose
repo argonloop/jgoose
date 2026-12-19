@@ -6,7 +6,8 @@ import json;
 import src.types;
 import src.sys;
 
-struct Args { resume: u8[..64], list_sessions: bool, help: bool, version: bool, plain: bool, print: bool = false, json: bool = false, prompt: u8[>..] }
+// allow: comma-separated tools pre-approved for the session (--allow, used by subagents to inherit grants).
+struct Args { resume: u8[..64], allow: u8[..512] = "", list_sessions: bool, help: bool, version: bool, plain: bool, print: bool = false, json: bool = false, prompt: u8[>..] }
 fn new_args() -> Args { return Args { resume: [], list_sessions: false, help: false, version: false, plain: false, prompt: [] }; }
 fn new_config() -> jc::Config { return jc::Config { provider: [], model: [], api_key: [], base_url: [], max_tokens: 8192, cwd: [], home: [], session_id: [], auto_approve: false, mode: 0, verbose: false }; }
 
@@ -23,18 +24,28 @@ fn set_provider_defaults(cfg: jc::Config&, p: const u8[:]) {
 
 fn set_key(cfg: jc::Config&, name: const u8[:]) {
     var k: u8[>..] = [];
-    if ::env(name, k) && k.len > 0 { cfg.api_key.clear(); cfg.api_key.append(k); }
+    if ::env(name, k) && k.len > 0 && k.len <= 512 { cfg.api_key.clear(); cfg.api_key.append(k); }
+}
+
+// Config strings have fixed capacity (see jc::Config); overflowing one aborts the process,
+// so every external value is length-checked first. Returns false + err when x is too long.
+fn fits(x: const u8[:], cap: i64, what: const u8[:], err: u8[>..]&) -> bool {
+    if x.len <= cap { return true; }
+    err.append(str(what, " is too long (", x.len, " bytes, max ", cap, ")"));
+    return false;
 }
 
 // Core of load, taking argv explicitly (argv[0] is the program) so tests can drive it.
 fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) -> bool {
     var cwd: u8[>..] = []; sys::getcwd(cwd);
+    guard fits(cwd, 1024, "working directory path", err) else { return false; }
     cfg.cwd.clear(); cfg.cwd.append(cwd);
     // home
     var home: u8[>..] = [];
     if !::env("JCODE_HOME", home) || home.len == 0 {
         home.clear(); var h: u8[>..] = []; ::env("HOME", h); home.append(h); home.append("/.jcode-goose");
     }
+    guard fits(home, 1000, "JCODE_HOME", err) else { return false; }
     cfg.home.clear(); cfg.home.append(home);
     ::make_dir(home); ::make_dir(str(home, "/sessions"));
 
@@ -44,13 +55,25 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
     var i = 1;
     while i < argv.len {
         let a = argv[i];
-        let need = a == "--provider" || a == "--model" || a == "--resume" || a == "-p";
+        let need = a == "--provider" || a == "--model" || a == "--resume" || a == "-p" || a == "--mode" || a == "--allow";
         if need && i + 1 >= argv.len { err.append(str("missing value for ", a)); return false; }
         if a == "--provider" { flag_provider.append(argv[i + 1]); i += 2; }
         else if a == "--model" { flag_model.append(argv[i + 1]); i += 2; }
         else if a == "--resume" {
             guard argv[i + 1].len <= 64 else { err.append("session id too long"); return false; }
             args.resume.append(argv[i + 1]); i += 2;
+        }
+        else if a == "--mode" {
+            let m = argv[i + 1];
+            if m == "normal" { cfg.mode = jc::MODE_NORMAL; }
+            else if m == "auto-edit" { cfg.mode = jc::MODE_AUTO_EDIT; }
+            else if m == "plan" { cfg.mode = jc::MODE_PLAN; }
+            else { err.append(str("unknown mode: ", m, " (normal | auto-edit | plan)")); return false; }
+            i += 2;
+        }
+        else if a == "--allow" {
+            guard argv[i + 1].len <= 512 else { err.append("--allow list too long"); return false; }
+            args.allow.clear(); args.allow.append(argv[i + 1]); i += 2;
         }
         else if a == "-p" { args.print = true; if p.len > 0 { p.push(' '); } p.append(argv[i + 1]); i += 2; }
         else if a == "--print" { args.print = true; i++; }
@@ -71,7 +94,10 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
     if args.print || args.json { cfg.headless = true; }
     // --model id@provider
     let at = find(flag_model, "@");
-    if at > 0 && flag_provider.len == 0 { flag_provider.append(flag_model[at + 1 ..]); flag_model.resize(at); }
+    if at > 0 {
+        if flag_provider.len == 0 { flag_provider.append(flag_model[at + 1 ..]); }
+        flag_model.resize(at);
+    }
 
     // config file
     var file_provider: u8[>..] = []; var file_model: u8[>..] = []; var file_url: u8[>..] = [];
@@ -113,14 +139,18 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
 
     // file values apply only when the file's provider matches (or file names none)
     let file_applies = file_provider.len == 0 || file_provider == prov;
+    guard fits(file_model, 128, "config.json model", err) && fits(file_url, 256, "config.json base_url", err) else { return false; }
     if file_applies && file_model.len > 0 { cfg.model.clear(); cfg.model.append(file_model); }
     if file_applies && file_url.len > 0 { cfg.base_url.clear(); cfg.base_url.append(file_url); }
     if file_max > 0 { cfg.max_tokens = file_max; }
     if file_fb.len > 0 && file_fb.len <= 128 { cfg.fallback_model.clear(); cfg.fallback_model.append(file_fb); }
 
     var em: u8[>..] = []; var eu: u8[>..] = [];
-    if ::env("JCODE_MODEL", em) && em.len > 0 { cfg.model.clear(); cfg.model.append(em); }
-    if ::env("JCODE_BASE_URL", eu) && eu.len > 0 { cfg.base_url.clear(); cfg.base_url.append(eu); }
+    ::env("JCODE_MODEL", em); ::env("JCODE_BASE_URL", eu);
+    guard fits(em, 128, "JCODE_MODEL", err) && fits(eu, 256, "JCODE_BASE_URL", err) && fits(flag_model, 128, "--model", err) else { return false; }
+    guard cfg.api_key.len < 512 else { err.append("API key is too long"); return false; }
+    if em.len > 0 { cfg.model.clear(); cfg.model.append(em); }
+    if eu.len > 0 { cfg.base_url.clear(); cfg.base_url.append(eu); }
     if flag_model.len > 0 { cfg.model.clear(); cfg.model.append(flag_model); }
     return true;
 }
@@ -141,6 +171,8 @@ fn usage() {
     print("  --print        headless with the positional prompt");
     print("  --json         headless, print one JSON object {result, session, model, usage, cost_usd, is_error}");
     print("  --yes, -y      run tools without asking");
+    print("  --mode M       normal | auto-edit | plan");
+    print("  --allow T,..   tools allowed without asking (e.g. bash,write)");
     print("  --verbose, -v  verbose output");
     print("  --help, -h     this help");
     print("  --version, -V  print version");

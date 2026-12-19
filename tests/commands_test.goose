@@ -4,6 +4,8 @@ import src.types;
 import src.config;
 import src.session;
 import src.commands;
+import src.commands_custom;
+import src.provider;
 
 fn check(ok: bool, what: const u8[:]) { if !ok { print("FAIL ", what); exit(1); } print("ok   ", what); }
 
@@ -74,6 +76,49 @@ fn main() {
     for m in h { for b in m.blocks { last.clear(); last.append(b.text); } }
     check(last == "r3", "undo order preserved");
     check(run(cfg, h, u, "/rewind undo", p) == commands::NONE, "second undo is a no-op");
+
+    // rewind undo restores at the original position, after which newer messages follow
+    {
+        var h2: jc::Msg[>..] = [];
+        h2.push(umsg(jc::USER, "a")); h2.push(umsg(jc::ASSISTANT, "ra"));
+        h2.push(umsg(jc::USER, "b")); h2.push(umsg(jc::ASSISTANT, "rb"));
+        run(cfg, h2, u, "/rewind 1", p);
+        h2.push(umsg(jc::USER, "c")); h2.push(umsg(jc::ASSISTANT, "rc"));
+        check(run(cfg, h2, u, "/rewind undo", p) == commands::RELOAD_VIEW, "undo after new messages");
+        var order: u8[>..] = [];
+        for m in h2 { for b in m.blocks { order.append(b.text); order.push(','); } }
+        check(order == "a,ra,b,rb,c,rc,", str("undo restores in place: ", order));
+        run(cfg, h2, u, "/rewind 1", p);
+        commands::new_session(cfg);
+        check(run(cfg, h2, u, "/rewind undo", p) == commands::NONE, "new session clears rewind buffer");
+        cfg.session_id.clear(); cfg.session_id.append("20260101-000000-aaaa");
+    }
+    // custom command args
+    {
+        var o: u8[>..] = [];
+        cmdx::substitute("$1|$2|$10|$11|$ARGUMENTS", "a b c d e f g h i j k", o);
+        check(o == "a|b|j|k|a b c d e f g h i j k", str("multi-digit $N: ", o));
+        o.clear(); cmdx::substitute("$12x $1", "p", o);
+        check(o == "x p", str("missing $12 is empty: ", o));
+    }
+    // export path
+    {
+        var w: u8[>..] = [];
+        check(cmdx::export_file(cfg, h, str(home, "/x/y/out.md"), w) && ::file_exists(str(home, "/x/y/out.md")), "export makes parent dirs");
+        var hm: u8[>..] = []; ::env("HOME", hm);
+        w.clear(); cfg.cwd.clear(); cfg.cwd.append(home);
+        check(cmdx::export_file(cfg, h, "~foo.md", w) && w == str(home, "/~foo.md"), str("~foo literal: ", w));
+        cfg.cwd.clear(); cfg.cwd.append(".");
+    }
+    // redaction
+    {
+        var r: u8[>..] = [];
+        provider::redact("bad key sk-or-v1-abcdef0123456789 and Bearer abc.def-123 {\"api_key\": \"secret1\", \"x-api-key\":\"k2\"} x-api-key: hdr3 Authorization: Bearer tok4", r);
+        check(find(r, "abcdef0123") < 0 && find(r, "abc.def") < 0 && find(r, "secret1") < 0 && find(r, "k2") < 0 && find(r, "hdr3") < 0 && find(r, "tok4") < 0, str("redact: ", r));
+        check(find(r, "sk-***") >= 0 && find(r, "Bearer ***") >= 0, "redact keeps markers");
+        r.clear(); provider::redact("task-1234567890 tokens: 5", r);
+        check(r == "task-1234567890 tokens: 5", str("no false positive: ", r));
+    }
 
     // save / rename / unsave
     check(run(cfg, h, u, "/save mylabel", p) == commands::NONE, "/save label");

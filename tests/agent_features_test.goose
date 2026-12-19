@@ -93,6 +93,20 @@ fn main() {
     var tl: u8[>..] = []; tools::todo_lines(tl);
     check("todo_lines", tl == "[ ] first\n[~] second\n", tl);
 
+    // 7. auto-compact backoff: after a failure, maybe_compact skips without calling the provider
+    {
+        agent::window_override = 100;
+        var hist: jc::Msg[>..] = [];
+        for t in ["one", "two", "three"] { hist.push(agent::ctext_msg(jc::USER, str(t, " ", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"))); }
+        var us = jc::Usage { 0, 0 };
+        agent::compact_backoff = 2;
+        let a1 = agent::maybe_compact(cfg, hist, us);
+        let a2 = agent::maybe_compact(cfg, hist, us);
+        check("compact backoff skips", !a1 && !a2 && agent::compact_backoff == 0 && hist.len == 3, "");
+        check("compact budget from window", agent::transcript_budget(cfg) == 200, "");
+        agent::window_override = 0;
+    }
+
     if fails == 0 { print("ALL PASS"); } else { print(fails, " FAILED"); }
     if fails > 0 { exit(1); }
 }

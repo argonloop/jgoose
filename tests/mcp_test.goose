@@ -5,6 +5,7 @@ import json;
 import src.types;
 import src.sys;
 import src.mcp;
+import src.mcp_rpc;
 import src.subagent;
 import src.tools;
 
@@ -46,11 +47,21 @@ fn main() {
     check("http SSE call + session id", r5 && o5 == "HEY", o5);
     check("http status", find(st, "web (http): connected, 1 tools") >= 0, st);
     mcp::stop();
+    // header handling: config on stdin, quoted, injection-safe
+    var cc: u8[>..] = [];
+    mcprpc::curl_config(cc, "http://h/x", "Authorization: Bearer s\"e\\c\nX-A: 1\n\n", "sid1", "{\"a\":\"q\\\"\"}", 60);
+    check("cfg bearer quoted", find(cc, "header = \"Authorization: Bearer s\\\"e\\\\c\"\n") >= 0, cc);
+    check("cfg extra header", find(cc, "header = \"X-A: 1\"\n") >= 0 && find(cc, "header = \"\"") < 0, cc);
+    check("cfg session", find(cc, "header = \"Mcp-Session-Id: sid1\"\n") >= 0, cc);
+    check("cfg body+url", find(cc, "data-binary = \"{\\\"a\\\":\\\"q\\\\\\\"\\\"}\"\n") >= 0 && ends_with(cc, "url = \"http://h/x\"\n"), cc);
+    var hh: u8[>..] = []; var bb: u8[>..] = [];
+    let stc = mcprpc::split_response("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 202 Accepted\r\nMcp-Session-Id: z\r\n\r\n{\"x\":1}", hh, bb);
+    check("split status/body", stc == 202 && bb == "{\"x\":1}" && find(hh, "Mcp-Session-Id: z") >= 0, bb);
     sys::proc_kill(hs); sys::proc_close(hs);
 
     // subagents: a stub child that prints the headless JSON shape
     var stub: u8[>..] = []; stub.append(dir); stub.append("/stub.sh");
-    ::write_file(stub, "#!/bin/sh\n# args: -p <prompt> --json --yes --model <m>\nsleep 1\ncase \"$2\" in *FAILME*) echo '{\"result\":\"boom\",\"session\":\"s\",\"model\":\"m\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1},\"cost_usd\":0.0,\"is_error\":true}';; *) echo \"{\\\"result\\\":\\\"did: $(echo \"$2\" | head -1) model=$6\\\",\\\"session\\\":\\\"s\\\",\\\"model\\\":\\\"m\\\",\\\"usage\\\":{\\\"input_tokens\\\":10,\\\"output_tokens\\\":5},\\\"cost_usd\\\":0.0125,\\\"is_error\\\":false}\";; esac\n");
+    ::write_file(stub, "#!/bin/sh\n# args: -p <prompt> --json --mode M [--yes] [--allow L] --model <m>\nfor a in \"$@\"; do m=$a; done\nsleep 1\ncase \"$2\" in *FAILME*) echo '{\"result\":\"boom\",\"session\":\"s\",\"model\":\"m\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1},\"cost_usd\":0.0,\"is_error\":true}';; *) echo \"{\\\"result\\\":\\\"did: $(echo \"$2\" | head -1) model=$m\\\",\\\"session\\\":\\\"s\\\",\\\"model\\\":\\\"m\\\",\\\"usage\\\":{\\\"input_tokens\\\":10,\\\"output_tokens\\\":5},\\\"cost_usd\\\":0.0125,\\\"is_error\\\":false}\";; esac\n");
     var so: u8[>..] = []; sys::run(str("chmod +x ", stub), "", 5000, so);
     subagent::exe_override.append(stub);
     var ss: u8[>..] = []; subagent::schema_json(ss);

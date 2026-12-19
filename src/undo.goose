@@ -6,6 +6,7 @@ import std;
 import os;
 import src.types;
 import src.sys;
+import src.tools_path;
 
 // Label of the current user turn; its checkpoint dir is created lazily on the first snapshot.
 var cur_label: u8[>..] = [];
@@ -35,7 +36,22 @@ fn cp_dir(cfg: const jc::Config&, n: i64, out: u8[>..]&) { session_dir(cfg, out)
 
 // Call before a tool modifies `path` (absolute). Records its current content (or that it did not exist)
 // in the checkpoint of the current turn. Cheap no-op if already recorded this turn.
-fn snapshot(cfg: const jc::Config&, path: const u8[:]) {
+fn snapshot(cfg: const jc::Config&, path: const u8[:]) { var w: u8[>..] = []; snapshot_ok(cfg, path, w); }
+
+// Like snapshot; on failure appends a warning (leading newline) to warn and returns false.
+// Paths are keyed by their normalized absolute form. An existing but unreadable file is not recorded.
+fn snapshot_ok(cfg: const jc::Config&, path0: const u8[:], warn: u8[>..]&) -> bool {
+    guard cfg.home.len > 0 else { return true; }   // no state dir configured: tracking disabled
+    var path: u8[>..] = []; tpath::norm(path0, path);
+    if find(path, "\n") >= 0 || find(path, "\t") >= 0 {
+        warn.append("\n[undo: path contains a tab/newline; change not tracked]"); return false;
+    }
+    var data: u8[>..] = [];
+    let present = ::file_exists(path);
+    if present && !::read_file(path, data) {
+        warn.append(str("\n[undo: cannot read ", path, " before change; it will not be restorable by /undo]"));
+        return false;
+    }
     if cur_n == 0 {
         cur_n = max_n(cfg) + 1;
         var d: u8[>..] = []; cp_dir(cfg, cur_n, d);
@@ -53,11 +69,20 @@ fn snapshot(cfg: const jc::Config&, path: const u8[:]) {
         let _k, p, _h2 = split_once(rest, '\t');
         if p == path { seen = true; }
     };
-    guard !seen else { return; }
-    var data: u8[>..] = [];
-    let existed = ::file_exists(path) && ::read_file(path, data);
-    if existed { ::write_file(str(d, "/f", count), data); }
-    ::append_file(str(d, "/manifest"), str(count, "\t", if existed { "E" } else { "N" }, "\t", path, "\n"));
+    guard !seen else { return true; }
+    if present && !::write_file(str(d, "/f", count), data) {
+        warn.append(str("\n[undo: cannot store backup of ", path, "; change not tracked]"));
+        return false;
+    }
+    ::append_file(str(d, "/manifest"), str(count, "\t", if present { "E" } else { "N" }, "\t", path, "\n"));
+    return true;
+}
+
+// Deletes a checkpoint dir (flat: files only) without a shell.
+fn remove_dir(d: const u8[:]) {
+    var names: u8[>..] = [];
+    if ::list_dir(d, names) { each_split(names, '\n') { if it.len > 0 { ::delete_file(str(d, "/", it)); } }; }
+    ::delete_dir(d);
 }
 
 // Starts a new checkpoint (called by agent::run_turn at the start of each user turn).
@@ -83,19 +108,20 @@ fn undo(cfg: const jc::Config&, out: u8[>..]&) -> bool {
                 let i, rest, _h = split_once(it, '\t');
                 let k, p, _h2 = split_once(rest, '\t');
                 if k == "E" {
-                    var data: u8[>..] = []; ::read_file(str(d, "/f", i), data);
-                    if ::write_file(p, data) { out.append(str("  restored ", p, "\n")); } else { out.append(str("  FAILED to restore ", p, "\n")); }
+                    var data: u8[>..] = [];
+                    if !::read_file(str(d, "/f", i), data) { out.append(str("  SKIPPED ", p, " (backup missing)\n")); }
+                    else if ::write_file_atomic(p, data) { out.append(str("  restored ", p, "\n")); } else { out.append(str("  FAILED to restore ", p, "\n")); }
                 } else {
                     ::delete_file(p);
                     out.append(str("  deleted ", p, " (did not exist before)\n"));
                 }
             };
             out.append("note: changes made by bash commands are not tracked and were not undone");
-            var o: u8[>..] = []; sys::run(str("rm -rf '", d, "'"), "", 10000, o);
+            remove_dir(d);
             if n == cur_n { cur_n = 0; }
             return true;
         }
-        var o: u8[>..] = []; sys::run(str("rm -rf '", d, "'"), "", 10000, o);
+        remove_dir(d);
         n--;
     }
     out.append("nothing to undo (only write/edit/multiedit changes are tracked, not bash)");

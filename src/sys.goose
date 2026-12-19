@@ -23,5 +23,9 @@ extern fn proc_close_stdin(h: i32) = "jc_proc_close_stdin";
 extern fn proc_read(h: i32, wait_ms: i32, out: u8[>..]&) -> i32 = "jc_proc_read"; // 1 running, 0 exited+drained, -1 bad
 extern fn proc_exit_code(h: i32) -> i32 = "jc_proc_exit_code";
 extern fn proc_kill(h: i32) = "jc_proc_kill";
+extern fn proc_term(h: i32) = "jc_proc_term";
 extern fn proc_close(h: i32) = "jc_proc_close";
 extern fn self_exe(out: u8[>..]&) = "jc_self_exe";                            // absolute path of this binary
+extern fn realpath_raw(path: const u8[:], out: u8[>..]&) -> i32 = "jc_realpath";
+// Canonical absolute path with symlinks resolved; false if path does not exist.
+fn realpath(path: const u8[:], out: u8[>..]&) -> bool { return realpath_raw(path, out) != 0; }

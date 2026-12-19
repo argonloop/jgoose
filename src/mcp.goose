@@ -138,6 +138,7 @@ fn rpc(si: i64, method: const u8[:], params: const u8[:], notify: bool, resp: u8
             }
             if mid == id { resp.append(line); return true; }
         }
+        if ui::poll_cancel() { err.append("cancelled"); return false; }
         if ::time() - t0 > TIMEOUT_S { err.append("timed out after 60s waiting for "); err.append(method); return false; }
         let rc = sys::proc_read(s.h, 100, buf);
         if rc != 1 && find(buf, "\n") < 0 {
@@ -149,32 +150,28 @@ fn rpc(si: i64, method: const u8[:], params: const u8[:], notify: bool, resp: u8
     }
 }
 
-fn tmp_path(tag: const u8[:], out: u8[>..]&) {
-    out.append("/tmp/jgoose-mcp-"); format(out, ::time_ns()); out.push('-'); out.append(tag);
-}
-
 // Streamable HTTP POST via the curl CLI (sys::http cannot return response headers, needed for Mcp-Session-Id).
+// Config (headers, tokens, body) goes on curl's stdin via `-K -`: nothing secret on argv, no temp files.
 fn http_rpc(si: i64, msg: const u8[:], id: i64, resp: u8[>..]&, err: u8[>..]&) -> bool {
     var s = servers[si];
-    var bodyf: u8[>..] = []; tmp_path("req", bodyf);
-    var hdrf: u8[>..] = []; tmp_path("hdr", hdrf);
-    var outf: u8[>..] = []; tmp_path("out", outf);
-    if !::write_file(bodyf, msg) { err.append("cannot write temp file"); return false; }
-    var cmd: u8[>..] = [];
-    cmd.append("curl -sS -m 60 -X POST -D "); mcprpc::shell_quote(cmd, hdrf);
-    cmd.append(" -o "); mcprpc::shell_quote(cmd, outf);
-    cmd.append(" -w '%{http_code}' -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -H 'MCP-Protocol-Version: 2025-06-18'");
-    if s.sid.len > 0 { cmd.append(" -H "); mcprpc::shell_quote(cmd, str("Mcp-Session-Id: ", s.sid)); }
-    each_split(s.headers, '\n') { h => if h.len > 0 { cmd.append(" -H "); mcprpc::shell_quote(cmd, h); } };
-    cmd.append(" --data-binary @"); mcprpc::shell_quote(cmd, bodyf);
-    cmd.push(' '); mcprpc::shell_quote(cmd, s.url);
-    var so: u8[>..] = [];
-    let code = sys::run(cmd, "", 65000, so);
-    var hdr: u8[>..] = []; ::read_file(hdrf, hdr);
-    var body: u8[>..] = []; ::read_file(outf, body);
-    ::delete_file(bodyf); ::delete_file(hdrf); ::delete_file(outf);
-    let status_t = trim(so);
-    if code != 0 { err.append("http request failed: "); err.append(status_t); return false; }
+    var conf: u8[>..] = [];
+    mcprpc::curl_config(conf, s.url, s.headers, s.sid, msg, TIMEOUT_S as i64);
+    let h = sys::proc_open("exec curl -K -", "", 0);
+    if h < 0 { err.append("cannot start curl"); return false; }
+    sys::proc_write(h, conf); sys::proc_close_stdin(h);
+    var raw: u8[>..] = [];
+    let t0 = ::time();
+    loop {
+        let rc = sys::proc_read(h, 100, raw);
+        if rc != 1 { break; }
+        if ui::poll_cancel() { sys::proc_kill(h); sys::proc_close(h); err.append("cancelled"); return false; }
+        if ::time() - t0 > TIMEOUT_S + 5.0 { sys::proc_kill(h); sys::proc_close(h); err.append("timed out after 60s"); return false; }
+    }
+    let code = sys::proc_exit_code(h); sys::proc_close(h);
+    var hdr: u8[>..] = []; var body: u8[>..] = [];
+    let status = mcprpc::split_response(raw, hdr, body);
+    if code != 0 || status == 0 { err.append(str("http request failed (curl exit ", code, "): ")); err.append(trim(if raw.len > 300 { raw[..300] } else { raw[..] })); return false; }
+    let status_t = str(status);
     var ctype_sse = false;
     each_split(hdr, '\n') { l0 =>
         let l = trim(l0);

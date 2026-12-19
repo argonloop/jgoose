@@ -11,6 +11,7 @@ import src.undo;
 import src.mcp;
 import src.subagent;
 import src.tools_websearch;
+import src.tools_path;
 
 let MAX_OUT: i64 = 30000;
 
@@ -57,16 +58,17 @@ fn schema_json(out: u8[>..]&) {
 
 // ---- helpers ----
 
-fn resolve(cfg: const jc::Config&, p: const u8[:], out: u8[>..]&) {
-    if p.len > 0 && p[0] == '/' { out.append(p); return; }
-    if p.len > 0 && p[0] == '~' {
-        var h: u8[>..] = []; ::env("HOME", h); out.append(h); out.append(p[1..]); return;
-    }
-    out.append(cfg.cwd);
-    if p.len == 0 || p == "." { return; }
-    if out.len > 0 && out[out.len - 1] != '/' { out.push('/'); }
-    out.append(p);
+fn resolve(cfg: const jc::Config&, p: const u8[:], out: u8[>..]&) { tpath::resolve(cfg.cwd, p, out); }
+
+// Confinement check + undo snapshot before a tool modifies path. False (reason in out) if refused.
+fn prepare_write(cfg: const jc::Config&, path: const u8[:], out: u8[>..]&, warn: u8[>..]&) -> bool {
+    if !tpath::check_write(cfg, path, out) { return false; }
+    undo::snapshot_ok(cfg, path, warn);
+    return true;
 }
+
+// Atomic replace (temp file in same dir + rename, keeps mode).
+fn save(path: const u8[:], data: const u8[:]) -> bool { return ::write_file_atomic(path, data); }
 
 fn make_parents(path: const u8[:]) {
     for i in 1 .. path.len {
@@ -201,12 +203,13 @@ fn t_write(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
     let content, ok2 = json::as_string(json::member(root, "content"));
     if !ok || !ok2 { out.append("missing 'file_path' or 'content'"); return false; }
     var path: u8[>..] = []; resolve(cfg, fp, path);
+    var warn: u8[>..] = [];
+    if !prepare_write(cfg, path, out, warn) { return false; }
     make_parents(path);
-    undo::snapshot(cfg, path);
     var old: u8[>..] = [];
     let existed = ::read_file(path, old);
-    if !::write_file(path, content) { out.append("cannot write file: "); out.append(path); return false; }
-    out.append(if existed { "wrote " } else { "created " }); format(out, content.len); out.append(" bytes to "); out.append(path);
+    if !save(path, content) { out.append("cannot write file: "); out.append(path); return false; }
+    out.append(if existed { "wrote " } else { "created " }); format(out, content.len); out.append(" bytes to "); out.append(path); out.append(warn);
     var d: u8[>..] = []; diff::unified(old, content, 3, d);
     if d.len > 0 { out.push('\n'); out.append(d); truncate(out, 0); }
     return true;
@@ -218,27 +221,17 @@ fn t_edit(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
     let news, ok3 = json::as_string(json::member(root, "new_string"));
     if !ok || !ok2 || !ok3 { out.append("missing 'file_path', 'old_string' or 'new_string'"); return false; }
     let all, _h = json::as_bool(json::member(root, "replace_all"));
-    if olds.len == 0 { out.append("old_string must not be empty"); return false; }
-    if olds == news { out.append("old_string and new_string are identical"); return false; }
     var path: u8[>..] = []; resolve(cfg, fp, path);
     var data: u8[>..] = [];
     if !::read_file(path, data) { out.append("cannot read file: "); out.append(path); return false; }
-    let n = count_occ(data, olds);
-    if n == 0 { out.append("old_string not found in "); out.append(path); return false; }
-    if n > 1 && !all {
-        out.append("old_string occurs "); format(out, n);
-        out.append(" times; add context to make it unique or set replace_all");
-        return false;
-    }
-    var res: u8[>..] = [];
-    if all { format_replaced(res, data, olds, news); }
-    else {
-        let k = find(data, olds);
-        res.append(data[..k]); res.append(news); res.append(data[k + olds.len ..]);
-    }
-    undo::snapshot(cfg, path);
-    if !::write_file(path, res) { out.append("cannot write file: "); out.append(path); return false; }
-    out.append("replaced "); format(out, if all { n } else { 1 }); out.append(" occurrence(s) in "); out.append(path);
+    var res: u8[>..] = []; res.append(data);
+    var err: u8[>..] = [];
+    let n = apply_edit(res, olds, news, all, err);
+    if n == 0 { out.append(err); out.append(" in "); out.append(path); return false; }
+    var warn: u8[>..] = [];
+    if !prepare_write(cfg, path, out, warn) { return false; }
+    if !save(path, res) { out.append("cannot write file: "); out.append(path); return false; }
+    out.append("replaced "); format(out, n); out.append(" occurrence(s) in "); out.append(path); out.append(warn);
     var d: u8[>..] = []; diff::unified(data, res, 3, d);
     if d.len > 0 { out.push('\n'); out.append(d); truncate(out, 0); }
     return true;
@@ -366,18 +359,32 @@ fn t_todo(root: json::Node?, out: u8[>..]&) -> bool {
     return true;
 }
 
-// One exact replacement step on buf (in place). False + message in err on failure.
-fn apply_edit(buf: u8[>..]&, olds: const u8[:], news: const u8[:], all: bool, err: u8[>..]&) -> bool {
-    if olds.len == 0 { err.append("old_string must not be empty"); return false; }
-    if olds == news { err.append("old_string and new_string are identical"); return false; }
+// "\n" -> "\r\n" (lone \n only).
+fn to_crlf(s: const u8[:], out: u8[>..]&) {
+    for i in 0 .. s.len {
+        if s[i] == '\n' && (i == 0 || s[i - 1] != '\r') { out.push('\r'); }
+        out.push(s[i]);
+    }
+}
+
+// One exact replacement step on buf (in place). Returns occurrences replaced; 0 + message in err on failure.
+// If buf uses CRLF line endings and old_string has bare LFs, old/new are converted to CRLF.
+fn apply_edit(buf: u8[>..]&, olds0: const u8[:], news0: const u8[:], all: bool, err: u8[>..]&) -> i64 {
+    if olds0.len == 0 { err.append("old_string must not be empty"); return 0; }
+    if olds0 == news0 { err.append("old_string and new_string are identical"); return 0; }
+    var ob: u8[>..] = []; var nb: u8[>..] = [];
+    if find(buf, "\r\n") >= 0 && find(olds0, "\n") >= 0 && find(olds0, "\r\n") < 0 && count_occ(buf, olds0) == 0 {
+        to_crlf(olds0, ob); to_crlf(news0, nb);
+    } else { ob.append(olds0); nb.append(news0); }
+    let olds = ob[..]; let news = nb[..];
     let n = count_occ(buf, olds);
-    if n == 0 { err.append("old_string not found"); return false; }
-    if n > 1 && !all { err.append("old_string occurs "); format(err, n); err.append(" times; add context or set replace_all"); return false; }
+    if n == 0 { err.append("old_string not found"); return 0; }
+    if n > 1 && !all { err.append("old_string occurs "); format(err, n); err.append(" times; add context to make it unique or set replace_all"); return 0; }
     var res: u8[>..] = [];
     if all { format_replaced(res, buf, olds, news); }
     else { let k = find(buf, olds); res.append(buf[..k]); res.append(news); res.append(buf[k + olds.len ..]); }
     buf.clear(); buf.append(res);
-    return true;
+    return if all { n } else { 1 };
 }
 
 fn t_multiedit(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
@@ -397,14 +404,15 @@ fn t_multiedit(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool
             let w, h2 = json::as_string(json::member(e, "new_string"));
             let all, _h = json::as_bool(json::member(e, "replace_all"));
             if !h1 || !h2 { failed = true; err.append("missing old_string/new_string"); }
-            else if !apply_edit(buf, o, w, all, err) { failed = true; }
+            else if apply_edit(buf, o, w, all, err) == 0 { failed = true; }
         }
     };
     if failed { out.append("edit "); format(out, n); out.append(" failed: "); out.append(err); out.append(" (no changes written to "); out.append(path); out.push(')'); return false; }
     if n == 0 { out.append("missing or empty 'edits'"); return false; }
-    undo::snapshot(cfg, path);
-    if !::write_file(path, buf) { out.append("cannot write file: "); out.append(path); return false; }
-    out.append("applied "); format(out, n); out.append(" edit(s) to "); out.append(path);
+    var warn: u8[>..] = [];
+    if !prepare_write(cfg, path, out, warn) { return false; }
+    if !save(path, buf) { out.append("cannot write file: "); out.append(path); return false; }
+    out.append("applied "); format(out, n); out.append(" edit(s) to "); out.append(path); out.append(warn);
     var d: u8[>..] = []; diff::unified(data, buf, 3, d);
     if d.len > 0 { out.push('\n'); out.append(d); truncate(out, 0); }
     return true;

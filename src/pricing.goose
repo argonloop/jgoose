@@ -59,6 +59,9 @@ fn cache_path(cfg: const jc::Config&, out: u8[>..]&) {
 }
 
 // Loads (refreshing if older than 24h or missing) the compact cache text into out.
+// Set after a failed catalog fetch so later calls in this process do not refetch.
+var fetch_failed = false;
+
 fn load_cache(cfg: const jc::Config&, out: u8[>..]&) -> bool {
     var path: u8[>..] = [];
     cache_path(cfg, path);
@@ -68,11 +71,12 @@ fn load_cache(cfg: const jc::Config&, out: u8[>..]&) -> bool {
         let t, ok = json::as_f64(json::member(root, "fetched_at"));
         if ok && ::time() - t < 86400.0 { return true; }
     }
+    guard !fetch_failed else { return out.len > 0; }
     var raw: u8[>..] = [];
     let status = sys::http("GET", "https://openrouter.ai/api/v1/models", "Accept: application/json\n", "", 20, raw);
-    if status < 200 || status >= 300 { return out.len > 0; }  // stale cache beats nothing
+    if status < 200 || status >= 300 { fetch_failed = true; return out.len > 0; }  // stale cache beats nothing
     var compact: u8[>..] = [];
-    guard compact_catalog(raw, compact) else { return out.len > 0; }
+    guard compact_catalog(raw, compact) else { fetch_failed = true; return out.len > 0; }
     if path.len > 0 { ::write_file_atomic(path, compact); }
     out.clear(); out.append(compact);
     return true;

@@ -57,6 +57,36 @@ fn main() {
     run(cfg, "todo", """{"action":"update","id":1,"status":"completed"}""", true, "[x] 1. write tests");
     run(cfg, "todo", """{"action":"update","id":9,"status":"completed"}""", false, "no todo");
     run(cfg, "todo", """{"action":"list"}""", true, "[ ] 2. ship");
+    // F2 confinement
+    sys::run(str("mkdir -p ", dir, "/../tmp_tools_out && ln -sf ", dir, "/../tmp_tools_out ", dir, "/esc && ln -sf /nonexistent/zz ", dir, "/dang"), "", 5000, rm);
+    run(cfg, "write", """{"file_path":"../tmp_tools_evil.txt","content":"x"}""", false, "outside the working directory");
+    run(cfg, "write", """{"file_path":"/tmp/jgoose_evil.txt","content":"x"}""", false, "outside the working directory");
+    run(cfg, "write", """{"file_path":"~/jgoose_evil.txt","content":"x"}""", false, "outside the working directory");
+    run(cfg, "write", """{"file_path":"esc/evil.txt","content":"x"}""", false, "outside the working directory");
+    run(cfg, "write", """{"file_path":"dang","content":"x"}""", false, "refused");
+    run(cfg, "write", """{"file_path":"a/../a/./ok.txt","content":"x"}""", true, "created 1 bytes");
+    run(cfg, "write", """{"file_path":".jgoose/hooks.json","content":"{}"}""", false, "jgoose configuration");
+    run(cfg, "read", """{"file_path":"../tmp_tools_out/../tmp_tools/a/ok.txt"}""", true, "     1\tx");
+    let esc_ok = !::file_exists(str(dir, "/../tmp_tools_evil.txt")) && !::file_exists(str(dir, "/../tmp_tools_out/evil.txt"));
+    if !esc_ok { fails++; }
+    print(if esc_ok { "PASS " } else { "FAIL " }, "no files escaped cwd");
+    // F11 atomic write keeps mode
+    sys::run(str("printf 'echo hi\n' > ", dir, "/x.sh && chmod 755 ", dir, "/x.sh"), "", 5000, rm);
+    run(cfg, "edit", """{"file_path":"x.sh","old_string":"hi","new_string":"yo"}""", true, "replaced 1");
+    var mo: u8[>..] = []; sys::run(str("ls -l ", dir, "/x.sh; ls ", dir), "", 5000, mo);
+    let mode_ok = starts_with(mo, "-rwxr-xr-x") && find(mo, ".tmp") < 0;
+    if !mode_ok { fails++; }
+    print(if mode_ok { "PASS " } else { "FAIL " }, "atomic edit keeps mode, no temp left: ", mo);
+    // CRLF
+    ::write_file(str(dir, "/w.txt"), "one\r\ntwo\r\nthree\r\n");
+    run(cfg, "edit", """{"file_path":"w.txt","old_string":"one\ntwo","new_string":"ONE\nTWO"}""", true, "replaced 1");
+    run(cfg, "multiedit", """{"file_path":"w.txt","edits":[{"old_string":"TWO\nthree","new_string":"2\n3"}]}""", true, "applied 1");
+    var cr: u8[>..] = []; ::read_file(str(dir, "/w.txt"), cr);
+    let cr_ok = cr == "ONE\r\n2\r\n3\r\n";
+    if !cr_ok { fails++; }
+    print(if cr_ok { "PASS " } else { "FAIL " }, "CRLF edits keep CRLF");
+    sys::run(str("rm -rf ", dir, "/../tmp_tools_out"), "", 5000, rm);
+
     run(cfg, "nope", """{}""", false, "unknown tool");
     run(cfg, "read", """not json""", false, "invalid tool input");
 

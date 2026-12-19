@@ -51,6 +51,10 @@ fn main() {
     check(l.len > 0, "list nonempty");
     var miss: jc::Msg[>..] = []; var me: u8[>..] = [];
     check(!session::load(cfg, "nope", miss, me), "missing session errors");
+    for bad in ["../x", "a/b", "/etc/passwd", "..", "~root", ".hidden"] {
+        var e2: u8[>..] = [];
+        check(!session::load(cfg, bad, miss, e2) && starts_with(e2, "invalid session id"), str("rejects id ", bad));
+    }
 
     ui::tool_start("bash", "{\"command\":\"ls -la\\nwc\"}");
     ui::tool_end("bash", "a\nb\nc\nd\ne\n", false);

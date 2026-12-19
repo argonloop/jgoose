@@ -11,9 +11,9 @@ import src.commands;
 import src.tui;
 import src.tui_attach;
 import src.mcp;
+import src.hooks;
 import json;
 
-let VERSION = "0.3.0";
 
 fn user_msg(text: const u8[:]) -> jc::Msg {
     var bs: jc::Block[>..] = [];
@@ -26,11 +26,12 @@ fn main() {
     var args = config::new_args();
     var err: u8[>..] = [];
     if !config::load(cfg, args, err) { ui::error(err); exit(2); }
-    if args.version { print("jgoose ", VERSION); return; }
+    if args.version { print("jgoose ", jc::VERSION); return; }
     if args.help { config::usage(); return; }
     if args.list_sessions { var l: u8[>..] = []; session::list(cfg, l); ::write_stdout(l); return; }
 
     var history: jc::Msg[>..] = [];
+    each_split(args.allow, ',') { let t = trim(it); if t.len > 0 { agent::allow(t); } };
     if args.resume.len > 0 {
         if !session::load(cfg, args.resume, history, err) { ui::error(err); exit(1); }
         cfg.session_id.clear(); cfg.session_id.append(args.resume);
@@ -79,7 +80,9 @@ fn main() {
         mcp::stop();
         return;
     }
-    ui::info(str("jgoose ", VERSION, " | ", config::provider_label(cfg), " · ", cfg.model, " | session ", cfg.session_id, " | /help, /quit"));
+    ui::info(str("jgoose ", jc::VERSION, " | ", config::provider_label(cfg), " · ", cfg.model, " | session ", cfg.session_id, " | /help, /quit"));
+    var hn: u8[>..] = []; hooks::untrusted_notice(cfg, hn);
+    if hn.len > 0 { ui::info(hn); }
     loop {
         var line: u8[>..] = [];
         guard ui::prompt(line) else { break; }

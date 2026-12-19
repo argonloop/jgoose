@@ -1,6 +1,8 @@
 // Shared data model. Every module speaks these types; change only with the coordinator.
 namespace jc;
 
+let VERSION: const u8[:] = "0.3.1";   // the one version string (banner, --version, /version)
+
 // Block kinds.
 let TEXT: u8 = 0;         // text: the text
 let TOOL_USE: u8 = 1;     // id, name, text = tool input as a JSON object string

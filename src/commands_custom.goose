@@ -76,7 +76,7 @@ fn find_cmd(cfg: const jc::Config&, name: const u8[:], desc: u8[>..]&, body: u8[
     return found;
 }
 
-// Replaces $ARGUMENTS with args and $1..$9 with the whitespace-separated words of args.
+// Replaces $ARGUMENTS with args and $N (N = 1.., all digits) with the Nth whitespace-separated word of args.
 fn substitute(body: const u8[:], args: const u8[:], out: u8[>..]&) {
     var words: u8[>..] = [];   // each word followed by '\n'
     each_split(args, ' ') { let t = trim(it); if t.len > 0 { words.append(t); words.push('\n'); } };
@@ -84,10 +84,12 @@ fn substitute(body: const u8[:], args: const u8[:], out: u8[>..]&) {
     while i < body.len {
         if starts_with(body[i..], "$ARGUMENTS") { out.append(args); i += 10; continue; }
         if body[i] == '$' && i + 1 < body.len && body[i + 1] >= '1' && body[i + 1] <= '9' {
-            let k = (body[i + 1] - '0') as i64;
+            var k: i64 = 0;
+            var e = i + 1;
+            while e < body.len && body[e] >= '0' && body[e] <= '9' && e - i <= 9 { k = k * 10 + (body[e] - '0'); e++; }
             var j = 1;
             each_split(words, '\n') { if j == k && it.len > 0 { out.append(it); } j++; };
-            i += 2; continue;
+            i = e; continue;
         }
         out.push(body[i]); i++;
     }
@@ -129,12 +131,20 @@ fn export_md(cfg: const jc::Config&, history: const jc::Msg[:], out: u8[>..]&) {
     }
 }
 
+// mkdir -p.
+fn make_dirs(dir: const u8[:]) {
+    var i: i64 = 1;
+    while i <= dir.len { if i == dir.len || dir[i] == '/' { ::make_dir(dir[..i]); } i++; }
+}
+
 // Writes the export; path "" means ./jgoose-<session>.md. Appends the written path to `written`.
 fn export_file(cfg: const jc::Config&, history: const jc::Msg[:], path: const u8[:], written: u8[>..]&) -> bool {
     if path.len == 0 { written.append(str(cfg.cwd, "/jgoose-", cfg.session_id, ".md")); }
     else if path[0] == '/' { written.append(path); }
-    else if path[0] == '~' { var h: u8[>..] = []; ::env("HOME", h); written.append(str(h, path[1..])); }
+    else if path == "~" || starts_with(path, "~/") { var h: u8[>..] = []; ::env("HOME", h); written.append(str(h, path[1..])); }
     else { written.append(str(cfg.cwd, "/", path)); }
     var md: u8[>..] = []; export_md(cfg, history, md);
+    let slash = rfind(written, "/");
+    if slash > 0 { make_dirs(written[..slash]); }
     return ::write_file(written, md);
 }

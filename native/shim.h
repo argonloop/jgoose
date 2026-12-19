@@ -11,10 +11,26 @@
 #include <signal.h>
 #include <sys/wait.h>
 #include <sys/select.h>
+#include <poll.h>
 #include <time.h>
 #include <fcntl.h>
 #include <termios.h>
 #include <errno.h>
+#include <limits.h>
+
+/* pipe() whose fds are close-on-exec, so later children never inherit them
+   (otherwise a sibling holding a write end keeps the reader from seeing EOF). */
+static int jc_pipe(int fds[2]) {
+    if (pipe(fds) != 0) return -1;
+    fcntl(fds[0], F_SETFD, FD_CLOEXEC); fcntl(fds[1], F_SETFD, FD_CLOEXEC);
+    return 0;
+}
+/* Wait up to timeout_ms (<0 forever) for fd to be readable. poll(), so fds >= FD_SETSIZE are fine. */
+static int jc_wait_fd(int fd, int timeout_ms) {
+    struct pollfd p = { fd, POLLIN, 0 };
+    int r = poll(&p, 1, timeout_ms);
+    return r > 0 ? 1 : r;
+}
 
 static char *jc_cstr(sl_u8 s) {
     char *p = (char *)malloc((size_t)s.len + 1);
@@ -61,6 +77,7 @@ static int32_t jc_http(sl_u8 method, sl_u8 url, sl_u8 headers, sl_u8 body, int32
     curl_easy_setopt(c, CURLOPT_HTTPHEADER, hl);
     curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 30L);
     if (timeout_s > 0) curl_easy_setopt(c, CURLOPT_TIMEOUT, (long)timeout_s);
     if (body.len > 0 || strcmp(m, "POST") == 0) {
         curl_easy_setopt(c, CURLOPT_POSTFIELDS, (const char *)body.data);
@@ -118,6 +135,11 @@ static int32_t jc_stream_open(sl_u8 url, sl_u8 headers, sl_u8 body) {
     curl_easy_setopt(s->c, CURLOPT_POSTFIELDS, s->body);
     curl_easy_setopt(s->c, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)body.len);
     curl_easy_setopt(s->c, CURLOPT_NOSIGNAL, 1L);
+    /* A dead connection must not hang a turn forever: 30s to connect, and abort if
+       under 1 byte/s arrives for 180s (providers send SSE keepalives while thinking). */
+    curl_easy_setopt(s->c, CURLOPT_CONNECTTIMEOUT, 30L);
+    curl_easy_setopt(s->c, CURLOPT_LOW_SPEED_LIMIT, 1L);
+    curl_easy_setopt(s->c, CURLOPT_LOW_SPEED_TIME, 180L);
     curl_easy_setopt(s->c, CURLOPT_WRITEFUNCTION, jc_write_mem);
     curl_easy_setopt(s->c, CURLOPT_WRITEDATA, s);
     curl_multi_add_handle(s->m, s->c);
@@ -161,6 +183,12 @@ static void jc_stream_close(int32_t h) {
 }
 
 static int jc_raw_on = 0;
+static unsigned char jc_inbuf[65536];   /* stdin bytes read ahead by jc_read_byte */
+static int jc_inlen = 0, jc_inpos = 0;
+static int32_t jc_read_byte(int32_t timeout_ms);
+static volatile pid_t jc_run_pgid = 0;   /* process group of the running jc_run command, 0 if none */
+static void jc_kill_children(void);
+static void jc_install_cleanup(void);
 static volatile sig_atomic_t jc_run_sigint = 0;
 static void jc_run_on_sigint(int sig) { (void)sig; jc_run_sigint = 1; }
 
@@ -168,10 +196,12 @@ static void jc_run_on_sigint(int sig) { (void)sig; jc_run_sigint = 1; }
    timeout_ms <= 0 means none. Returns exit code, 124 on timeout, -1 on spawn failure. */
 static int32_t jc_run(sl_u8 cmd, sl_u8 cwd, int64_t timeout_ms, gs_rref out) {
     int fds[2];
-    if (pipe(fds) != 0) return -1;
+    if (jc_pipe(fds) != 0) return -1;
     char *c = jc_cstr(cmd), *d = jc_cstr(cwd);
     pid_t pid = fork();
     if (pid < 0) { free(c); free(d); close(fds[0]); close(fds[1]); return -1; }
+    jc_install_cleanup();
+    if (pid > 0) { setpgid(pid, pid); jc_run_pgid = pid; }
     if (pid == 0) {
         setpgid(0, 0);
         dup2(fds[1], 1); dup2(fds[1], 2);
@@ -185,26 +215,34 @@ static int32_t jc_run(sl_u8 cmd, sl_u8 cwd, int64_t timeout_ms, gs_rref out) {
     free(c); free(d);
     struct timespec t0; clock_gettime(CLOCK_MONOTONIC, &t0);
     char buf[8192];
-    int timed_out = 0, cancelled = 0;
+    int timed_out = 0, cancelled = 0, reaped = 0, status = 0;
+    int64_t idle_after_exit = 0;
+    struct timespec t_exit = t0;
     /* Ctrl+C (plain mode, SIGINT) or Esc / Ctrl+C (TUI raw mode, read from stdin) cancels the command, not jgoose. */
     jc_run_sigint = 0;
     void (*old_int)(int) = signal(SIGINT, jc_run_on_sigint);
     for (;;) {
         if (jc_run_sigint) { kill(-pid, SIGKILL); cancelled = 1; break; }
-        if (jc_raw_on) {
-            fd_set ks; FD_ZERO(&ks); FD_SET(0, &ks);
-            struct timeval z = { 0, 0 };
-            if (select(1, &ks, NULL, NULL, &z) > 0) {
-                unsigned char k; if (read(0, &k, 1) == 1 && (k == 27 || k == 3)) { kill(-pid, SIGKILL); cancelled = 1; break; }
-            }
+        if (jc_raw_on && (jc_inpos < jc_inlen || jc_wait_fd(0, 0) > 0)) {
+            int k = jc_read_byte(0);
+            if (k == 27 || k == 3) { kill(-pid, SIGKILL); cancelled = 1; break; }
         }
-        fd_set rs; FD_ZERO(&rs); FD_SET(fds[0], &rs);
-        struct timeval tv = { 0, 100000 };
-        int r = select(fds[0] + 1, &rs, NULL, NULL, &tv);
+        int r = jc_wait_fd(fds[0], 100);
         if (r > 0) {
             ssize_t n = read(fds[0], buf, sizeof buf);
             if (n <= 0) break;
             gs_bld_append(out, buf, (size_t)n);
+            idle_after_exit = 0;
+        } else if (r == 0 && reaped) {
+            /* The shell exited but a backgrounded grandchild still holds the pipe:
+               stop waiting after 300ms of silence instead of blocking until it dies. */
+            idle_after_exit += 100;
+            if (idle_after_exit >= 300) break;
+        }
+        if (!reaped && waitpid(pid, &status, WNOHANG) == pid) { reaped = 1; clock_gettime(CLOCK_MONOTONIC, &t_exit); }
+        if (reaped) {   /* a chatty background grandchild: give it at most 2s after the shell exits */
+            struct timespec t1; clock_gettime(CLOCK_MONOTONIC, &t1);
+            if ((t1.tv_sec - t_exit.tv_sec) * 1000 + (t1.tv_nsec - t_exit.tv_nsec) / 1000000 > 2000) break;
         }
         if (timeout_ms > 0) {
             struct timespec t1; clock_gettime(CLOCK_MONOTONIC, &t1);
@@ -214,8 +252,8 @@ static int32_t jc_run(sl_u8 cmd, sl_u8 cwd, int64_t timeout_ms, gs_rref out) {
     }
     close(fds[0]);
     signal(SIGINT, old_int);
-    int status = 0;
-    waitpid(pid, &status, 0);
+    if (!reaped) waitpid(pid, &status, 0);
+    jc_run_pgid = 0;
     if (cancelled) { const char *m = "\n[cancelled by user]"; gs_bld_append(out, m, strlen(m)); return 130; }
     if (timed_out) return 124;
     if (WIFEXITED(status)) return WEXITSTATUS(status);
@@ -228,6 +266,14 @@ static void jc_getcwd(gs_rref out) {
 }
 
 static int32_t jc_isatty(int32_t fd) { return isatty(fd); }
+/* realpath(3): canonical absolute path (symlinks resolved) into out. 1 on success, 0 if it does not exist. */
+static int32_t jc_realpath(sl_u8 path, gs_rref out) {
+    char *p = jc_cstr(path); char buf[PATH_MAX];
+    char *r = realpath(p, buf); free(p);
+    if (!r) return 0;
+    gs_bld_append(out, buf, strlen(buf));
+    return 1;
+}
 
 
 /* ---- Terminal (TUI) ---- */
@@ -241,7 +287,34 @@ static void jc_term_restore_hard(void) {
     tcsetattr(0, TCSANOW, &jc_saved_termios);
     jc_raw_on = 0;
 }
-static void jc_term_signal(int sig) { jc_term_restore_hard(); signal(sig, SIG_DFL); raise(sig); }
+static struct termios jc_raw_termios;
+static int jc_stopped_raw = 0;
+static void jc_term_signal(int sig) { jc_kill_children(); jc_term_restore_hard(); signal(sig, SIG_DFL); raise(sig); }
+/* SIGTERM/SIGHUP also take down our child process groups (bash commands, MCP servers, subagents),
+   so killing a jgoose subagent does not orphan what it started. */
+static void jc_install_cleanup(void) {
+    static int done = 0;
+    if (done) return;
+    done = 1;
+    signal(SIGTERM, jc_term_signal); signal(SIGHUP, jc_term_signal);
+}
+/* Stopped from outside (kill -TSTP): leave raw mode, stop; on SIGCONT re-enter it. */
+static void jc_term_tstp(int sig) {
+    (void)sig;
+    jc_stopped_raw = jc_raw_on;
+    jc_term_restore_hard();
+    signal(SIGTSTP, SIG_DFL); raise(SIGTSTP);
+}
+static void jc_term_cont(int sig) {
+    (void)sig;
+    signal(SIGTSTP, jc_term_tstp);
+    if (jc_stopped_raw) {
+        static const char seq[] = "\x1b[?1049h\x1b[?2004h\x1b[6 q";
+        ssize_t w = write(1, seq, sizeof seq - 1); (void)w;
+        tcsetattr(0, TCSANOW, &jc_raw_termios);
+        jc_raw_on = 1; jc_stopped_raw = 0;
+    }
+}
 static int32_t jc_term_raw(int32_t enable) {
     static int hooks = 0;
     if (enable && !hooks) {
@@ -249,6 +322,10 @@ static int32_t jc_term_raw(int32_t enable) {
         atexit(jc_term_restore_hard);
         signal(SIGTERM, jc_term_signal); signal(SIGHUP, jc_term_signal);
         signal(SIGABRT, jc_term_signal); signal(SIGSEGV, jc_term_signal);
+        signal(SIGINT, jc_term_signal); signal(SIGQUIT, jc_term_signal);
+        signal(SIGBUS, jc_term_signal); signal(SIGILL, jc_term_signal);
+        signal(SIGTRAP, jc_term_signal); signal(SIGFPE, jc_term_signal);
+        signal(SIGTSTP, jc_term_tstp); signal(SIGCONT, jc_term_cont);
     }
     if (enable && !jc_raw_on) {
         if (tcgetattr(0, &jc_saved_termios) != 0) return 0;
@@ -259,6 +336,7 @@ static int32_t jc_term_raw(int32_t enable) {
         t.c_lflag &= ~(ECHO | ICANON | IEXTEN | ISIG);
         t.c_cc[VMIN] = 0; t.c_cc[VTIME] = 0;
         if (tcsetattr(0, TCSANOW, &t) != 0) return 0;
+        jc_raw_termios = t;
         jc_raw_on = 1;
     } else if (!enable && jc_raw_on) {
         tcsetattr(0, TCSANOW, &jc_saved_termios);
@@ -274,16 +352,13 @@ static int32_t jc_term_size(void) {
 }
 /* One byte from stdin, waiting up to timeout_ms (0 = poll, <0 = forever). -1 on timeout, -2 on EOF/error. */
 static int32_t jc_read_byte(int32_t timeout_ms) {
-    fd_set rs; FD_ZERO(&rs); FD_SET(0, &rs);
-    struct timeval tv, *tvp = NULL;
-    if (timeout_ms >= 0) { tv.tv_sec = timeout_ms / 1000; tv.tv_usec = (timeout_ms % 1000) * 1000; tvp = &tv; }
-    int r = select(1, &rs, NULL, NULL, tvp);
-    if (r == 0) return -1;
-    if (r < 0) return -1;
-    unsigned char c;
-    ssize_t n = read(0, &c, 1);
-    if (n == 1) return c;
-    return -2;
+    if (jc_inpos < jc_inlen) return jc_inbuf[jc_inpos++];
+    int r = jc_wait_fd(0, timeout_ms < 0 ? -1 : timeout_ms);
+    if (r <= 0) return -1;
+    ssize_t n = read(0, jc_inbuf, sizeof jc_inbuf);   /* bulk read: a big paste is not one syscall per byte */
+    if (n <= 0) return -2;
+    jc_inlen = (int)n; jc_inpos = 1;
+    return jc_inbuf[0];
 }
 /* Write bytes straight to fd 1, unbuffered (whole-frame writes). */
 static void jc_term_write(sl_u8 s) {
@@ -301,8 +376,8 @@ static int32_t jc_proc_open(sl_u8 cmd, sl_u8 cwd, int32_t merge_stderr) {
     for (int i = 0; i < JC_MAXPROCS; i++) if (!jc_procs[i].pid) { slot = i; break; }
     if (slot < 0) return -1;
     int pin[2], pout[2];
-    if (pipe(pin) != 0) return -1;
-    if (pipe(pout) != 0) { close(pin[0]); close(pin[1]); return -1; }
+    if (jc_pipe(pin) != 0) return -1;
+    if (jc_pipe(pout) != 0) { close(pin[0]); close(pin[1]); return -1; }
     char *c = jc_cstr(cmd), *d = jc_cstr(cwd);
     pid_t pid = fork();
     if (pid < 0) { free(c); free(d); close(pin[0]); close(pin[1]); close(pout[0]); close(pout[1]); return -1; }
@@ -316,6 +391,8 @@ static int32_t jc_proc_open(sl_u8 cmd, sl_u8 cwd, int32_t merge_stderr) {
         _exit(127);
     }
     free(c); free(d);
+    setpgid(pid, pid);
+    jc_install_cleanup();
     close(pin[0]); close(pout[1]);
     signal(SIGPIPE, SIG_IGN);
     fcntl(pout[0], F_SETFL, fcntl(pout[0], F_GETFL) | O_NONBLOCK);
@@ -338,10 +415,8 @@ static void jc_proc_close_stdin(int32_t h) {
 static int32_t jc_proc_read(int32_t h, int32_t wait_ms, gs_rref out) {
     if (h < 0 || h >= JC_MAXPROCS || !jc_procs[h].pid) return -1;
     jc_proc *p = &jc_procs[h];
-    fd_set rs; FD_ZERO(&rs); FD_SET(p->out_fd, &rs);
-    struct timeval tv = { wait_ms / 1000, (wait_ms % 1000) * 1000 };
     int got_eof = 0;
-    if (select(p->out_fd + 1, &rs, NULL, NULL, &tv) > 0) {
+    if (jc_wait_fd(p->out_fd, wait_ms) > 0) {
         char buf[16384];
         for (;;) {
             ssize_t n = read(p->out_fd, buf, sizeof buf);
@@ -372,6 +447,12 @@ static int32_t jc_proc_read(int32_t h, int32_t wait_ms, gs_rref out) {
     }
     return 1;
 }
+static void jc_kill_children(void) {
+    if (jc_run_pgid > 0) kill(-jc_run_pgid, SIGKILL);
+    for (int i = 0; i < JC_MAXPROCS; i++) if (jc_procs[i].pid && !jc_procs[i].exited) kill(-jc_procs[i].pid, SIGKILL);
+}
+/* Asks the child's process group to stop (SIGTERM), so a jgoose child can clean up its own children. */
+static void jc_proc_term(int32_t h) { if (h >= 0 && h < JC_MAXPROCS && jc_procs[h].pid && !jc_procs[h].exited) kill(-jc_procs[h].pid, SIGTERM); }
 static int32_t jc_proc_exit_code(int32_t h) { return (h >= 0 && h < JC_MAXPROCS && jc_procs[h].pid) ? jc_procs[h].code : -1; }
 static void jc_proc_kill(int32_t h) { if (h >= 0 && h < JC_MAXPROCS && jc_procs[h].pid && !jc_procs[h].exited) kill(-jc_procs[h].pid, SIGKILL); }
 /* Kills if needed, reaps, frees the slot. */

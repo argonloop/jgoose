@@ -325,7 +325,7 @@ fn render(text: const u8[:], width: i64, out: u8[>..]&) {
     var in_code = false;
     var fence_ch: u8 = '`';
     var fence_n = 0;
-    var lang: const u8[:] = "";
+    var lang: u8[>..] = [];
     var hst = hl::State { .. };
     var blank = true;          // previous output line was blank (collapse runs)
     var i = 0;
@@ -368,7 +368,7 @@ fn render(text: const u8[:], width: i64, out: u8[>..]&) {
             let info = trim(t[fence_n..]);
             var le = 0;
             while le < info.len && info[le] != ' ' && info[le] != '{' { le++; }
-            lang = info[..le];
+            lang.clear(); lang.append(info[..le]);
             hst = hl::State { .. };
             in_code = true;
             code_top(lang);

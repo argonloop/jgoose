@@ -10,7 +10,7 @@ import src.agent;
 import src.commands;
 import src.tui;
 
-let VERSION = "0.1.0";
+let VERSION = "0.2.0";
 
 fn user_msg(text: const u8[:]) -> jc::Msg {
     var bs: jc::Block[>..] = [];

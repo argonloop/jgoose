@@ -23,7 +23,7 @@ let CLEAR_VIEW: i32 = 3;   // /cls: clear the rendered transcript only
 let RELOAD_VIEW: i32 = 4;  // history replaced (/clear, /resume, /rewind): re-render transcript from history
 let SIDE: i32 = 5;         // /btw: ask `prompt` without keeping it in history
 
-let VERSION = "0.1.0";     // keep in sync with jcode.goose
+let VERSION = "0.2.0";     // keep in sync with jcode.goose
 
 // Messages removed by the last /rewind, restored by /rewind undo.
 var rewound: jc::Msg[>..] = [];

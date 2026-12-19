@@ -64,7 +64,8 @@ fn tool_end(name: const u8[:], output: const u8[:], is_error: bool) {
     // preview: first 3 lines, each truncated
     var prev: u8[>..] = [];
     var lines = 0; var total = 0;
-    each_split(output, '\n') { if lines < 3 && it.len > 0 { prev.append("  "); oneline(prev, it, 120); prev.push('\n'); lines++; } total++; };
+    let cap = if find(output, "\n@@ ") >= 0 { 16 } else { 3 };   // diffs from edit/write get a longer preview
+    each_split(output, '\n') { if lines < cap && it.len > 0 { prev.append("  "); oneline(prev, it, 120); prev.push('\n'); lines++; } total++; };
     if tv::active {
         tv::finish_tool(!is_error);
         if name == "todo" { tv::todo.clear(); tools::todo_lines(tv::todo); }

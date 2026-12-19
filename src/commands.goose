@@ -393,35 +393,11 @@ fn sessions_list(cfg: const jc::Config&) {
 
 fn compact(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) -> i32 {
     guard history.len > 0 else { ui::info("nothing to compact"); return NONE; }
-    var tr: u8[>..] = [];
-    tr.append("Summarize this conversation:\n\n");
-    for m in history {
-        for b in m.blocks {
-            if b.kind == jc::TEXT { tr.append(if m.role == jc::USER { "USER: " } else { "ASSISTANT: " }); tr.append(b.text); }
-            else if b.kind == jc::TOOL_USE { tr.append(str("TOOL CALL ", b.name, ": ", b.text)); }
-            else if b.kind == jc::TOOL_RESULT {
-                tr.append(if b.is_error { "TOOL ERROR: " } else { "TOOL RESULT: " });
-                if b.text.len > 2000 { tr.append(b.text[0 .. 2000]); tr.append(" ...(truncated)"); } else { tr.append(b.text); }
-            }
-            else { continue; }
-            tr.append("\n\n");
-        }
-    }
-    var sys_p: u8[>..] = []; cmdp::compact_system(sys_p);
-    var tmp: jc::Msg[>..] = [];
-    tmp.push(text_msg(jc::USER, tr));
-    var err: u8[>..] = [];
     ui::info("compacting...");
-    guard provider::complete(cfg, sys_p, "", tmp, usage, err) else { ui::error(str("compact failed: ", err)); return NONE; }
-    var summary: u8[>..] = [];
-    var idx = 0;
-    for m in tmp { idx++; guard idx == tmp.len && m.role == jc::ASSISTANT; for b in m.blocks { if b.kind == jc::TEXT { summary.append(b.text); } } }
-    guard summary.len > 0 else { ui::error("compact failed: empty summary"); return NONE; }
     let before = history.len;
-    history.clear();
-    history.push(text_msg(jc::USER, "Summary of the conversation so far (compacted). Continue from here."));
-    history.push(text_msg(jc::ASSISTANT, summary));
-    ui::info(str("\ncompacted ", before, " messages into a summary (", summary.len, " chars)"));
+    var err: u8[>..] = [];
+    guard agent::compact(cfg, history, usage, err) else { ui::error(str("compact failed: ", err)); return NONE; }
+    ui::info(str("compacted ", before, " messages into a summary"));
     return RELOAD_VIEW;
 }
 

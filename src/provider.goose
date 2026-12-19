@@ -215,7 +215,10 @@ fn anthropic_event(data: const u8[:], p: Parser&, id: u8[>..]&, name: u8[>..]&, 
 fn openai_body(cfg: const jc::Config&, system: const u8[:], tools_json: const u8[:], history: jc::Msg[>..]&, out: u8[>..]&, err: u8[>..]&) -> bool {
     out.push('{');
     json::format_key(out, "model"); json::format_string(out, cfg.model);
-    if cfg.max_tokens > 0 { out.push(','); json::format_key(out, "max_tokens"); json::format_int(out, cfg.max_tokens); }
+    if cfg.max_tokens > 0 {
+        // api.openai.com rejects max_tokens for newer models (gpt-5+, o-series); OpenRouter etc. take max_tokens.
+        out.push(','); json::format_key(out, if find(cfg.base_url, "api.openai.com") >= 0 { "max_completion_tokens" } else { "max_tokens" }); json::format_int(out, cfg.max_tokens);
+    }
     out.append(",\"stream\":true,\"stream_options\":{\"include_usage\":true}");
     if trim(tools_json).len > 2 {
         out.append(",\"tools\":");

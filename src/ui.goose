@@ -113,3 +113,18 @@ fn prompt(out: u8[>..]&) -> bool { ::write_stdout("\n"); esc(GREEN); esc(BOLD); 
 // Cancel hook: the provider calls this between stream polls; the TUI makes it
 // return true after Esc / Ctrl+C. Plain mode never cancels.
 fn poll_cancel() -> bool { if tv::active { return tv::poll_cancel(); } return false; }
+
+// Ask the user to pick one of `options` ("\n"-separated labels, e.g. "Yes\nYes, always this session\nNo").
+// Returns the chosen index, or -1 if cancelled (Esc). Plain mode: numbered prompt on stdin.
+// OWNER: chatbox lane (TUI version: arrow-key selectable box).
+fn choose(q: const u8[:], options: const u8[:]) -> i64 {
+    ::write_stdout(q); ::write_stdout("\n");
+    var i = 0;
+    each_split(options, '\n') { i++; ::write_stdout(str("  ", i, ") ", it, "\n")); };
+    ::write_stdout("> "); ::flush_stdout();
+    var l: u8[>..] = [];
+    guard ::read_line(l) else { return -1; }
+    let n, ok = parse_int(trim(l));
+    guard ok && n >= 1 && n <= i else { return -1; }
+    return n - 1;
+}

@@ -7,6 +7,11 @@ let TOOL_USE: u8 = 1;     // id, name, text = tool input as a JSON object string
 let TOOL_RESULT: u8 = 2;  // id = tool_use id it answers, text = output, is_error
 let THINKING: u8 = 3;     // text: reasoning (shown, not resent)
 
+// Permission modes (Shift+Tab cycles in the TUI).
+let MODE_NORMAL: u8 = 0;     // ask before bash/write/edit unless allowed for the session
+let MODE_AUTO_EDIT: u8 = 1;  // file edits auto-approved, bash still asks
+let MODE_PLAN: u8 = 2;       // read-only: write/edit/bash refused, model is told to plan
+
 // Roles.
 let USER: u8 = 0;
 let ASSISTANT: u8 = 1;
@@ -27,5 +32,6 @@ struct Config {
     home: u8[..1024],       // ~/.jcode-goose
     session_id: u8[..64],
     auto_approve: bool,     // run bash without asking
+    mode: u8,               // MODE_NORMAL | MODE_AUTO_EDIT | MODE_PLAN (Shift+Tab cycles)
     verbose: bool,
 }

@@ -7,3 +7,4 @@ tests/provider_test
 /jgoose
 tests/commands_test
 tests/agent_features_test
+tests/render_test

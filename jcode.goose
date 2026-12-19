@@ -21,7 +21,7 @@ fn main() {
     var args = config::new_args();
     var err: u8[>..] = [];
     if !config::load(cfg, args, err) { ui::error(err); exit(2); }
-    if args.version { print("jcode-goose ", VERSION); return; }
+    if args.version { print("jgoose ", VERSION); return; }
     if args.help { config::usage(); return; }
     if args.list_sessions { var l: u8[>..] = []; session::list(cfg, l); ::write_stdout(l); return; }
 
@@ -40,7 +40,7 @@ fn main() {
         print("");
         exit(if ok { 0 } else { 1 });
     }
-    ui::info(str("jcode-goose ", VERSION, " | ", cfg.provider, "/", cfg.model, " | session ", cfg.session_id, " | /exit to quit"));
+    ui::info(str("jgoose ", VERSION, " | ", cfg.provider, "/", cfg.model, " | session ", cfg.session_id, " | /exit to quit"));
     loop {
         var line: u8[>..] = [];
         guard ui::prompt(line) else { break; }

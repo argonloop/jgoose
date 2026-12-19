@@ -4,3 +4,4 @@ upstream-ref/
 tests/tools_test
 tests/session_cli_test
 tests/provider_test
+/jgoose

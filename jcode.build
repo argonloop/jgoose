@@ -2,4 +2,4 @@
 c_headers = ["native/shim.h"];
 c_sources = ["native/anchor.c"];
 c_libs = ["curl"];
-output = "jcode";
+output = "jgoose";

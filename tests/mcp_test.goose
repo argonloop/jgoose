@@ -1,10 +1,12 @@
 // MCP client + subagent tests. Run from repo root: ./tests/mcp_test
 import std;
 import os;
+import json;
 import src.types;
 import src.sys;
 import src.mcp;
 import src.subagent;
+import src.tools;
 
 var fails = 0;
 fn check(name: const u8[:], ok: bool, got: const u8[:]) {
@@ -53,6 +55,11 @@ fn main() {
     subagent::exe_override.append(stub);
     var ss: u8[>..] = []; subagent::schema_json(ss);
     check("subagent schema", starts_with(ss, ",{\"name\":\"subagent\""), ss);
+    var all: u8[>..] = []; tools::schema_json(all);
+    all.resize(all.len - 1, 0); all.append(sch); all.append(ss); all.push(']');
+    var sdoc: json::Node[>..] = []; var sdec: u8[>..] = [];
+    let sroot, serr = json::parse(all, sdoc, sdec);
+    check("tools+mcp+subagent schema parses", sroot != null, serr);
     let t0 = ::time();
     var so2: u8[>..] = [];
     let ok = subagent::exec(cfg, "{\"tasks\":[{\"description\":\"alpha\",\"prompt\":\"do A\"},{\"description\":\"beta\",\"prompt\":\"FAILME it's\"}]}", so2);

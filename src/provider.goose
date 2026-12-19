@@ -217,7 +217,7 @@ fn openai_body(cfg: const jc::Config&, system: const u8[:], tools_json: const u8
     json::format_key(out, "model"); json::format_string(out, cfg.model);
     if cfg.max_tokens > 0 {
         // api.openai.com rejects max_tokens for newer models (gpt-5+, o-series); OpenRouter etc. take max_tokens.
-        out.push(','); json::format_key(out, if find(cfg.base_url, "api.openai.com") >= 0 { "max_completion_tokens" } else { "max_tokens" }); json::format_int(out, cfg.max_tokens);
+        out.push(','); json::format_key(out, if cfg.base_url.len == 0 || find(cfg.base_url, "api.openai.com") >= 0 { "max_completion_tokens" } else { "max_tokens" }); json::format_int(out, cfg.max_tokens);
     }
     out.append(",\"stream\":true,\"stream_options\":{\"include_usage\":true}");
     if trim(tools_json).len > 2 {

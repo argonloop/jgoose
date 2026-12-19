@@ -1,0 +1,5 @@
+// Test build for process API (tests/src is a symlink to ../src).
+c_headers = ["../native/shim.h"];
+c_sources = ["../native/anchor.c"];
+c_libs = ["curl"];
+output = "proc_test";

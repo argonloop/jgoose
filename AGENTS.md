@@ -31,3 +31,11 @@ Goose gotchas found so far:
 - src/commands.goose (+ src/commands_*.goose): slash-commands lane. `commands::dispatch` returns an action code the caller acts on.
 - Terminal primitives in src/sys.goose: term_raw, term_size, read_byte, term_write.
 - Test the TUI headlessly with tmux: `tmux new-session -d -x 120 -y 40 -s t './jgoose'; tmux send-keys -t t 'hi' Enter; tmux capture-pane -p -t t`.
+
+## v0.3 (12 features) contracts
+- types: jc::IMAGE block kind; Usage.last_input_tokens + cost_usd; Config.fallback_model + headless (fields have defaults).
+- sys proc API (native/shim.h): proc_open/write/close_stdin/read/exit_code/kill/close, self_exe. See tests/proc_test.goose.
+- Stub modules with fixed signatures: src/undo.goose, src/hooks.goose (agent-tools lane), src/pricing.goose (provider-cost lane),
+  src/mcp.goose, src/subagent.goose (mcp-subagents lane).
+- Headless: `jgoose -p "task" [--json] [--yes] [--model id@provider]` (ui-commands lane, in jcode.goose) prints the final answer,
+  or with --json one object: {"result","session","model","usage":{"input_tokens","output_tokens"},"cost_usd","is_error"}.

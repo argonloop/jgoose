@@ -6,6 +6,7 @@ let TEXT: u8 = 0;         // text: the text
 let TOOL_USE: u8 = 1;     // id, name, text = tool input as a JSON object string
 let TOOL_RESULT: u8 = 2;  // id = tool_use id it answers, text = output, is_error
 let THINKING: u8 = 3;     // text: reasoning (shown, not resent)
+let IMAGE: u8 = 4;        // user image: name = media type (image/png|jpeg|gif|webp), text = base64 data, id = source path
 
 // Permission modes (Shift+Tab cycles in the TUI).
 let MODE_NORMAL: u8 = 0;     // ask before bash/write/edit unless allowed for the session
@@ -19,7 +20,9 @@ let ASSISTANT: u8 = 1;
 struct Block { kind: u8, is_error: bool, id: u8[varint], name: u8[varint], text: u8[varint] }
 struct Msg { role: u8, blocks: Block[varint] }
 
-struct Usage { input_tokens: i64, output_tokens: i64 }
+// input/output_tokens: session totals. last_input_tokens: prompt size of the latest request (exact context use).
+// cost_usd: session cost from the model's per-token prices (pricing module).
+struct Usage { input_tokens: i64, output_tokens: i64, last_input_tokens: i64 = 0, cost_usd: f64 = 0.0 }
 
 // Fixed-size (inline-capacity strings) so it is mutable: cfg.model.clear(); cfg.model.append(x);
 struct Config {
@@ -33,5 +36,7 @@ struct Config {
     session_id: u8[..64],
     auto_approve: bool,     // run bash without asking
     mode: u8,               // MODE_NORMAL | MODE_AUTO_EDIT | MODE_PLAN (Shift+Tab cycles)
+    fallback_model: u8[..128] = "",  // used once a request still fails after retries ("id" or "id@provider")
+    headless: bool = false,          // -p mode: no TUI, no interactive prompts
     verbose: bool,
 }

@@ -14,6 +14,7 @@
 #include <time.h>
 #include <fcntl.h>
 #include <termios.h>
+#include <errno.h>
 
 static char *jc_cstr(sl_u8 s) {
     char *p = (char *)malloc((size_t)s.len + 1);
@@ -288,6 +289,105 @@ static int32_t jc_read_byte(int32_t timeout_ms) {
 static void jc_term_write(sl_u8 s) {
     int64_t off = 0;
     while (off < s.len) { ssize_t n = write(1, s.data + off, (size_t)(s.len - off)); if (n <= 0) break; off += n; }
+}
+
+/* ---- Long-running child processes with stdin/stdout pipes (MCP stdio servers, parallel subagents) ---- */
+#define JC_MAXPROCS 32
+typedef struct { pid_t pid; int in_fd, out_fd; int exited; int code; } jc_proc;
+static jc_proc jc_procs[JC_MAXPROCS];
+/* Starts `/bin/sh -c cmd` in cwd. stderr: 1 = merged into stdout, 0 = /dev/null. Returns handle or -1. */
+static int32_t jc_proc_open(sl_u8 cmd, sl_u8 cwd, int32_t merge_stderr) {
+    int slot = -1;
+    for (int i = 0; i < JC_MAXPROCS; i++) if (!jc_procs[i].pid) { slot = i; break; }
+    if (slot < 0) return -1;
+    int pin[2], pout[2];
+    if (pipe(pin) != 0) return -1;
+    if (pipe(pout) != 0) { close(pin[0]); close(pin[1]); return -1; }
+    char *c = jc_cstr(cmd), *d = jc_cstr(cwd);
+    pid_t pid = fork();
+    if (pid < 0) { free(c); free(d); close(pin[0]); close(pin[1]); close(pout[0]); close(pout[1]); return -1; }
+    if (pid == 0) {
+        setpgid(0, 0);
+        dup2(pin[0], 0); dup2(pout[1], 1);
+        if (merge_stderr) dup2(pout[1], 2); else { int dn = open("/dev/null", O_WRONLY); if (dn >= 0) { dup2(dn, 2); close(dn); } }
+        close(pin[0]); close(pin[1]); close(pout[0]); close(pout[1]);
+        if (d[0]) { if (chdir(d) != 0) _exit(127); }
+        execl("/bin/sh", "sh", "-c", c, (char *)NULL);
+        _exit(127);
+    }
+    free(c); free(d);
+    close(pin[0]); close(pout[1]);
+    signal(SIGPIPE, SIG_IGN);
+    fcntl(pout[0], F_SETFL, fcntl(pout[0], F_GETFL) | O_NONBLOCK);
+    jc_procs[slot].pid = pid; jc_procs[slot].in_fd = pin[1]; jc_procs[slot].out_fd = pout[0];
+    jc_procs[slot].exited = 0; jc_procs[slot].code = 0;
+    return slot;
+}
+static int32_t jc_proc_write(int32_t h, sl_u8 data) {
+    if (h < 0 || h >= JC_MAXPROCS || !jc_procs[h].pid || jc_procs[h].in_fd < 0) return -1;
+    int64_t off = 0;
+    while (off < data.len) { ssize_t n = write(jc_procs[h].in_fd, data.data + off, (size_t)(data.len - off)); if (n <= 0) return -1; off += n; }
+    return 0;
+}
+/* Closes the child's stdin (EOF for it). */
+static void jc_proc_close_stdin(int32_t h) {
+    if (h < 0 || h >= JC_MAXPROCS || !jc_procs[h].pid) return;
+    if (jc_procs[h].in_fd >= 0) { close(jc_procs[h].in_fd); jc_procs[h].in_fd = -1; }
+}
+/* Appends available stdout bytes, waiting up to wait_ms for some. 1 = still running, 0 = exited and drained, -1 = bad handle. */
+static int32_t jc_proc_read(int32_t h, int32_t wait_ms, gs_rref out) {
+    if (h < 0 || h >= JC_MAXPROCS || !jc_procs[h].pid) return -1;
+    jc_proc *p = &jc_procs[h];
+    fd_set rs; FD_ZERO(&rs); FD_SET(p->out_fd, &rs);
+    struct timeval tv = { wait_ms / 1000, (wait_ms % 1000) * 1000 };
+    int got_eof = 0;
+    if (select(p->out_fd + 1, &rs, NULL, NULL, &tv) > 0) {
+        char buf[16384];
+        for (;;) {
+            ssize_t n = read(p->out_fd, buf, sizeof buf);
+            if (n > 0) { gs_bld_append(out, buf, (size_t)n); continue; }
+            if (n == 0) got_eof = 1;
+            break;
+        }
+    }
+    if (!p->exited) {
+        int st = 0;
+        pid_t r = waitpid(p->pid, &st, WNOHANG);
+        if (r == p->pid) { p->exited = 1; p->code = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 0); }
+        else if (r < 0 && errno == ECHILD) { p->exited = 1; p->code = 0; }   /* already reaped (SIGCHLD ignored) */
+        else if (r == 0 && got_eof) {   /* stdout closed: the child is exiting; wait for it up to wait_ms */
+            for (int i = 0; i < wait_ms && !p->exited; i++) {
+                usleep(1000);
+                r = waitpid(p->pid, &st, WNOHANG);
+                if (r == p->pid) { p->exited = 1; p->code = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 0); }
+                else if (r < 0) { p->exited = 1; p->code = 0; }
+            }
+        }
+    }
+    if (p->exited && got_eof) return 0;
+    if (p->exited) {   /* drain whatever is left */
+        char buf[16384]; ssize_t n;
+        while ((n = read(p->out_fd, buf, sizeof buf)) > 0) gs_bld_append(out, buf, (size_t)n);
+        return 0;
+    }
+    return 1;
+}
+static int32_t jc_proc_exit_code(int32_t h) { return (h >= 0 && h < JC_MAXPROCS && jc_procs[h].pid) ? jc_procs[h].code : -1; }
+static void jc_proc_kill(int32_t h) { if (h >= 0 && h < JC_MAXPROCS && jc_procs[h].pid && !jc_procs[h].exited) kill(-jc_procs[h].pid, SIGKILL); }
+/* Kills if needed, reaps, frees the slot. */
+static void jc_proc_close(int32_t h) {
+    if (h < 0 || h >= JC_MAXPROCS || !jc_procs[h].pid) return;
+    jc_proc *p = &jc_procs[h];
+    if (!p->exited) { kill(-p->pid, SIGKILL); waitpid(p->pid, NULL, 0); }
+    if (p->in_fd >= 0) close(p->in_fd);
+    close(p->out_fd);
+    memset(p, 0, sizeof *p);
+}
+/* Absolute path of the running executable (for spawning jgoose subagents). */
+#include <mach-o/dyld.h>
+static void jc_self_exe(gs_rref out) {
+    char buf[4096]; uint32_t n = sizeof buf;
+    if (_NSGetExecutablePath(buf, &n) == 0) { char real[4096]; if (realpath(buf, real)) gs_bld_append(out, real, strlen(real)); else gs_bld_append(out, buf, strlen(buf)); }
 }
 
 #endif

@@ -1,19 +1,124 @@
 // The agent turn loop. OWNER: coordinator.
 namespace agent;
 import std;
+import os;
 import src.types;
 import src.provider;
 import src.tools;
 import src.ui;
+import src.sys;
+import src.agent_memory;
+
+// Tools allowed for the rest of the session ("Yes, and don't ask again"), one name per line.
+var allowed: u8[>..] = [];
+// Output of '!cmd' lines, added to the next user message as context.
+var pending_note: u8[>..] = [];
 
 fn system_prompt(cfg: const jc::Config&, out: u8[>..]&) {
-    out.append("You are jcode, a helpful, proactive, persistent coding agent running in a terminal. ");
-    out.append("Use the tools to inspect and change files and run commands. Be concise. Working directory: ");
-    out.append(cfg.cwd);
+    out.append("You are jgoose (a Goose rebuild of jcode), a helpful, proactive, persistent coding agent running in a terminal. ");
+    out.append("Use the tools to inspect and change files and run commands. Be concise.");
+    amem::env_info(cfg, out);
+    if cfg.mode == jc::MODE_PLAN {
+        out.append("\n\n# Plan mode\nYou are in PLAN MODE (read-only). Do not modify files or run shell commands: write, edit, multiedit and bash are refused. ");
+        out.append("Research the codebase with read-only tools (read, grep, glob, ls, webfetch), then present a concrete, ordered implementation plan and stop. The user will leave plan mode to let you implement it.");
+    }
+    amem::load(cfg, out);
+}
+
+fn is_allowed(name: const u8[:]) -> bool {
+    var hit = false;
+    each_split(allowed, '\n') { if it == name { hit = true; } };
+    return hit;
+}
+fn allow(name: const u8[:]) { if !is_allowed(name) { allowed.append(name); allowed.push('\n'); } }
+fn allowed_list(out: u8[>..]&) { out.append(allowed); }
+fn reset_allowed() { allowed.clear(); }
+
+fn mutating(name: const u8[:]) -> bool { return name == "bash" || name == "write" || name == "edit" || name == "multiedit"; }
+fn is_edit(name: const u8[:]) -> bool { return name == "write" || name == "edit" || name == "multiedit"; }
+
+let GATE_RUN: i32 = 0;      // go ahead
+let GATE_REFUSE: i32 = 1;   // refused (plan mode): error result, turn continues
+let GATE_DENY: i32 = 2;     // user said no: error result, turn ends
+
+// Permission check for one tool call. May ask the user via ui::choose. On refuse/deny, out holds the message.
+fn gate(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>..]&) -> i32 {
+    guard mutating(name) else { return GATE_RUN; }
+    if cfg.mode == jc::MODE_PLAN {
+        out.append(str("refused: jgoose is in plan mode (read-only), so '", name, "' is not allowed. Research with read-only tools and present a plan instead; the user will switch modes to implement it."));
+        return GATE_REFUSE;
+    }
+    if cfg.auto_approve || is_allowed(name) { return GATE_RUN; }
+    if cfg.mode == jc::MODE_AUTO_EDIT && is_edit(name) { return GATE_RUN; }
+    var s: u8[>..] = []; ui::summarize(s, input);
+    let c = ui::choose(str("Allow ", name, ": ", s, "?"),
+                       str("Yes\nYes, and don't ask again for ", name, " this session\nNo, tell jgoose what to do differently"));
+    if c == 0 { return GATE_RUN; }
+    if c == 1 { allow(name); return GATE_RUN; }
+    out.append(str("user denied permission to run ", name, ". Wait for the user's instructions."));
+    return GATE_DENY;
+}
+
+// tools::exec behind the permission gate. denied is set when the user said no (the turn should end).
+fn exec_tool(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>..]&, denied: bool&) -> bool {
+    let g = gate(cfg, name, input, out);
+    if g == GATE_DENY { denied = true; return false; }
+    if g == GATE_REFUSE { return false; }
+    return tools::exec(cfg, name, input, out);
+}
+
+// Moves pending '!cmd' output into the last user message as an extra text block.
+fn flush_note(history: jc::Msg[>..]&) {
+    guard pending_note.len > 0 && history.len > 0 else { return; }
+    var tmp: jc::Msg[>..] = [];
+    var idx = 0;
+    for m in history {
+        idx++;
+        if idx == history.len && m.role == jc::USER {
+            var bs: jc::Block[>..] = [];
+            bs.push(jc::Block { kind: jc::TEXT, is_error: false, id: [], name: [], text: copy(pending_note) });
+            for b in m.blocks { bs.push(copy(b)); }
+            tmp.push(jc::Msg { role: jc::USER, blocks: copy(bs) });
+        } else { tmp.push(copy(m)); }
+    }
+    history.clear();
+    for m in tmp { history.push(copy(m)); }
+    pending_note.clear();
+}
+
+// Input prefixes. Returns 0 if out_prompt should be sent to the model, 1 if handled locally.
+//   !cmd   run a shell command in cfg.cwd, show output, keep it as context for the next turn
+//   #note  append the note to ./JGOOSE.md
+fn preprocess(cfg: const jc::Config&, line: const u8[:], out_prompt: u8[>..]&) -> i32 {
+    let t = trim(line);
+    if t.len > 1 && t[0] == '!' {
+        let cmd = trim(t[1..]);
+        var o: u8[>..] = [];
+        let code = sys::run(cmd, cfg.cwd, 120000, o);
+        if o.len > 30000 { o.resize(30000, 0); o.append("\n... (truncated)"); }
+        var shown: u8[>..] = []; shown.append(str("$ ", cmd, "\n", trim_end(o)));
+        if code != 0 { shown.append(str("\n[exit code ", code, "]")); }
+        ui::info(shown);
+        pending_note.append(str("<user-shell-command>\n$ ", cmd, "\n", trim_end(o), "\n[exit code ", code, "]\n</user-shell-command>\n"));
+        return 1;
+    }
+    if t.len > 1 && t[0] == '#' && t[1] != '#' {
+        let note = trim(t[1..]);
+        var p: u8[>..] = []; p.append(cfg.cwd); if p.len > 0 && p[p.len - 1] != '/' { p.push('/'); } p.append("JGOOSE.md");
+        var data: u8[>..] = [];
+        if !::read_file(p, data) { data.append("# JGOOSE.md\n\nProject notes for jgoose.\n"); }
+        if data.len > 0 && data[data.len - 1] != '\n' { data.push('\n'); }
+        data.append("- "); data.append(note); data.push('\n');
+        if ::write_file(p, data) { ui::info(str("noted in ", p, ": ", note)); } else { ui::error(str("cannot write ", p)); }
+        return 1;
+    }
+    out_prompt.append(line);
+    return 0;
 }
 
 // Runs model turns until the assistant stops calling tools. Returns false on provider error.
 fn run_turn(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) -> bool {
+    flush_note(history);
     var system: u8[>..] = []; system_prompt(cfg, system);
     var schema: u8[>..] = []; tools::schema_json(schema);
     var steps = 0;
@@ -24,18 +129,25 @@ fn run_turn(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) -
         guard provider::complete(cfg, system, schema, history, usage, err) else { ui::error(err); return false; }
         var results: jc::Block[>..] = [];
         var cancelled = false;
+        var denied = false;
         var idx = 0;
         for m in history { idx++; guard idx == history.len; for b in m.blocks {
             guard b.kind == jc::TOOL_USE;
-            ui::tool_start(b.name, b.text);
             var out: u8[>..] = [];
-            let ok = tools::exec(cfg, b.name, b.text, out);
-            ui::tool_end(b.name, out, !ok);
-            if find(out, "[cancelled by user]") >= 0 { cancelled = true; }
+            var ok = false;
+            if denied || cancelled {
+                out.append("skipped: the user stopped this turn");
+            } else {
+                ui::tool_start(b.name, b.text);
+                ok = exec_tool(cfg, b.name, b.text, out, denied);
+                ui::tool_end(b.name, out, !ok);
+                if find(out, "[cancelled by user]") >= 0 { cancelled = true; }
+            }
             results.push(jc::Block { kind: jc::TOOL_RESULT, is_error: !ok, id: copy(b.id), name: copy(b.name), text: copy(out) });
         } }
         guard results.len > 0 else { return true; }
         history.push(jc::Msg { role: jc::USER, blocks: copy(results) });
         if cancelled { ui::error("cancelled"); return false; }   // Esc/Ctrl+C stops the whole turn
+        if denied { ui::info("denied; tell jgoose what to do differently"); return true; }
     }
 }

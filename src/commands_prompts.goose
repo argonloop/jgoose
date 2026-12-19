@@ -89,3 +89,17 @@ fn compact_system(out: u8[>..]&) {
     out.append("Write a dense summary covering: the user's goals and constraints, decisions made, files read or changed (with paths), commands run and their key results, errors encountered, and the exact current state and next steps. ");
     out.append("Keep identifiers, paths and numbers exact. Output only the summary.");
 }
+
+fn init(out: u8[>..]&) {
+    out.append("Please analyze this codebase and create a JGOOSE.md file in the repository root. It will be loaded into the system prompt of future jgoose sessions in this repository.\n\n");
+    out.append("What to add:\n");
+    out.append("1. Commands that will be commonly used: how to build, lint, run tests, and run a single test.\n");
+    out.append("2. High-level code architecture and structure, the big picture that requires reading several files to understand, so future sessions become productive quickly.\n");
+    out.append("3. Conventions and gotchas specific to this repo (ownership, generated files, tooling quirks).\n\n");
+    out.append("Usage notes:\n");
+    out.append("- If a JGOOSE.md already exists, suggest improvements to it and edit it rather than replacing it.\n");
+    out.append("- Incorporate the important parts of existing AGENTS.md, CLAUDE.md, README.md, .cursor/rules, .cursorrules or .github/copilot-instructions.md, without duplicating them verbatim.\n");
+    out.append("- Do not list every file or component, and do not include generic development advice or obvious instructions.\n");
+    out.append("- Do not make up information (such as common tasks or tips) unless it is clearly supported by files you read.\n");
+    out.append("- Keep it concise. Begin the file with:\n\n# JGOOSE.md\n\nThis file provides guidance to jgoose when working with code in this repository.\n");
+}

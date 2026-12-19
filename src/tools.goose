@@ -6,6 +6,7 @@ import json;
 import regex;
 import src.types;
 import src.sys;
+import src.diff;
 
 let MAX_OUT: i64 = 30000;
 
@@ -31,6 +32,10 @@ fn schema_json(out: u8[>..]&) {
         """{"type":"object","properties":{"file_path":{"type":"string","description":"Path to the file"},"content":{"type":"string","description":"Full file content"}},"required":["file_path","content"]}""");
     tool(out, false, "edit", "Replace an exact string in a file. old_string must match exactly once unless replace_all is true.",
         """{"type":"object","properties":{"file_path":{"type":"string"},"old_string":{"type":"string","description":"Exact text to replace"},"new_string":{"type":"string","description":"Replacement text"},"replace_all":{"type":"boolean","description":"Replace every occurrence"}},"required":["file_path","old_string","new_string"]}""");
+    tool(out, false, "multiedit", "Apply several exact-string edits to one file atomically (all succeed or none are written). Each edit is applied to the result of the previous one.",
+        """{"type":"object","properties":{"file_path":{"type":"string"},"edits":{"type":"array","items":{"type":"object","properties":{"old_string":{"type":"string"},"new_string":{"type":"string"},"replace_all":{"type":"boolean"}},"required":["old_string","new_string"]}}},"required":["file_path","edits"]}""");
+    tool(out, false, "webfetch", "Fetch a URL (HTTP GET) and return its text content with HTML tags, scripts and styles stripped (capped at 50KB).",
+        """{"type":"object","properties":{"url":{"type":"string","description":"http(s) URL"}},"required":["url"]}""");
     tool(out, false, "grep", "Search file contents recursively. Returns path:line:text for matches. Skips .git, target, node_modules.",
         """{"type":"object","properties":{"query":{"type":"string","description":"Text or regex to search for"},"path":{"type":"string","description":"Directory or file (default: working directory)"},"regex":{"type":"boolean","description":"Treat query as a regex (default false)"},"glob":{"type":"string","description":"Only search files matching this glob, e.g. *.rs"}},"required":["query"]}""");
     tool(out, false, "glob", "Find files by glob pattern (supports *, ?, **). Patterns without '/' match file names.",
@@ -189,8 +194,12 @@ fn t_write(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
     if !ok || !ok2 { out.append("missing 'file_path' or 'content'"); return false; }
     var path: u8[>..] = []; resolve(cfg, fp, path);
     make_parents(path);
+    var old: u8[>..] = [];
+    let existed = ::read_file(path, old);
     if !::write_file(path, content) { out.append("cannot write file: "); out.append(path); return false; }
-    out.append("wrote "); format(out, content.len); out.append(" bytes to "); out.append(path);
+    out.append(if existed { "wrote " } else { "created " }); format(out, content.len); out.append(" bytes to "); out.append(path);
+    var d: u8[>..] = []; diff::unified(old, content, 3, d);
+    if d.len > 0 { out.push('\n'); out.append(d); truncate(out, 0); }
     return true;
 }
 
@@ -220,6 +229,8 @@ fn t_edit(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
     }
     if !::write_file(path, res) { out.append("cannot write file: "); out.append(path); return false; }
     out.append("replaced "); format(out, if all { n } else { 1 }); out.append(" occurrence(s) in "); out.append(path);
+    var d: u8[>..] = []; diff::unified(data, res, 3, d);
+    if d.len > 0 { out.push('\n'); out.append(d); truncate(out, 0); }
     return true;
 }
 
@@ -345,6 +356,138 @@ fn t_todo(root: json::Node?, out: u8[>..]&) -> bool {
     return true;
 }
 
+// One exact replacement step on buf (in place). False + message in err on failure.
+fn apply_edit(buf: u8[>..]&, olds: const u8[:], news: const u8[:], all: bool, err: u8[>..]&) -> bool {
+    if olds.len == 0 { err.append("old_string must not be empty"); return false; }
+    if olds == news { err.append("old_string and new_string are identical"); return false; }
+    let n = count_occ(buf, olds);
+    if n == 0 { err.append("old_string not found"); return false; }
+    if n > 1 && !all { err.append("old_string occurs "); format(err, n); err.append(" times; add context or set replace_all"); return false; }
+    var res: u8[>..] = [];
+    if all { format_replaced(res, buf, olds, news); }
+    else { let k = find(buf, olds); res.append(buf[..k]); res.append(news); res.append(buf[k + olds.len ..]); }
+    buf.clear(); buf.append(res);
+    return true;
+}
+
+fn t_multiedit(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
+    let fp, ok = json::as_string(json::member(root, "file_path"));
+    if !ok { out.append("missing 'file_path'"); return false; }
+    let edits = json::member(root, "edits");
+    guard edits else { out.append("missing 'edits'"); return false; }
+    var path: u8[>..] = []; resolve(cfg, fp, path);
+    var data: u8[>..] = [];
+    if !::read_file(path, data) { out.append("cannot read file: "); out.append(path); return false; }
+    var buf: u8[>..] = []; buf.append(data);
+    var n = 0; var failed = false; var err: u8[>..] = [];
+    json::each(edits) { e =>
+        if !failed {
+            n++;
+            let o, h1 = json::as_string(json::member(e, "old_string"));
+            let w, h2 = json::as_string(json::member(e, "new_string"));
+            let all, _h = json::as_bool(json::member(e, "replace_all"));
+            if !h1 || !h2 { failed = true; err.append("missing old_string/new_string"); }
+            else if !apply_edit(buf, o, w, all, err) { failed = true; }
+        }
+    };
+    if failed { out.append("edit "); format(out, n); out.append(" failed: "); out.append(err); out.append(" (no changes written to "); out.append(path); out.push(')'); return false; }
+    if n == 0 { out.append("missing or empty 'edits'"); return false; }
+    if !::write_file(path, buf) { out.append("cannot write file: "); out.append(path); return false; }
+    out.append("applied "); format(out, n); out.append(" edit(s) to "); out.append(path);
+    var d: u8[>..] = []; diff::unified(data, buf, 3, d);
+    if d.len > 0 { out.push('\n'); out.append(d); truncate(out, 0); }
+    return true;
+}
+
+let WEB_MAX: i64 = 50000;
+
+fn lower_eq(s: const u8[:], at: i64, word: const u8[:]) -> bool {
+    if at + word.len > s.len { return false; }
+    for i in 0 .. word.len {
+        var c = s[at + i]; if c >= 'A' && c <= 'Z' { c = c + 32; }
+        if c != word[i] { return false; }
+    }
+    return true;
+}
+
+// Crude HTML -> text: drops script/style/head content, tags and comments, decodes a few entities, squeezes blank lines.
+fn html_to_text(h: const u8[:], out: u8[>..]&) {
+    var i = 0; var nl = 0; var sp = false;
+    while i < h.len {
+        let c = h[i];
+        if c == '<' {
+            if lower_eq(h, i, "<!--") { let k = find(h[i..], "-->"); i = if k < 0 { h.len } else { i + k + 3 }; continue; }
+            var skipped = false;
+            for tag in ["script", "style", "head", "noscript", "svg"] {
+                if !skipped && lower_eq(h, i + 1, tag) {
+                    let close = str("</", tag);
+                    var j = i + 1; var found = -1;
+                    while j < h.len { if lower_eq(h, j, close) { found = j; break; } j++; }
+                    i = if found < 0 { h.len } else { found + close.len };
+                    let g = if i < h.len { find(h[i..], ">") } else { -1 };
+                    if g >= 0 { i += g + 1; }
+                    skipped = true;
+                }
+            }
+            if skipped { continue; }
+            let isblk = lower_eq(h, i, "<p") || lower_eq(h, i, "</p") || lower_eq(h, i, "<br") || lower_eq(h, i, "<div") || lower_eq(h, i, "</div")
+                || lower_eq(h, i, "<li") || lower_eq(h, i, "<h") || lower_eq(h, i, "</h") || lower_eq(h, i, "<tr") || lower_eq(h, i, "</tr");
+            let k = find(h[i..], ">");
+            i = if k < 0 { h.len } else { i + k + 1 };
+            if isblk && nl < 2 && out.len > 0 { out.push('\n'); nl++; sp = false; }
+            else if !isblk { sp = true; }
+            continue;
+        }
+        if c == '\n' || c == '\r' || c == '\t' || c == ' ' { sp = true; i++; continue; }
+        if sp && nl == 0 && out.len > 0 { out.push(' '); }
+        sp = false; nl = 0;
+        if c == '&' {
+            var done = false;
+            for pair in [["&amp;", "&"], ["&lt;", "<"], ["&gt;", ">"], ["&quot;", "\""], ["&#39;", "'"], ["&nbsp;", " "]] {
+                if !done && lower_eq(h, i, pair[0]) { out.append(pair[1]); i += pair[0].len; done = true; }
+            }
+            if done { continue; }
+        }
+        out.push(c); i++;
+        if out.len > WEB_MAX { break; }
+    }
+}
+
+fn t_webfetch(root: json::Node?, out: u8[>..]&) -> bool {
+    let url, ok = json::as_string(json::member(root, "url"));
+    if !ok || url.len == 0 { out.append("missing 'url'"); return false; }
+    if !starts_with(url, "http://") && !starts_with(url, "https://") { out.append("url must start with http:// or https://"); return false; }
+    var body: u8[>..] = [];
+    let status = sys::http("GET", url, "User-Agent: jgoose/0.2\nAccept: text/html,text/plain,*/*", "", 30, body);
+    if status < 200 || status >= 400 {
+        out.append("fetch failed (status "); format(out, status); out.append("): ");
+        out.append(if body.len > 500 { body[..500] } else { body[..] });
+        return false;
+    }
+    let start = out.len;
+    let probe = if body.len > 2000 { body[..2000] } else { body[..] };
+    if find(probe, "<") >= 0 && (find(probe, "<html") >= 0 || find(probe, "<HTML") >= 0 || find(probe, "<!") >= 0 || find(probe, "<body") >= 0) {
+        var ts = find(body, "<title"); if ts < 0 { ts = find(body, "<TITLE"); }
+        if ts >= 0 {
+            let gt = find(body[ts..], ">");
+            let te = if gt >= 0 { find(body[ts + gt ..], "</") } else { -1 };
+            if te > 1 { out.append("Title: "); out.append(trim(body[ts + gt + 1 .. ts + gt + te])); out.append("\n\n"); }
+        }
+        html_to_text(body, out);
+    } else { out.append(if body.len > WEB_MAX { body[..WEB_MAX] } else { body[..] }); }
+    if out.len - start > WEB_MAX { out.resize(start + WEB_MAX, 0); out.append("\n... (truncated at 50KB)"); }
+    if out.len == start { out.append("(empty response)"); }
+    return true;
+}
+
+// TUI todo strip: one "[ ] / [~] / [x] text" line per todo.
+fn todo_lines(out: u8[>..]&) {
+    for t in todos {
+        out.append(if t.status == "completed" { "[x] " } else if t.status == "in_progress" { "[~] " } else { "[ ] " });
+        out.append(t.content); out.push('\n');
+    }
+}
+
 // Executes tool `name` with JSON object `input`. Appends output to out.
 // Returns true on success, false if the result is an error (out holds the message).
 fn exec(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>..]&) -> bool {
@@ -357,6 +500,8 @@ fn exec(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>
     if name == "read" { return t_read(cfg, root, out); }
     if name == "write" { return t_write(cfg, root, out); }
     if name == "edit" { return t_edit(cfg, root, out); }
+    if name == "multiedit" { return t_multiedit(cfg, root, out); }
+    if name == "webfetch" { return t_webfetch(root, out); }
     if name == "grep" { return t_grep(cfg, root, out); }
     if name == "glob" { return t_glob(cfg, root, out); }
     if name == "ls" { return t_ls(cfg, root, out); }

@@ -12,6 +12,8 @@ import src.session;
 import src.tools;
 import src.provider;
 import src.commands_prompts;
+import src.agent;
+import src.agent_memory;
 
 // What the caller (TUI or plain REPL) does after dispatch.
 let NONE: i32 = 0;         // handled; output already shown via ui::info / ui::error
@@ -30,7 +32,7 @@ var rewound: jc::Msg[>..] = [];
 let NAMES = ["help", "quit", "exit", "version", "id", "info", "context", "usage", "config", "model", "models", "auth",
              "clear", "cls", "rewind", "resume", "sessions", "save", "unsave", "rename", "todos", "git",
              "commit", "commit-push", "merge", "plan", "improve", "refactor", "review", "fix", "triage", "btw", "compact",
-             "effort", "fast"];
+             "effort", "fast", "init", "memory", "permissions", "plan-mode"];
 let SHORT = ["Show commands, or /help <command>", "Exit jgoose", "Exit jgoose", "Show jgoose version", "Show session ID and version",
              "Show session metadata and token usage", "Show provider/model/cwd and context size", "Show session token usage",
              "Show config, /config init, /config edit", "Show or switch model (/model <name>[@provider])", "List known models",
@@ -41,10 +43,12 @@ let SHORT = ["Show commands, or /help <command>", "Exit jgoose", "Exit jgoose", 
              "Draft a plan without implementing (/plan [goal])", "Autonomous improvement loop (/improve [focus])",
              "Refactor loop (/refactor [focus])", "Review current changes", "Recover when the model cannot continue",
              "Triage GitHub issues (/triage [focus])", "Ask a side question (/btw <question>)", "Summarize history to free context",
-             "Show/set reasoning effort", "Toggle fast mode"];
+             "Show/set reasoning effort", "Toggle fast mode", "Analyse the repo and write JGOOSE.md",
+             "Show loaded instruction files (AGENTS.md, CLAUDE.md, JGOOSE.md)", "Show permission mode and session allow-list",
+             "Toggle plan mode (read-only research and planning)"];
 let UNAVAILABLE = ["mobile", "cloud", "local", "cache", "provider-test-coverage", "refresh-model-list", "agents", "swarm-prompt",
                    "subagent", "observe", "splitview", "merge-remote-release", "fast-release", "fast-macos-release", "remote-release",
-                   "catchup", "back", "subagent-model", "autoreview", "autojudge", "judge", "memory", "log", "goals", "swarm", "loop",
+                   "catchup", "back", "subagent-model", "autoreview", "autojudge", "judge", "log", "goals", "swarm", "loop",
                    "overnight", "jarvis", "voice", "dictate", "poke", "transfer", "reload", "restart", "rebuild", "selfdev", "fork",
                    "split", "subscription", "hosted", "subscribe", "changelog", "alignment", "compact-notifications",
                    "show-agentgrep-output", "latex", "tool-call-details", "login", "reset", "account", "client-reload",
@@ -435,6 +439,31 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
         var out: u8[>..] = [];
         let code = sys::run("git status --short --branch", cfg.cwd, 10000, out);
         if code != 0 { ui::error(str("git failed (exit ", code, "): ", trim(out))); } else { ui::info(trim_end(out)); }
+        return NONE;
+    }
+    if cmd == "init" { cmdp::init(prompt); return SEND; }
+    if cmd == "memory" {
+        var ps: u8[>..] = []; amem::paths(cfg, ps);
+        var g: u8[>..] = []; amem::global_path(cfg, g);
+        var out: u8[>..] = [];
+        if ps.len == 0 { out.append("no instruction files loaded\n"); }
+        else { out.append("instruction files in the system prompt:\n"); each_split(ps, '\n') { if it.len > 0 {
+            var d: u8[>..] = []; ::read_file(it, d); out.append(str("  ", it, " (", d.len, " bytes)\n")); } }; }
+        out.append(str("global memory: ", g, "\nadd a project note with: #<note>  (appends to ./JGOOSE.md)"));
+        ui::info(out); return NONE;
+    }
+    if cmd == "permissions" {
+        var al: u8[>..] = []; agent::allowed_list(al);
+        let m = if cfg.mode == jc::MODE_PLAN { "plan (read-only)" } else if cfg.mode == jc::MODE_AUTO_EDIT { "auto-edit (edits auto, bash asks)" } else { "normal (asks before bash/write/edit)" };
+        var out: u8[>..] = [];
+        out.append(str("mode: ", m, "\nauto-approve (--yes): ", cfg.auto_approve, "\nallowed this session: "));
+        if al.len == 0 { out.append("(none)"); } else { each_split(al, '\n') { if it.len > 0 { out.append(str(it, " ")); } }; }
+        if arg == "reset" { agent::reset_allowed(); out.append("\nsession allow-list cleared"); }
+        ui::info(out); return NONE;
+    }
+    if cmd == "plan-mode" {
+        cfg.mode = if cfg.mode == jc::MODE_PLAN { jc::MODE_NORMAL } else { jc::MODE_PLAN };
+        ui::info(if cfg.mode == jc::MODE_PLAN { "plan mode on: read-only, jgoose researches and presents a plan" } else { "plan mode off (normal mode)" });
         return NONE;
     }
     if cmd == "commit" { cmdp::commit(prompt); return SEND; }

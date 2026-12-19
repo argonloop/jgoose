@@ -1,0 +1,68 @@
+// MCP client + subagent tests. Run from repo root: ./tests/mcp_test
+import std;
+import os;
+import src.types;
+import src.sys;
+import src.mcp;
+import src.subagent;
+
+var fails = 0;
+fn check(name: const u8[:], ok: bool, got: const u8[:]) {
+    if ok { print("ok   ", name); } else { print("FAIL ", name, ": ", got); fails++; }
+}
+fn main() {
+    var cwd: u8[>..] = []; sys::getcwd(cwd);
+    var dir: u8[>..] = []; dir.append("/tmp/jgoose-mcp-test"); ::make_dir(dir);
+    var jd: u8[>..] = []; jd.append(dir); jd.append("/.jgoose"); ::make_dir(jd);
+    var conf: u8[>..] = [];
+    conf.append("{\"mcpServers\":{\"fx\":{\"command\":\"python3\",\"args\":[\"");
+    conf.append(cwd); conf.append("/tests/fixtures/mcp_server.py\"],\"env\":{\"FOO\":\"it's\"}},");
+    conf.append("\"bad\":{\"command\":\"/nonexistent/server\"},");
+    conf.append("\"web\":{\"url\":\"http://127.0.0.1:18765/mcp\",\"headers\":{\"X-Test\":\"1\"}}}}");
+    let hs = sys::proc_open(str("exec python3 ", cwd, "/tests/fixtures/mcp_http_server.py 18765"), "", 0);
+    ::sleep_ms(700);
+    var p: u8[>..] = []; p.append(jd); p.append("/mcp.json"); ::write_file(p, conf);
+    var cfg = jc::Config { provider: [], model: [], api_key: [], base_url: [], max_tokens: 1000, cwd: [], home: [], session_id: [], auto_approve: true, mode: 0, verbose: false };
+    cfg.cwd.append(dir); cfg.home.append("/nonexistent-home"); cfg.provider.append("anthropic"); cfg.model.append("m1");
+    mcp::start(cfg);
+    var sch: u8[>..] = []; mcp::schema_json(sch);
+    check("schema echo", find(sch, ",{\"name\":\"mcp__fx__echo\",\"description\":\"Echo text back\",\"input_schema\":{\"type\": \"object\"") == 0, sch);
+    check("schema add (page 2)", find(sch, "\"name\":\"mcp__fx__add\"") > 0, sch);
+    check("owns", mcp::owns("mcp__fx__add") && !mcp::owns("bash"), "");
+    var o1: u8[>..] = []; let r1 = mcp::exec(cfg, "mcp__fx__echo", "{\"text\":\"hi\"}", o1);
+    check("call echo", r1 && o1 == "echo: hi\n[image: image/png]", o1);
+    var o2: u8[>..] = []; let r2 = mcp::exec(cfg, "mcp__fx__add", "{\"a\":2,\"b\":3}", o2);
+    check("call add", r2 && o2 == "5", o2);
+    var o3: u8[>..] = []; let r3 = mcp::exec(cfg, "mcp__fx__add", "{}", o3);
+    check("isError -> false", !r3 && o3 == "missing a", o3);
+    var o4: u8[>..] = []; let r4 = mcp::exec(cfg, "mcp__fx__nope", "{}", o4);
+    check("unknown tool", !r4, o4);
+    var st: u8[>..] = []; mcp::status(st);
+    check("status", find(st, "fx (stdio): connected, 2 tools") >= 0 && find(st, "bad (stdio): failed") >= 0, st);
+    print(st);
+    var o5: u8[>..] = []; let r5 = mcp::exec(cfg, "mcp__web__shout_it", "{\"t\":\"hey\"}", o5);
+    check("http SSE call + session id", r5 && o5 == "HEY", o5);
+    check("http status", find(st, "web (http): connected, 1 tools") >= 0, st);
+    mcp::stop();
+    sys::proc_kill(hs); sys::proc_close(hs);
+
+    // subagents: a stub child that prints the headless JSON shape
+    var stub: u8[>..] = []; stub.append(dir); stub.append("/stub.sh");
+    ::write_file(stub, "#!/bin/sh\n# args: -p <prompt> --json --yes --model <m>\nsleep 1\ncase \"$2\" in *FAILME*) echo '{\"result\":\"boom\",\"session\":\"s\",\"model\":\"m\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1},\"cost_usd\":0.0,\"is_error\":true}';; *) echo \"{\\\"result\\\":\\\"did: $(echo \"$2\" | head -1) model=$6\\\",\\\"session\\\":\\\"s\\\",\\\"model\\\":\\\"m\\\",\\\"usage\\\":{\\\"input_tokens\\\":10,\\\"output_tokens\\\":5},\\\"cost_usd\\\":0.0125,\\\"is_error\\\":false}\";; esac\n");
+    var so: u8[>..] = []; sys::run(str("chmod +x ", stub), "", 5000, so);
+    subagent::exe_override.append(stub);
+    var ss: u8[>..] = []; subagent::schema_json(ss);
+    check("subagent schema", starts_with(ss, ",{\"name\":\"subagent\""), ss);
+    let t0 = ::time();
+    var so2: u8[>..] = [];
+    let ok = subagent::exec(cfg, "{\"tasks\":[{\"description\":\"alpha\",\"prompt\":\"do A\"},{\"description\":\"beta\",\"prompt\":\"FAILME it's\"}]}", so2);
+    let dt = ::time() - t0;
+    print(so2);
+    check("subagent ok", ok, "");
+    check("subagent parallel", dt < 1.9, str(dt));
+    check("subagent alpha", find(so2, "alpha") >= 0 && find(so2, "did: do A") >= 0 && find(so2, "model=m1@anthropic") >= 0 && find(so2, "$0.0125") >= 0, so2);
+    check("subagent beta error", find(so2, "beta") >= 0 && find(so2, "error") >= 0 && find(so2, "boom") >= 0, so2);
+    var so3: u8[>..] = [];
+    check("subagent bad input", !subagent::exec(cfg, "{\"tasks\":[]}", so3), so3);
+    print(if fails == 0 { "ALL PASS" } else { "FAIL" });
+}

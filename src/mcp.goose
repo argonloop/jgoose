@@ -1,18 +1,387 @@
 // MCP client (stdio + streamable HTTP). OWNER: mcp-subagents lane. Keep signatures stable.
 namespace mcp;
 import std;
+import os;
+import json;
 import src.types;
+import src.sys;
+import src.ui;
+import src.mcp_rpc;
+
+let TIMEOUT_S: f64 = 60.0;
+
+struct Server {
+    name: u8[..64],
+    h: i32,               // stdio process handle, -1 if none
+    http: bool,
+    ok: bool,
+    next_id: i64,
+    ntools: i64,
+    url: u8[..2048],
+    headers: u8[..8192],  // "K: v\n" lines (user headers)
+    sid: u8[..256],       // Mcp-Session-Id
+    err: u8[..1024],
+    cmd: u8[..8192],      // stdio command line (shell)
+}
+struct Tool { srv: i64, full: u8[..64], tool: u8[..256] }
+
+var servers: Server[>..<] = [];
+var mtools: Tool[>..<] = [];
+var schema_buf: u8[>..] = [];
+var started = false;
+
+fn new_server(name: const u8[:]) -> Server {
+    var s = Server { name: [], h: -1, http: false, ok: false, next_id: 1, ntools: 0, url: [], headers: [], sid: [], err: [], cmd: [] };
+    s.name.append(if name.len > 64 { name[..64] } else { name[..] });
+    return s;
+}
+
+fn set_fixed(dst: u8[..1024]&, s: const u8[:]) { dst.clear(); dst.append(if s.len > 1024 { s[..1024] } else { s[..] }); }
+
+// ---- config ----
+fn load_file(path: const u8[:]) {
+    var text: u8[>..] = [];
+    if !::read_file(path, text) { return; }
+    var doc: json::Node[>..] = []; var dec: u8[>..] = [];
+    let root, perr = json::parse(text, doc, dec);
+    guard root else { ui::error(str("mcp: ", path, ": ", perr)); return; }
+    let ms = json::member(root, "mcpServers");
+    guard ms else { return; }
+    json::each(ms) { e =>
+        var s = new_server(e.key);
+        let dis, hd = json::as_bool(json::member(e, "disabled"));
+        let url, hu = json::as_string(json::member(e, "url"));
+        let cmd, hc = json::as_string(json::member(e, "command"));
+        if hd && dis {
+        } else if hu && url.len > 0 && url.len < 2048 {
+            s.http = true; s.url.append(url);
+            let hs = json::member(e, "headers");
+            if hs {
+                json::each(hs) { h =>
+                    let v, hv = json::as_string(h);
+                    if hv && s.headers.len + h.key.len + v.len + 4 < 8192 { s.headers.append(h.key); s.headers.append(": "); s.headers.append(v); s.headers.push('\n'); }
+                };
+            }
+            add_server(s);
+        } else if hc && cmd.len > 0 {
+            var line: u8[>..] = [];
+            let env = json::member(e, "env");
+            if env {
+                json::each(env) { v0 =>
+                    let v, hv = json::as_string(v0);
+                    if hv { mcprpc::sanitize(line, v0.key); line.push('='); mcprpc::shell_quote(line, v); line.push(' '); }
+                };
+            }
+            line.append("exec ");
+            mcprpc::shell_quote(line, cmd);
+            let args = json::member(e, "args");
+            if args {
+                json::each(args) { a =>
+                    let v, hv = json::as_string(a);
+                    if hv { line.push(' '); mcprpc::shell_quote(line, v); }
+                };
+            }
+            if line.len < 8192 { s.cmd.append(line); add_server(s); }
+            else { set_fixed(s.err, "command line too long"); add_server(s); }
+        } else {
+            set_fixed(s.err, "neither 'command' nor 'url' set");
+            add_server(s);
+        }
+    };
+}
+
+// Later config files override servers with the same name.
+fn add_server(s: Server) {
+    for &o in servers { if o.name == s.name { o = s; return; } }
+    servers.push(s);
+}
+
+// ---- transport ----
+// Sends a JSON-RPC message. If id >= 0 waits for the matching response and appends it to resp.
+fn rpc(si: i64, method: const u8[:], params: const u8[:], notify: bool, resp: u8[>..]&, err: u8[>..]&) -> bool {
+    var s = servers[si];
+    var id: i64 = -1;
+    var msg: u8[>..] = [];
+    msg.append("{\"jsonrpc\":\"2.0\",");
+    if !notify { id = s.next_id; servers[si].next_id = id + 1; msg.append("\"id\":"); format(msg, id); msg.push(','); }
+    msg.append("\"method\":"); json::format_string(msg, method);
+    if params.len > 0 { msg.append(",\"params\":"); msg.append(params); }
+    msg.push('}');
+    if s.http { return http_rpc(si, msg, id, resp, err); }
+    msg.push('\n');
+    if sys::proc_write(s.h, msg) != 0 { err.append("write to server failed (exited?)"); return false; }
+    if notify { return true; }
+    var buf: u8[>..] = [];
+    let t0 = ::time();
+    loop {
+        // consume complete lines
+        loop {
+            let nl = find(buf, "\n");
+            if nl < 0 { break; }
+            var line: u8[>..] = []; line.append(trim(buf[..nl]));
+            var rest: u8[>..] = []; rest.append(buf[nl + 1 ..]);
+            buf.clear(); buf.append(rest);
+            if line.len == 0 || line[0] != '{' { continue; }
+            let mid = mcprpc::msg_id(line);
+            var mraw: u8[>..] = [];
+            let is_req = mcprpc::raw_member(line, "method", mraw);
+            if is_req {
+                if mid >= 0 || find(line, "\"id\"") >= 0 {
+                    // server -> client request: answer ping, refuse the rest
+                    var idraw: u8[>..] = []; mcprpc::raw_member(line, "id", idraw);
+                    var r: u8[>..] = []; r.append("{\"jsonrpc\":\"2.0\",\"id\":"); r.append(idraw);
+                    if mraw == "\"ping\"" { r.append(",\"result\":{}}\n"); }
+                    else { r.append(",\"error\":{\"code\":-32601,\"message\":\"method not supported\"}}\n"); }
+                    sys::proc_write(s.h, r);
+                }
+                continue;
+            }
+            if mid == id { resp.append(line); return true; }
+        }
+        if ::time() - t0 > TIMEOUT_S { err.append("timed out after 60s waiting for "); err.append(method); return false; }
+        let rc = sys::proc_read(s.h, 100, buf);
+        if rc != 1 && find(buf, "\n") < 0 {
+            err.append("server exited");
+            let code = sys::proc_exit_code(s.h);
+            err.append(str(" (code ", code, ")"));
+            return false;
+        }
+    }
+}
+
+fn tmp_path(tag: const u8[:], out: u8[>..]&) {
+    out.append("/tmp/jgoose-mcp-"); format(out, ::time_ns()); out.push('-'); out.append(tag);
+}
+
+// Streamable HTTP POST via the curl CLI (sys::http cannot return response headers, needed for Mcp-Session-Id).
+fn http_rpc(si: i64, msg: const u8[:], id: i64, resp: u8[>..]&, err: u8[>..]&) -> bool {
+    var s = servers[si];
+    var bodyf: u8[>..] = []; tmp_path("req", bodyf);
+    var hdrf: u8[>..] = []; tmp_path("hdr", hdrf);
+    var outf: u8[>..] = []; tmp_path("out", outf);
+    if !::write_file(bodyf, msg) { err.append("cannot write temp file"); return false; }
+    var cmd: u8[>..] = [];
+    cmd.append("curl -sS -m 60 -X POST -D "); mcprpc::shell_quote(cmd, hdrf);
+    cmd.append(" -o "); mcprpc::shell_quote(cmd, outf);
+    cmd.append(" -w '%{http_code}' -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -H 'MCP-Protocol-Version: 2025-06-18'");
+    if s.sid.len > 0 { cmd.append(" -H "); mcprpc::shell_quote(cmd, str("Mcp-Session-Id: ", s.sid)); }
+    each_split(s.headers, '\n') { h => if h.len > 0 { cmd.append(" -H "); mcprpc::shell_quote(cmd, h); } };
+    cmd.append(" --data-binary @"); mcprpc::shell_quote(cmd, bodyf);
+    cmd.push(' '); mcprpc::shell_quote(cmd, s.url);
+    var so: u8[>..] = [];
+    let code = sys::run(cmd, "", 65000, so);
+    var hdr: u8[>..] = []; ::read_file(hdrf, hdr);
+    var body: u8[>..] = []; ::read_file(outf, body);
+    ::delete_file(bodyf); ::delete_file(hdrf); ::delete_file(outf);
+    let status_t = trim(so);
+    if code != 0 { err.append("http request failed: "); err.append(status_t); return false; }
+    var ctype_sse = false;
+    each_split(hdr, '\n') { l0 =>
+        let l = trim(l0);
+        let c = find(l, ":");
+        if c > 0 {
+            var k: u8[>..] = []; for ch in l[..c] { k.push(if ch >= 'A' && ch <= 'Z' { ch + 32 } else { ch }); }
+            let v = trim(l[c + 1 ..]);
+            if k == "mcp-session-id" && v.len < 256 { servers[si].sid.clear(); servers[si].sid.append(v); }
+            if k == "content-type" && find(v, "event-stream") >= 0 { ctype_sse = true; }
+        }
+    };
+    let ok_status = status_t == "200" || status_t == "202" || status_t == "204";
+    if !ok_status {
+        err.append(str("HTTP ", status_t, ": "));
+        err.append(if body.len > 300 { body[..300] } else { body[..] });
+        return false;
+    }
+    if id < 0 { return true; }
+    let tb = trim(body);
+    if ctype_sse || starts_with(tb, "event:") || starts_with(tb, "data:") || starts_with(tb, ":") {
+        if mcprpc::sse_pick(body, id, resp) { return true; }
+        err.append("no response in event stream"); return false;
+    }
+    if tb.len > 0 && tb[0] == '[' {
+        // batch: pick the matching element
+        var r = json::reader(tb); var got = false;
+        json::each_element(r) {
+            let a = r.pos; json::skip(r);
+            if !got && r.pos > a { let el = trim(tb[a..r.pos]); if mcprpc::msg_id(el) == id { resp.append(el); got = true; } }
+        };
+        if got { return true; }
+    }
+    resp.append(tb);
+    return true;
+}
+
+// Response -> result raw json, or false with the error message.
+fn result_of(resp: const u8[:], out: u8[>..]&, err: u8[>..]&) -> bool {
+    var e: u8[>..] = [];
+    if mcprpc::raw_member(resp, "error", e) {
+        var doc: json::Node[>..] = []; var dec: u8[>..] = [];
+        let root, pe = json::parse(e, doc, dec);
+        let m, hm = json::as_string(json::member(root, "message"));
+        err.append(if hm { m } else { e[..] });
+        return false;
+    }
+    if !mcprpc::raw_member(resp, "result", out) { err.append("malformed response: "); err.append(if resp.len > 300 { resp[..300] } else { resp[..] }); return false; }
+    return true;
+}
+
+fn call(si: i64, method: const u8[:], params: const u8[:], out: u8[>..]&, err: u8[>..]&) -> bool {
+    var resp: u8[>..] = [];
+    if !rpc(si, method, params, false, resp, err) { return false; }
+    return result_of(resp, out, err);
+}
+
+fn fail(si: i64, what: const u8[:], err: const u8[:]) {
+    var m: u8[>..] = []; m.append(what); m.append(": "); m.append(err);
+    set_fixed(servers[si].err, m);
+    servers[si].ok = false;
+    if servers[si].h >= 0 { sys::proc_kill(servers[si].h); sys::proc_close(servers[si].h); servers[si].h = -1; }
+}
+
+fn connect(cfg: const jc::Config&, si: i64) {
+    if servers[si].err.len > 0 { return; }
+    if !servers[si].http {
+        let h = sys::proc_open(servers[si].cmd, cfg.cwd, 0);
+        if h < 0 { fail(si, "start", "could not spawn process"); return; }
+        servers[si].h = h;
+    }
+    var res: u8[>..] = []; var err: u8[>..] = [];
+    if !call(si, "initialize", """{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"jgoose","version":"0.3"}}""", res, err) {
+        fail(si, "initialize", err); return;
+    }
+    var nr: u8[>..] = [];
+    if !rpc(si, "notifications/initialized", "", true, nr, err) { fail(si, "initialized", err); return; }
+    servers[si].ok = true;
+    // tools/list with pagination
+    var cursor: u8[>..] = [];
+    var pages = 0;
+    loop {
+        var params: u8[>..] = [];
+        if cursor.len > 0 { params.append("{\"cursor\":"); params.append(cursor); params.push('}'); } else { params.append("{}"); }
+        var lr: u8[>..] = []; var le: u8[>..] = [];
+        if !call(si, "tools/list", params, lr, le) { fail(si, "tools/list", le); return; }
+        add_tools(si, lr);
+        cursor.clear();
+        var nc: u8[>..] = [];
+        if !mcprpc::raw_member(lr, "nextCursor", nc) || nc == "null" || nc == "\"\"" { break; }
+        cursor.append(nc);
+        pages++;
+        if pages > 50 { break; }
+    }
+}
+
+fn add_tools(si: i64, result: const u8[:]) {
+    var arr: u8[>..] = [];
+    if !mcprpc::raw_member(result, "tools", arr) { return; }
+    var r = json::reader(arr);
+    json::each_element(r) {
+        let a = r.pos; json::skip(r);
+        let item = trim(arr[a..r.pos]);
+        var nraw: u8[>..] = []; var draw: u8[>..] = []; var sraw: u8[>..] = [];
+        mcprpc::raw_member(item, "name", nraw);
+        mcprpc::raw_member(item, "description", draw);
+        if !mcprpc::raw_member(item, "inputSchema", sraw) { sraw.append("{\"type\":\"object\",\"properties\":{}}"); }
+        var doc: json::Node[>..] = []; var dec: u8[>..] = [];
+        let nroot, pe = json::parse(nraw, doc, dec);
+        let name, hn = json::as_string(nroot);
+        if hn && name.len > 0 && name.len <= 256 {
+            var full: u8[>..] = []; full.append("mcp__"); mcprpc::sanitize(full, servers[si].name); full.append("__"); mcprpc::sanitize(full, name);
+            if full.len > 64 { full.resize(64, 0); }
+            var t = Tool { srv: si, full: [], tool: [] };
+            t.full.append(full); t.tool.append(name);
+            mtools.push(t);
+            servers[si].ntools = servers[si].ntools + 1;
+            schema_buf.append(",{\"name\":"); json::format_string(schema_buf, full);
+            schema_buf.append(",\"description\":");
+            if draw.len > 0 && draw[0] == '"' { schema_buf.append(draw); } else { json::format_string(schema_buf, str("MCP tool ", name, " (server ", servers[si].name, ")")); }
+            schema_buf.append(",\"input_schema\":"); schema_buf.append(sraw); schema_buf.push('}');
+        }
+    };
+}
+
+// ---- public API ----
 
 // Reads mcp.json files and starts/initializes servers. Safe to call once at startup; errors go to ui::error.
-fn start(cfg: const jc::Config&) {}
+fn start(cfg: const jc::Config&) {
+    if started { return; }
+    started = true;
+    var p1: u8[>..] = []; p1.append(cfg.home); p1.append("/mcp.json");
+    var p2: u8[>..] = []; p2.append(cfg.cwd); p2.append("/.mcp.json");
+    var p3: u8[>..] = []; p3.append(cfg.cwd); p3.append("/.jgoose/mcp.json");
+    load_file(p1); load_file(p2); load_file(p3);
+    for i in 0 .. servers.len {
+        connect(cfg, i);
+        if !servers[i].ok { ui::error(str("mcp: server '", servers[i].name, "' failed: ", servers[i].err)); }
+    }
+}
 // Appends ",{tool}" entries (Anthropic tool shape, names "mcp__<server>__<tool>") for every connected tool.
 // Appends nothing when there are none. The caller already wrote the leading tools.
-fn schema_json(out: u8[>..]&) {}
+fn schema_json(out: u8[>..]&) { out.append(schema_buf); }
 // True if `name` is an MCP tool.
 fn owns(name: const u8[:]) -> bool { return starts_with(name, "mcp__"); }
 // Calls the tool; appends its text output. False on error.
-fn exec(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>..]&) -> bool { out.append("MCP not available"); return false; }
+fn exec(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>..]&) -> bool {
+    var ti: i64 = -1;
+    for i in 0 .. mtools.len { if mtools[i].full == name { ti = i; } }
+    if ti < 0 { out.append("unknown MCP tool: "); out.append(name); return false; }
+    let si = mtools[ti].srv;
+    if !servers[si].ok { out.append(str("MCP server '", servers[si].name, "' is not connected: ", servers[si].err)); return false; }
+    var params: u8[>..] = [];
+    params.append("{\"name\":"); json::format_string(params, mtools[ti].tool);
+    params.append(",\"arguments\":"); params.append(if trim(input).len == 0 { "{}" } else { trim(input) }); params.push('}');
+    var res: u8[>..] = []; var err: u8[>..] = [];
+    if !call(si, "tools/call", params, res, err) { out.append(err); return false; }
+    var doc: json::Node[>..] = []; var dec: u8[>..] = [];
+    let root, pe = json::parse(res, doc, dec);
+    guard root else { out.append(res); return true; }
+    let is_err, he = json::as_bool(json::member(root, "isError"));
+    let start = out.len;
+    let content = json::member(root, "content");
+    if content {
+        json::each(content) { c =>
+            if out.len > start { out.push('\n'); }
+            let ty, ht = json::as_string(json::member(c, "type"));
+            let tx, hx = json::as_string(json::member(c, "text"));
+            if ty == "text" && hx { out.append(tx); }
+            else if ty == "image" || ty == "audio" {
+                let mt, hm = json::as_string(json::member(c, "mimeType"));
+                out.append(str("[", ty, ": ", if hm { mt } else { "unknown" }, "]"));
+            } else if ty == "resource" {
+                let rs = json::member(c, "resource");
+                let uri, hu = json::as_string(json::member(rs, "uri"));
+                let rt, hr = json::as_string(json::member(rs, "text"));
+                out.append(str("[resource: ", if hu { uri } else { "?" }, "]"));
+                if hr { out.push('\n'); out.append(rt); }
+            } else if ty == "resource_link" {
+                let uri, hu = json::as_string(json::member(c, "uri"));
+                out.append(str("[resource link: ", if hu { uri } else { "?" }, "]"));
+            } else { out.append(str("[", ty, " content]")); }
+        };
+    }
+    if out.len == start {
+        var sc: u8[>..] = [];
+        if mcprpc::raw_member(res, "structuredContent", sc) { out.append(sc); } else { out.append("(no output)"); }
+    }
+    return !(he && is_err);
+}
 // Human-readable server/tool status for /mcp.
-fn status(out: u8[>..]&) { out.append("no MCP servers configured"); }
+fn status(out: u8[>..]&) {
+    if servers.len == 0 { out.append("no MCP servers configured"); return; }
+    for i in 0 .. servers.len {
+        if i > 0 { out.push('\n'); }
+        out.append(servers[i].name); out.append(if servers[i].http { " (http): " } else { " (stdio): " });
+        if servers[i].ok {
+            out.append(str("connected, ", servers[i].ntools, " tools"));
+            for t in mtools { if t.srv == i { out.append("\n  "); out.append(t.full); } }
+        } else {
+            out.append("failed: "); out.append(servers[i].err);
+        }
+    }
+}
 // Stops all servers (at exit).
-fn stop() {}
+fn stop() {
+    for i in 0 .. servers.len {
+        if servers[i].h >= 0 { sys::proc_close_stdin(servers[i].h); sys::proc_kill(servers[i].h); sys::proc_close(servers[i].h); servers[i].h = -1; }
+        servers[i].ok = false;
+    }
+}

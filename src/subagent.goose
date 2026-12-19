@@ -23,7 +23,7 @@ struct Child { h: i32, done: bool, timed_out: bool, code: i32, desc: u8[..256], 
 fn schema_json(out: u8[>..]&) {
     out.append(",{\"name\":\"subagent\",\"description\":");
     json::format_string(out, "Run 1-6 independent tasks in parallel, each in its own autonomous child agent (same working directory, all tools auto-approved). Each child gets only its prompt, so make prompts self-contained. Returns each task's final report, error status and cost.");
-    out.append(""",\"input_schema\":{"type":"object","properties":{"tasks":{"type":"array","minItems":1,"maxItems":6,"items":{"type":"object","properties":{"description":{"type":"string","description":"Short label (3-8 words)"},"prompt":{"type":"string","description":"Full self-contained task for the child agent"}},"required":["description","prompt"]}},"model":{"type":"string","description":"Optional model id (default: current model)"}},"required":["tasks"]}}""");
+    out.append(""","input_schema":{"type":"object","properties":{"tasks":{"type":"array","minItems":1,"maxItems":6,"items":{"type":"object","properties":{"description":{"type":"string","description":"Short label (3-8 words)"},"prompt":{"type":"string","description":"Full self-contained task for the child agent"}},"required":["description","prompt"]}},"model":{"type":"string","description":"Optional model id (default: current model)"}},"required":["tasks"]}}""");
 }
 
 fn put(dst: u8[..200000]&, s: const u8[:]) {

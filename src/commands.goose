@@ -227,12 +227,11 @@ fn show_models(cfg: const jc::Config&, filter: const u8[:], out: u8[>..]&) {
             guard it.len > 0;
             guard filter.len == 0 || find(it, filter) >= 0;
             total++;
-            guard shown < 60;
             if line.len + it.len + 2 > 100 { out.append(line); out.push('\n'); line.clear(); }
             line.append("  "); line.append(it); shown++;
         };
         if line.len > 0 { out.append(line); out.push('\n'); }
-        if total > shown { out.append(str("  ... ", total - shown, " more (narrow with /models <filter>, e.g. /models claude)\n")); }
+        out.append(str("  (", total, " models", if filter.len > 0 { str(" matching '", filter, "'") } else { str("; narrow with /models <filter>") }, ")\n"));
         if total == 0 { out.append(str("  no models match '", filter, "'\n")); }
     } else {
         out.append("(could not fetch the live list; offline fallback)\n");
@@ -242,6 +241,60 @@ fn show_models(cfg: const jc::Config&, filter: const u8[:], out: u8[>..]&) {
     }
     out.append("switch: /model <name>  or  /model <name>@<anthropic|openai|openrouter>");
 }
+
+// Picker rows for the TUI /model picker: "id@provider\tdetails\n" per model.
+// All OpenRouter models (public catalog, with context size and $/1M input+output), plus the
+// direct Anthropic/OpenAI catalogs when their keys are set. Returns false if nothing could be fetched.
+fn fmt_price(out: u8[>..]&, per_token: const u8[:]) {
+    let v, ok = parse_flt(per_token);
+    guard ok && v >= 0.0 else { out.append("?"); return; }
+    var b: u8[>..] = []; format_flt(b, v * 1000000.0, 2); out.append("$"); out.append(b);
+}
+fn model_items(cfg: const jc::Config&, out: u8[>..]&) -> bool {
+    var any = false;
+    block {
+        var body: u8[>..] = [];
+        let st = sys::http("GET", "https://openrouter.ai/api/v1/models", "", "", 20, body);
+        guard st >= 200 && st < 300 else { break; }
+        var doc: json::Node[>..] = []; var dec: u8[>..] = [];
+        let root, _e = json::parse(body, doc, dec);
+        guard root else { break; }
+        let data = json::member(root, "data");
+        guard data else { break; }
+        json::each(data) { m =>
+            let id, ok = json::as_string(json::member(m, "id"));
+            guard ok;
+            let name, _n = json::as_string(json::member(m, "name"));
+            let ctx, _c = json::as_i64(json::member(m, "context_length"));
+            let pin, _p = json::as_string(json::member(json::member(m, "pricing"), "prompt"));
+            let pout, _q = json::as_string(json::member(json::member(m, "pricing"), "completion"));
+            out.append(id); out.append("@openrouter\t");
+            out.append(name); out.append(" · ");
+            if ctx >= 1000000 { out.append(str(ctx / 1000000, "M")); } else { out.append(str(ctx / 1000, "k")); }
+            out.append(" ctx · "); fmt_price(out, pin); out.append(" in / "); fmt_price(out, pout); out.append(" out per 1M\n");
+            any = true;
+        };
+    }
+    for prov in ["anthropic", "openai"] {
+        var k: u8[>..] = [];
+        guard ::env(if prov == "anthropic" { "ANTHROPIC_API_KEY" } else { "OPENAI_API_KEY" }, k) && k.len > 0;
+        var c = copy(cfg);
+        config::set_provider_defaults(c, prov);
+        c.api_key.clear(); c.api_key.append(k);
+        var ids: u8[>..] = [];
+        guard fetch_models(c, ids);
+        each_split(ids, '\n') {
+            guard it.len > 0;
+            var junk = false;
+            for w in ["tts", "transcribe", "image", "audio", "embedding", "moderation", "realtime", "dall-e", "whisper", "search", "davinci", "babbage", "sora"] { if find(it, w) >= 0 { junk = true; } }
+            guard !junk;
+            out.append(str(it, "@", prov, "\tdirect ", prov, " API\n")); any = true; };
+    }
+    return any;
+}
+
+// Public wrapper so the TUI picker can switch to "id@provider".
+fn select_model(cfg: jc::Config&, spec: const u8[:]) { switch_model(cfg, spec); }
 
 fn switch_model(cfg: jc::Config&, arg: const u8[:]) {
     let name, prov, has = split_once(arg, '@');

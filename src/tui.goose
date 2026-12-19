@@ -167,6 +167,21 @@ fn turn(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, text: const
     for m in kept { history.push(copy(m)); }
 }
 
+// /model with no argument: searchable picker over every model (all of OpenRouter + direct APIs).
+fn model_picker(cfg: jc::Config&) {
+    ui::info("loading model catalog…"); tv::draw();
+    var items: u8[>..] = [];
+    guard commands::model_items(cfg, items) else { ui::error("could not fetch the model catalog; use /model <id>"); return; }
+    let n = count(items) { c => c == '\n' };
+    let r = tv::pick(str("Select a model (", n, " available, current ", cfg.model, ") · type to search"), items, '\n', true, false);
+    guard r >= 0;
+    var spec: u8[>..] = [];
+    var i = 0;
+    each_split(items, '\n') { if i == r { let a, _b, _f = split_once(it, '\t'); spec.append(a); } i++; };
+    commands::select_model(cfg, spec);
+    tv::mode = cfg.mode;
+}
+
 // /resume with no argument: interactive session picker.
 fn resume_picker(cfg: jc::Config&, history: jc::Msg[>..]&) {
     var l: u8[>..] = []; session::list(cfg, l);
@@ -244,6 +259,7 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
             var text: u8[>..] = []; tv::expand_pastes(shown, text);
             if text[0] == '/' {
                 if trim(text) == "/resume" { tv::add(tv::K_USER, shown); resume_picker(cfg, history); continue; }
+                if trim(text) == "/model" || trim(text) == "/models" { tv::add(tv::K_USER, shown); model_picker(cfg); update_status(cfg, history, usage); continue; }
                 var p: u8[>..] = [];
                 tv::add(tv::K_USER, shown); tv::draw();
                 let act = commands::dispatch(cfg, history, usage, text, p);

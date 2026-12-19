@@ -2,13 +2,137 @@
 namespace session;
 import std;
 import os;
+import json;
 import src.types;
 
-// New id like "20261219-165500-ab12". Appends to out.
-fn new_id(out: u8[>..]&) { out.append("session"); }
+fn pad2(out: u8[>..]&, v: i64) { format_int(out, v, 10, 2, '0'); }
+
+// New id like "20261219-165500-ab12" (UTC). Appends to out.
+fn new_id(out: u8[>..]&) {
+    let t = ::time_ns() / 1000000000;
+    let days = t / 86400; let secs = t % 86400;
+    // civil from days (Howard Hinnant)
+    let z = days + 719468;
+    let era = z / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    var y = yoe + era * 400; if m <= 2 { y++; }
+    format_int(out, y, 10, 4, '0'); pad2(out, m); pad2(out, d); out.push('-');
+    pad2(out, secs / 3600); pad2(out, (secs / 60) % 60); pad2(out, secs % 60); out.push('-');
+    var r = rng { ::random_seed() };
+    format_int(out, r.rand_int(65536), 16, 4, '0');
+}
+
+fn path_of(cfg: const jc::Config&, id: const u8[:], out: u8[>..]&) {
+    out.append(cfg.home); out.append("/sessions/"); out.append(id); out.append(".json");
+}
+
+fn encode(history: const jc::Msg[:], out: u8[>..]&) {
+    out.push('[');
+    var first = true;
+    for m in history {
+        if !first { out.append(",\n"); } first = false;
+        out.push('{'); json::format_key(out, "role"); json::format_int(out, m.role);
+        out.push(','); json::format_key(out, "blocks"); out.push('[');
+        var fb = true;
+        for b in m.blocks {
+            if !fb { out.push(','); } fb = false;
+            out.push('{');
+            json::format_key(out, "kind"); json::format_int(out, b.kind); out.push(',');
+            json::format_key(out, "is_error"); json::format_bool(out, b.is_error); out.push(',');
+            json::format_key(out, "id"); json::format_string(out, b.id); out.push(',');
+            json::format_key(out, "name"); json::format_string(out, b.name); out.push(',');
+            json::format_key(out, "text"); json::format_string(out, b.text);
+            out.push('}');
+        }
+        out.append("]}");
+    }
+    out.append("]\n");
+}
+
+fn decode(text: const u8[:], history: jc::Msg[>..]&, err: u8[>..]&) -> bool {
+    var r = json::reader(text);
+    var scratch: u8[>..] = [];
+    var msgs: jc::Msg[>..] = [];
+    json::each_element(r) {
+        var role: i64 = 0;
+        var blocks: jc::Block[>..] = [];
+        json::each_member(r) { key =>
+            if key == "role" { role = json::read_int(r); }
+            else if key == "blocks" {
+                json::each_element(r) {
+                    var kind: i64 = 0; var is_error = false;
+                    var id: u8[>..] = []; var name: u8[>..] = []; var tx: u8[>..] = [];
+                    json::each_member(r) { k =>
+                        if k == "kind" { kind = json::read_int(r); }
+                        else if k == "is_error" { is_error = json::read_bool(r); }
+                        else if k == "id" { scratch.clear(); id.append(json::read_string(r, scratch)); }
+                        else if k == "name" { scratch.clear(); name.append(json::read_string(r, scratch)); }
+                        else if k == "text" { scratch.clear(); tx.append(json::read_string(r, scratch)); }
+                        else { json::skip(r); }
+                    };
+                    blocks.push(jc::Block { kind: kind as u8, is_error: is_error, id: copy(id), name: copy(name), text: copy(tx) });
+                };
+            }
+            else { json::skip(r); }
+        };
+        msgs.push(jc::Msg { role: role as u8, blocks: copy(blocks) });
+    };
+    if !json::finish(r) { err.append(json::message(r)); return false; }
+    for m in msgs { history.push(copy(m)); }
+    return true;
+}
+
 // Saves history as JSON to <cfg.home>/sessions/<cfg.session_id>.json. Returns false on IO error.
-fn save(cfg: const jc::Config&, history: const jc::Msg[:]) -> bool { return true; }
+fn save(cfg: const jc::Config&, history: const jc::Msg[:]) -> bool {
+    var out: u8[>..] = []; encode(history, out);
+    var p: u8[>..] = []; path_of(cfg, cfg.session_id, p);
+    return ::write_file_atomic(p, out);
+}
+
 // Loads a session by id into history (appends). Returns false + err if missing/corrupt.
-fn load(cfg: const jc::Config&, id: const u8[:], history: jc::Msg[>..]&, err: u8[>..]&) -> bool { err.append("not implemented"); return false; }
+fn load(cfg: const jc::Config&, id: const u8[:], history: jc::Msg[>..]&, err: u8[>..]&) -> bool {
+    var p: u8[>..] = []; path_of(cfg, id, p);
+    var text: u8[>..] = [];
+    guard ::read_file(p, text) else { err.append(str("session not found: ", id)); return false; }
+    var e: u8[>..] = [];
+    guard decode(text, history, e) else { err.append(str("session ", id, " corrupt: ", e)); return false; }
+    return true;
+}
+
+// First user text block of a session file, single line, truncated to 60 bytes.
+fn preview(text: const u8[:], out: u8[>..]&) {
+    var h: jc::Msg[>..] = []; var e: u8[>..] = [];
+    guard decode(text, h, e) else { out.append("(corrupt)"); return; }
+    var done = false;
+    for m in h { guard !done && m.role == jc::USER; for b in m.blocks {
+        guard !done && b.kind == jc::TEXT;
+        done = true;
+        var n = 0;
+        for c in b.text { guard n < 60; out.push(if c == '\n' || c == '\t' { ' ' } else { c }); n++; }
+        if b.text.len > 60 { out.append("..."); }
+    } }
+}
+
 // Appends one line per saved session: "<id>\t<first user prompt, truncated>\n", newest first.
-fn list(cfg: const jc::Config&, out: u8[>..]&) {}
+fn list(cfg: const jc::Config&, out: u8[>..]&) {
+    var names: u8[>..] = [];
+    let dir = str(cfg.home, "/sessions");
+    guard ::list_dir(dir, names) else { return; }
+    let parts = split(names, '\n');
+    var i = parts.len - 1;
+    while i >= 0 {   // ids start with a timestamp, so reverse bytewise order is newest first
+        let n = parts[i]; i--;
+        guard n.len > 5;
+        let ext = n[n.len - 5 .. n.len];
+        guard ext == ".json";
+        let id = n[0 .. n.len - 5];
+        var text: u8[>..] = [];
+        guard ::read_file(str(dir, "/", n), text);
+        out.append(id); out.push('\t'); preview(text, out); out.push('\n');
+    }
+}

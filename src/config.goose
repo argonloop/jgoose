@@ -2,6 +2,7 @@
 namespace config;
 import std;
 import os;
+import json;
 import src.types;
 import src.sys;
 
@@ -9,17 +10,125 @@ struct Args { resume: u8[..64], list_sessions: bool, help: bool, version: bool, 
 fn new_args() -> Args { return Args { resume: [], list_sessions: false, help: false, version: false, prompt: [] }; }
 fn new_config() -> jc::Config { return jc::Config { provider: [], model: [], api_key: [], base_url: [], max_tokens: 8192, cwd: [], home: [], session_id: [], auto_approve: false, verbose: false }; }
 
-// Fills cfg from defaults, ~/.jcode-goose/config.json, env (ANTHROPIC_API_KEY, OPENAI_API_KEY,
-// JCODE_PROVIDER, JCODE_MODEL, JCODE_BASE_URL) and CLI args. Returns false + err on bad args.
-fn load(cfg: jc::Config&, args: Args&, err: u8[>..]&) -> bool {
+fn set_provider_defaults(cfg: jc::Config&, p: const u8[:]) {
+    cfg.provider.clear(); cfg.model.clear(); cfg.base_url.clear();
+    if p == "openai" {
+        cfg.provider.append("openai"); cfg.model.append("gpt-4o-mini"); cfg.base_url.append("https://api.openai.com/v1");
+    } else if p == "openrouter" {
+        cfg.provider.append("openai"); cfg.model.append("anthropic/claude-sonnet-4.5"); cfg.base_url.append("https://openrouter.ai/api/v1");
+    } else {
+        cfg.provider.append("anthropic"); cfg.model.append("claude-sonnet-4-5"); cfg.base_url.append("https://api.anthropic.com");
+    }
+}
+
+fn set_key(cfg: jc::Config&, name: const u8[:]) {
+    var k: u8[>..] = [];
+    if ::env(name, k) && k.len > 0 { cfg.api_key.clear(); cfg.api_key.append(k); }
+}
+
+// Core of load, taking argv explicitly (argv[0] is the program) so tests can drive it.
+fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) -> bool {
     var cwd: u8[>..] = []; sys::getcwd(cwd);
-    var key: u8[>..] = []; ::env("ANTHROPIC_API_KEY", key);
-    cfg.provider.append("anthropic"); cfg.model.append("claude-sonnet-4-5"); cfg.api_key.append(key);
-    cfg.base_url.append("https://api.anthropic.com"); cfg.max_tokens = 8192; cfg.cwd.append(cwd);
-    let a = ::args();
+    cfg.cwd.clear(); cfg.cwd.append(cwd);
+    // home
+    var home: u8[>..] = [];
+    if !::env("JCODE_HOME", home) || home.len == 0 {
+        home.clear(); var h: u8[>..] = []; ::env("HOME", h); home.append(h); home.append("/.jcode-goose");
+    }
+    cfg.home.clear(); cfg.home.append(home);
+    ::make_dir(home); ::make_dir(str(home, "/sessions"));
+
+    // provider selection: flags > env > config file > key-based default
+    var flag_provider: u8[>..] = []; var flag_model: u8[>..] = [];
     var p: u8[>..] = [];
-    for i in 1 .. a.len { if p.len > 0 { p.push(' '); } p.append(a[i]); }
+    var i = 1;
+    while i < argv.len {
+        let a = argv[i];
+        let need = a == "--provider" || a == "--model" || a == "--resume";
+        if need && i + 1 >= argv.len { err.append(str("missing value for ", a)); return false; }
+        if a == "--provider" { flag_provider.append(argv[i + 1]); i += 2; }
+        else if a == "--model" { flag_model.append(argv[i + 1]); i += 2; }
+        else if a == "--resume" {
+            guard argv[i + 1].len <= 64 else { err.append("session id too long"); return false; }
+            args.resume.append(argv[i + 1]); i += 2;
+        }
+        else if a == "--sessions" { args.list_sessions = true; i++; }
+        else if a == "--yes" || a == "-y" { cfg.auto_approve = true; i++; }
+        else if a == "--verbose" || a == "-v" { cfg.verbose = true; i++; }
+        else if a == "--help" || a == "-h" { args.help = true; i++; }
+        else if a == "--version" || a == "-V" { args.version = true; i++; }
+        else if a == "--" { i++; while i < argv.len { if p.len > 0 { p.push(' '); } p.append(argv[i]); i++; } }
+        else if a.len > 1 && a[0] == '-' { err.append(str("unknown flag: ", a)); return false; }
+        else { if p.len > 0 { p.push(' '); } p.append(a); i++; }
+    }
     args.prompt.append(p);
+
+    // config file
+    var file_provider: u8[>..] = []; var file_model: u8[>..] = []; var file_url: u8[>..] = [];
+    var file_max: i64 = 0;
+    var text: u8[>..] = [];
+    if ::read_file(str(home, "/config.json"), text) {
+        var r = json::reader(text);
+        var scratch: u8[>..] = [];
+        json::each_member(r) { key =>
+            if key == "provider" { file_provider.append(json::read_string(r, scratch)); }
+            else if key == "model" { file_model.append(json::read_string(r, scratch)); }
+            else if key == "base_url" { file_url.append(json::read_string(r, scratch)); }
+            else if key == "max_tokens" { file_max = json::read_int(r); }
+            else { json::skip(r); }
+        };
+        if !json::finish(r) { err.append(str("config.json: ", json::message(r))); return false; }
+    }
+
+    var prov: u8[>..] = [];
+    var env_p: u8[>..] = []; ::env("JCODE_PROVIDER", env_p);
+    if flag_provider.len > 0 { prov.append(flag_provider); }
+    else if env_p.len > 0 { prov.append(env_p); }
+    else if file_provider.len > 0 { prov.append(file_provider); }
+    else {
+        var ak: u8[>..] = []; var ok: u8[>..] = []; var rk: u8[>..] = [];
+        ::env("ANTHROPIC_API_KEY", ak); ::env("OPENAI_API_KEY", ok); ::env("OPENROUTER_API_KEY", rk);
+        if ak.len > 0 { prov.append("anthropic"); }
+        else if ok.len > 0 { prov.append("openai"); }
+        else if rk.len > 0 { prov.append("openrouter"); }
+        else { prov.append("anthropic"); }
+    }
+    guard prov == "anthropic" || prov == "openai" || prov == "openrouter" else { err.append(str("unknown provider: ", prov)); return false; }
+    set_provider_defaults(cfg, prov);
+    cfg.api_key.clear();
+    if prov == "anthropic" { set_key(cfg, "ANTHROPIC_API_KEY"); }
+    else if prov == "openai" { set_key(cfg, "OPENAI_API_KEY"); }
+    else { set_key(cfg, "OPENROUTER_API_KEY"); }
+
+    // file values apply only when the file's provider matches (or file names none)
+    let file_applies = file_provider.len == 0 || file_provider == prov;
+    if file_applies && file_model.len > 0 { cfg.model.clear(); cfg.model.append(file_model); }
+    if file_applies && file_url.len > 0 { cfg.base_url.clear(); cfg.base_url.append(file_url); }
+    if file_max > 0 { cfg.max_tokens = file_max; }
+
+    var em: u8[>..] = []; var eu: u8[>..] = [];
+    if ::env("JCODE_MODEL", em) && em.len > 0 { cfg.model.clear(); cfg.model.append(em); }
+    if ::env("JCODE_BASE_URL", eu) && eu.len > 0 { cfg.base_url.clear(); cfg.base_url.append(eu); }
+    if flag_model.len > 0 { cfg.model.clear(); cfg.model.append(flag_model); }
     return true;
 }
-fn usage() { print("usage: jcode [prompt...] [--resume ID] [--sessions] [--provider P] [--model M] [--yes] [--version]"); }
+
+// Fills cfg from defaults, ~/.jcode-goose/config.json, env and CLI args. Returns false + err on bad args.
+fn load(cfg: jc::Config&, args: Args&, err: u8[>..]&) -> bool {
+    let a = ::args();
+    return load_from(cfg, args, a, err);
+}
+
+fn usage() {
+    print("usage: jcode [options] [prompt...]");
+    print("  --provider P   anthropic | openai | openrouter");
+    print("  --model M      model name");
+    print("  --resume ID    continue a saved session");
+    print("  --sessions     list saved sessions");
+    print("  --yes, -y      run tools without asking");
+    print("  --verbose, -v  verbose output");
+    print("  --help, -h     this help");
+    print("  --version, -V  print version");
+    print("env: ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY JCODE_PROVIDER JCODE_MODEL JCODE_BASE_URL JCODE_HOME");
+    print("config: ~/.jcode-goose/config.json {provider, model, base_url, max_tokens}");
+}

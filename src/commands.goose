@@ -29,13 +29,13 @@ let VERSION = "0.2.0";     // keep in sync with jcode.goose
 var rewound: jc::Msg[>..] = [];
 
 // ---- command table: name, short description (for /help and autocomplete) ----
-let NAMES = ["help", "quit", "exit", "version", "id", "info", "context", "usage", "config", "model", "models", "auth",
+let NAMES = ["help", "quit", "exit", "version", "id", "info", "context", "usage", "config", "model", "auth",
              "clear", "cls", "rewind", "resume", "sessions", "save", "unsave", "rename", "todos", "git",
              "commit", "commit-push", "merge", "plan", "improve", "refactor", "review", "fix", "triage", "btw", "compact",
              "effort", "fast", "init", "memory", "permissions", "plan-mode"];
 let SHORT = ["Show commands, or /help <command>", "Exit jgoose", "Exit jgoose", "Show jgoose version", "Show session ID and version",
              "Show session metadata and token usage", "Show provider/model/cwd and context size", "Show session token usage",
-             "Show config, /config init, /config edit", "Show or switch model (/model <name>[@provider])", "List known models",
+             "Show config, /config init, /config edit", "Pick a model (picker), or /model <id>[@provider]",
              "Show which provider API keys are set", "Clear conversation and start a fresh session", "Clear the rendered view only",
              "Rewind conversation (/rewind N, /rewind undo)", "List or resume sessions (/resume <id>)", "List saved sessions",
              "Bookmark this session (/save [label])", "Remove this session's bookmark", "Name this session (/rename <name>)",
@@ -54,7 +54,7 @@ let UNAVAILABLE = ["mobile", "cloud", "local", "cache", "provider-test-coverage"
                    "show-agentgrep-output", "latex", "tool-call-details", "login", "reset", "account", "client-reload",
                    "server-reload", "continue"];
 
-// Offline fallback only; /model and /models fetch the live catalog from the provider.
+// Offline fallback only; /model fetches the live catalog from the provider.
 let MODELS_ANTHROPIC = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"];
 let MODELS_OPENAI = ["gpt-5.5", "gpt-5.4", "gpt-5.4-mini"];
 let MODELS_OPENROUTER = ["anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5", "openai/gpt-6.3-astra",
@@ -70,8 +70,7 @@ fn long_help(name: const u8[:], out: u8[>..]&) -> bool {
     else if name == "context" { out.append("/context\nShow the session context snapshot: provider, model, working directory, message and block counts, and approximate context size."); }
     else if name == "usage" { out.append("/usage\nShow input/output tokens used by this session (as reported by the provider)."); }
     else if name == "config" { out.append("/config\nShow active configuration.\n\n/config init\nCreate default config file.\n\n/config edit\nShow the config path to open in $EDITOR."); }
-    else if name == "model" { out.append("/model\nShow current model and known models.\n\n/model <name>\nSwitch model.\n\n/model <name>@<provider>\nSwitch model and provider (anthropic | openai | openrouter)."); }
-    else if name == "models" { out.append("/models\nList known models per provider."); }
+    else if name == "model" { out.append("/model\nOpen the model picker: every OpenRouter model plus direct API models, type to search (plain mode: prints the list).\n\n/model <id>\nSwitch to that model id.\n\n/model <id>@<provider>\nSwitch model and provider (anthropic | openai | openrouter).\n\n/model ?<filter>\nPrint the models whose id contains <filter>."); }
     else if name == "auth" { out.append("/auth\nShow authentication status for all providers (which API key env vars are set). Keys are never printed."); }
     else if name == "clear" { out.append("/clear\nClear current conversation and display; starts a fresh session."); }
     else if name == "cls" { out.append("/cls\nClear the rendered view only. The model keeps its full context; nothing is sent or forgotten."); }
@@ -231,7 +230,7 @@ fn show_models(cfg: const jc::Config&, filter: const u8[:], out: u8[>..]&) {
             line.append("  "); line.append(it); shown++;
         };
         if line.len > 0 { out.append(line); out.push('\n'); }
-        out.append(str("  (", total, " models", if filter.len > 0 { str(" matching '", filter, "'") } else { str("; narrow with /models <filter>") }, ")\n"));
+        out.append(str("  (", total, " models", if filter.len > 0 { str(" matching '", filter, "'") } else { str("; narrow with /model ?<filter>") }, ")\n"));
         if total == 0 { out.append(str("  no models match '", filter, "'\n")); }
     } else {
         out.append("(could not fetch the live list; offline fallback)\n");
@@ -474,10 +473,10 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
     }
     if cmd == "model" {
         if arg.len == 0 { var out: u8[>..] = []; show_models(cfg, "", out); ui::info(out); }
+        else if arg[0] == '?' { var out: u8[>..] = []; show_models(cfg, trim(arg[1..]), out); ui::info(out); }
         else { switch_model(cfg, arg); }
         return NONE;
     }
-    if cmd == "models" { var out: u8[>..] = []; show_models(cfg, arg, out); ui::info(out); return NONE; }
     if cmd == "auth" {
         ui::info(str("anthropic:  ANTHROPIC_API_KEY ", if key_set("ANTHROPIC_API_KEY") { "set" } else { "not set" },
                      "\nopenai:     OPENAI_API_KEY ", if key_set("OPENAI_API_KEY") { "set" } else { "not set" },

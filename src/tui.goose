@@ -259,7 +259,7 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
             var text: u8[>..] = []; tv::expand_pastes(shown, text);
             if text[0] == '/' {
                 if trim(text) == "/resume" { tv::add(tv::K_USER, shown); resume_picker(cfg, history); continue; }
-                if trim(text) == "/model" || trim(text) == "/models" { tv::add(tv::K_USER, shown); model_picker(cfg); update_status(cfg, history, usage); continue; }
+                if trim(text) == "/model" { tv::add(tv::K_USER, shown); model_picker(cfg); update_status(cfg, history, usage); continue; }
                 var p: u8[>..] = [];
                 tv::add(tv::K_USER, shown); tv::draw();
                 let act = commands::dispatch(cfg, history, usage, text, p);

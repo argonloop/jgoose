@@ -3,6 +3,7 @@ namespace ui;
 import std;
 import os;
 import src.sys;
+import src.tui_view;
 
 fn color_out() -> bool { return sys::isatty(1) != 0; }
 fn color_err() -> bool { return sys::isatty(2) != 0; }
@@ -40,12 +41,17 @@ fn summarize(out: u8[>..]&, input_json: const u8[:]) {
     oneline(out, input_json, 100);
 }
 
-fn stream_text(s: const u8[:]) { ::write_stdout(s); ::flush_stdout(); }   // assistant text delta
-fn stream_thinking(s: const u8[:]) { esc(ITAL); ::write_stdout(s); esc(RESET); ::flush_stdout(); }
+fn stream_text(s: const u8[:]) {
+    if tv::active { tv::append(tv::K_TEXT, s); tv::draw_soon(); return; }
+    ::write_stdout(s); ::flush_stdout(); }   // assistant text delta
+fn stream_thinking(s: const u8[:]) {
+    if tv::active { tv::append(tv::K_THINK, s); tv::draw_soon(); return; }
+    esc(ITAL); ::write_stdout(s); esc(RESET); ::flush_stdout(); }
 
 fn tool_start(name: const u8[:], input_json: const u8[:]) {
     var l: u8[>..] = [];
     summarize(l, input_json);
+    if tv::active { tv::add(tv::K_RUN, str(name, "\t", l)); tv::draw(); return; }
     ::write_stdout("\n"); esc(DIM); ::write_stdout(str("> ", name, " ", l)); esc(RESET); ::write_stdout("\n"); ::flush_stdout();
 }
 
@@ -54,6 +60,14 @@ fn tool_end(name: const u8[:], output: const u8[:], is_error: bool) {
     var prev: u8[>..] = [];
     var lines = 0; var total = 0;
     each_split(output, '\n') { if lines < 3 && it.len > 0 { prev.append("  "); oneline(prev, it, 120); prev.push('\n'); lines++; } total++; };
+    if tv::active {
+        tv::finish_tool(!is_error);
+        if total > lines + 1 { prev.append(str("... (", total, " lines, ", output.len, " bytes)\n")); }
+        if is_error && output.len == 0 { prev.append(str(name, " failed\n")); }
+        var t: u8[>..] = [];
+        each_split(prev, '\n') { if it.len > 0 { t.append(trim_start(it)); t.push('\n'); } };
+        tv::add(tv::K_PREV, trim_end(t)); tv::draw(); return;
+    }
     if is_error { esc(RED); } else { esc(DIM); }
     ::write_stdout(prev);
     if total > lines + 1 { ::write_stdout(str("  ... (", total, " lines, ", output.len, " bytes)\n")); }
@@ -61,8 +75,11 @@ fn tool_end(name: const u8[:], output: const u8[:], is_error: bool) {
     esc(RESET); ::flush_stdout();
 }
 
-fn info(s: const u8[:]) { esc(CYAN); ::write_stdout(s); esc(RESET); ::write_stdout("\n"); ::flush_stdout(); }
+fn info(s: const u8[:]) {
+    if tv::active { tv::add(tv::K_INFO, s); tv::draw(); return; }
+    esc(CYAN); ::write_stdout(s); esc(RESET); ::write_stdout("\n"); ::flush_stdout(); }
 fn error(s: const u8[:]) {
+    if tv::active { tv::add(tv::K_ERR, s); tv::draw(); return; }
     if color_err() { ::write_stderr(RED); }
     ::write_stderr(s);
     if color_err() { ::write_stderr(RESET); }
@@ -70,6 +87,17 @@ fn error(s: const u8[:]) {
 }
 // Ask yes/no on the terminal. Returns true for yes.
 fn confirm(q: const u8[:]) -> bool {
+    if tv::active {
+        tv::add(tv::K_INFO, str(q, " [y/N]"));
+        tv::note.clear(); tv::note.append("y = yes · any other key = no");
+        tv::draw();
+        var k = tv::KEY_NONE;
+        while k == tv::KEY_NONE { k = tv::read_key(-1); }
+        tv::note.clear();
+        let yes = k == 'y' || k == 'Y';
+        tv::add(tv::K_INFO, if yes { "  -> yes" } else { "  -> no" }); tv::draw();
+        return yes;
+    }
     esc(BOLD); ::write_stdout(q); ::write_stdout(" [y/N] "); esc(RESET); ::flush_stdout();
     var l: u8[>..] = []; guard ::read_line(l) else { return false; }
     let t = trim(l);
@@ -80,4 +108,4 @@ fn prompt(out: u8[>..]&) -> bool { ::write_stdout("\n"); esc(GREEN); esc(BOLD); 
 
 // Cancel hook: the provider calls this between stream polls; the TUI makes it
 // return true after Esc / Ctrl+C. Plain mode never cancels.
-fn poll_cancel() -> bool { return false; }
+fn poll_cancel() -> bool { if tv::active { return tv::poll_cancel(); } return false; }

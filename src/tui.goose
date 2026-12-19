@@ -15,7 +15,7 @@ import src.tui_view;
 import src.tui_attach;
 import src.pricing;
 
-let VERSION = "0.2.0";
+let VERSION = "0.3.0";
 
 var hist: u8[>..];        // sent inputs, each followed by 0x00
 var hist_idx: i64 = -1;   // entry being shown while browsing, -1 = draft

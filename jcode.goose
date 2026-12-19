@@ -13,7 +13,7 @@ import src.tui_attach;
 import src.mcp;
 import json;
 
-let VERSION = "0.2.0";
+let VERSION = "0.3.0";
 
 fn user_msg(text: const u8[:]) -> jc::Msg {
     var bs: jc::Block[>..] = [];

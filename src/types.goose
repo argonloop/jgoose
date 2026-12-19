@@ -1,0 +1,31 @@
+// Shared data model. Every module speaks these types; change only with the coordinator.
+namespace jc;
+
+// Block kinds.
+let TEXT: u8 = 0;         // text: the text
+let TOOL_USE: u8 = 1;     // id, name, text = tool input as a JSON object string
+let TOOL_RESULT: u8 = 2;  // id = tool_use id it answers, text = output, is_error
+let THINKING: u8 = 3;     // text: reasoning (shown, not resent)
+
+// Roles.
+let USER: u8 = 0;
+let ASSISTANT: u8 = 1;
+
+struct Block { kind: u8, is_error: bool, id: u8[varint], name: u8[varint], text: u8[varint] }
+struct Msg { role: u8, blocks: Block[varint] }
+
+struct Usage { input_tokens: i64, output_tokens: i64 }
+
+// Fixed-size (inline-capacity strings) so it is mutable: cfg.model.clear(); cfg.model.append(x);
+struct Config {
+    provider: u8[..32],     // "anthropic" | "openai" (any OpenAI-compatible chat/completions)
+    model: u8[..128],
+    api_key: u8[..512],
+    base_url: u8[..256],    // e.g. https://api.anthropic.com or https://api.openai.com/v1
+    max_tokens: i64,
+    cwd: u8[..1024],        // working directory tools run in
+    home: u8[..1024],       // ~/.jcode-goose
+    session_id: u8[..64],
+    auto_approve: bool,     // run bash without asking
+    verbose: bool,
+}

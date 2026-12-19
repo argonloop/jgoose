@@ -1,0 +1,214 @@
+/* jcode-goose native shim: the parts Goose v1 stdlib lacks.
+   HTTP (libcurl), subprocesses, cwd. Uses Goose generated types:
+   sl_u8 (data,len) for const u8[:] and gs_rref + gs_bld_append for u8[>..]&. */
+#ifndef JCODE_SHIM_H
+#define JCODE_SHIM_H
+#include <curl/curl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include <sys/select.h>
+#include <time.h>
+#include <fcntl.h>
+#include <termios.h>
+
+static char *jc_cstr(sl_u8 s) {
+    char *p = (char *)malloc((size_t)s.len + 1);
+    if (s.len) memcpy(p, s.data, (size_t)s.len);
+    p[s.len] = 0;
+    return p;
+}
+
+/* headers: newline-separated "Name: value" lines. */
+static struct curl_slist *jc_headers(sl_u8 h) {
+    struct curl_slist *list = NULL;
+    int64_t start = 0;
+    for (int64_t i = 0; i <= h.len; i++) {
+        if (i == h.len || h.data[i] == '\n') {
+            if (i > start) {
+                char *line = (char *)malloc((size_t)(i - start) + 1);
+                memcpy(line, h.data + start, (size_t)(i - start));
+                line[i - start] = 0;
+                list = curl_slist_append(list, line);
+                free(line);
+            }
+            start = i + 1;
+        }
+    }
+    return list;
+}
+
+static size_t jc_write_bld(char *ptr, size_t sz, size_t n, void *ud) {
+    gs_bld_append(*(gs_rref *)ud, ptr, sz * n);
+    return sz * n;
+}
+
+/* Blocking request. method "GET"/"POST". Appends body to out.
+   Returns HTTP status, or -curlcode on transport error (message in out). */
+static int32_t jc_http(sl_u8 method, sl_u8 url, sl_u8 headers, sl_u8 body, int32_t timeout_s, gs_rref out) {
+    static int inited = 0;
+    if (!inited) { curl_global_init(CURL_GLOBAL_DEFAULT); inited = 1; }
+    CURL *c = curl_easy_init();
+    if (!c) return -1;
+    char *u = jc_cstr(url), *m = jc_cstr(method);
+    struct curl_slist *hl = jc_headers(headers);
+    curl_easy_setopt(c, CURLOPT_URL, u);
+    curl_easy_setopt(c, CURLOPT_CUSTOMREQUEST, m);
+    curl_easy_setopt(c, CURLOPT_HTTPHEADER, hl);
+    curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
+    if (timeout_s > 0) curl_easy_setopt(c, CURLOPT_TIMEOUT, (long)timeout_s);
+    if (body.len > 0 || strcmp(m, "POST") == 0) {
+        curl_easy_setopt(c, CURLOPT_POSTFIELDS, (const char *)body.data);
+        curl_easy_setopt(c, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)body.len);
+    }
+    gs_rref o = out;
+    curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, jc_write_bld);
+    curl_easy_setopt(c, CURLOPT_WRITEDATA, &o);
+    CURLcode rc = curl_easy_perform(c);
+    long status = 0;
+    if (rc != CURLE_OK) {
+        const char *e = curl_easy_strerror(rc);
+        gs_bld_append(out, e, strlen(e));
+        status = -(long)rc;
+    } else {
+        curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &status);
+    }
+    curl_slist_free_all(hl);
+    curl_easy_cleanup(c);
+    free(u); free(m);
+    return (int32_t)status;
+}
+
+/* Streaming request (for SSE): start, then poll repeatedly.
+   jc_stream_poll appends whatever bytes arrived (waiting up to wait_ms) and
+   returns 1 while running, 0 when finished OK, <0 on transport error.
+   jc_stream_status gives the HTTP status; jc_stream_close frees. One slot table. */
+#define JC_MAXSTREAMS 16
+typedef struct { CURLM *m; CURL *c; struct curl_slist *hl; char *buf; size_t len, cap; int done; int err; char *body; } jc_stream;
+static jc_stream jc_streams[JC_MAXSTREAMS];
+
+static size_t jc_write_mem(char *ptr, size_t sz, size_t n, void *ud) {
+    jc_stream *s = (jc_stream *)ud;
+    size_t k = sz * n;
+    if (s->len + k > s->cap) { s->cap = (s->len + k) * 2 + 4096; s->buf = (char *)realloc(s->buf, s->cap); }
+    memcpy(s->buf + s->len, ptr, k); s->len += k;
+    return k;
+}
+
+static int32_t jc_stream_open(sl_u8 url, sl_u8 headers, sl_u8 body) {
+    static int inited = 0;
+    if (!inited) { curl_global_init(CURL_GLOBAL_DEFAULT); inited = 1; }
+    int slot = -1;
+    for (int i = 0; i < JC_MAXSTREAMS; i++) if (!jc_streams[i].c) { slot = i; break; }
+    if (slot < 0) return -1;
+    jc_stream *s = &jc_streams[slot];
+    memset(s, 0, sizeof *s);
+    s->c = curl_easy_init();
+    s->m = curl_multi_init();
+    char *u = jc_cstr(url);
+    s->body = jc_cstr(body);
+    s->hl = jc_headers(headers);
+    curl_easy_setopt(s->c, CURLOPT_URL, u);
+    curl_easy_setopt(s->c, CURLOPT_HTTPHEADER, s->hl);
+    curl_easy_setopt(s->c, CURLOPT_POSTFIELDS, s->body);
+    curl_easy_setopt(s->c, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)body.len);
+    curl_easy_setopt(s->c, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(s->c, CURLOPT_WRITEFUNCTION, jc_write_mem);
+    curl_easy_setopt(s->c, CURLOPT_WRITEDATA, s);
+    curl_multi_add_handle(s->m, s->c);
+    free(u);
+    return slot;
+}
+
+static int32_t jc_stream_poll(int32_t h, int32_t wait_ms, gs_rref out) {
+    if (h < 0 || h >= JC_MAXSTREAMS || !jc_streams[h].c) return -1;
+    jc_stream *s = &jc_streams[h];
+    if (!s->done) {
+        int running = 0;
+        curl_multi_perform(s->m, &running);
+        if (running && s->len == 0) { curl_multi_poll(s->m, NULL, 0, wait_ms, NULL); curl_multi_perform(s->m, &running); }
+        if (!running) {
+            int q; CURLMsg *msg;
+            while ((msg = curl_multi_info_read(s->m, &q)))
+                if (msg->msg == CURLMSG_DONE && msg->data.result != CURLE_OK) s->err = -(int)msg->data.result;
+            s->done = 1;
+        }
+    }
+    if (s->len) { gs_bld_append(out, s->buf, s->len); s->len = 0; }
+    if (s->err && s->done) { const char *e = curl_easy_strerror((CURLcode)(-s->err)); gs_bld_append(out, e, strlen(e)); return s->err; }
+    return s->done ? 0 : 1;
+}
+
+static int32_t jc_stream_status(int32_t h) {
+    if (h < 0 || h >= JC_MAXSTREAMS || !jc_streams[h].c) return -1;
+    long st = 0; curl_easy_getinfo(jc_streams[h].c, CURLINFO_RESPONSE_CODE, &st);
+    return (int32_t)st;
+}
+
+static void jc_stream_close(int32_t h) {
+    if (h < 0 || h >= JC_MAXSTREAMS || !jc_streams[h].c) return;
+    jc_stream *s = &jc_streams[h];
+    curl_multi_remove_handle(s->m, s->c);
+    curl_easy_cleanup(s->c); curl_multi_cleanup(s->m);
+    curl_slist_free_all(s->hl);
+    free(s->buf); free(s->body);
+    memset(s, 0, sizeof *s);
+}
+
+/* Run `/bin/sh -c cmd` in cwd (empty = current), stdout+stderr merged into out.
+   timeout_ms <= 0 means none. Returns exit code, 124 on timeout, -1 on spawn failure. */
+static int32_t jc_run(sl_u8 cmd, sl_u8 cwd, int64_t timeout_ms, gs_rref out) {
+    int fds[2];
+    if (pipe(fds) != 0) return -1;
+    char *c = jc_cstr(cmd), *d = jc_cstr(cwd);
+    pid_t pid = fork();
+    if (pid < 0) { free(c); free(d); close(fds[0]); close(fds[1]); return -1; }
+    if (pid == 0) {
+        setpgid(0, 0);
+        dup2(fds[1], 1); dup2(fds[1], 2);
+        close(fds[0]); close(fds[1]);
+        int devnull = open("/dev/null", O_RDONLY); if (devnull >= 0) { dup2(devnull, 0); close(devnull); }
+        if (d[0]) { if (chdir(d) != 0) _exit(127); }
+        execl("/bin/sh", "sh", "-c", c, (char *)NULL);
+        _exit(127);
+    }
+    close(fds[1]);
+    free(c); free(d);
+    struct timespec t0; clock_gettime(CLOCK_MONOTONIC, &t0);
+    char buf[8192];
+    int timed_out = 0;
+    for (;;) {
+        fd_set rs; FD_ZERO(&rs); FD_SET(fds[0], &rs);
+        struct timeval tv = { 0, 100000 };
+        int r = select(fds[0] + 1, &rs, NULL, NULL, &tv);
+        if (r > 0) {
+            ssize_t n = read(fds[0], buf, sizeof buf);
+            if (n <= 0) break;
+            gs_bld_append(out, buf, (size_t)n);
+        }
+        if (timeout_ms > 0) {
+            struct timespec t1; clock_gettime(CLOCK_MONOTONIC, &t1);
+            int64_t el = (t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000;
+            if (el > timeout_ms) { kill(-pid, SIGKILL); timed_out = 1; break; }
+        }
+    }
+    close(fds[0]);
+    int status = 0;
+    waitpid(pid, &status, 0);
+    if (timed_out) return 124;
+    if (WIFEXITED(status)) return WEXITSTATUS(status);
+    return 128 + (WIFSIGNALED(status) ? WTERMSIG(status) : 0);
+}
+
+static void jc_getcwd(gs_rref out) {
+    char buf[4096];
+    if (getcwd(buf, sizeof buf)) gs_bld_append(out, buf, strlen(buf));
+}
+
+static int32_t jc_isatty(int32_t fd) { return isatty(fd); }
+
+#endif

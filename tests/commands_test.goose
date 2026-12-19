@@ -1,0 +1,102 @@
+import std;
+import os;
+import src.types;
+import src.config;
+import src.session;
+import src.commands;
+
+fn check(ok: bool, what: const u8[:]) { if !ok { print("FAIL ", what); exit(1); } print("ok   ", what); }
+
+fn umsg(role: u8, text: const u8[:]) -> jc::Msg {
+    var bs: jc::Block[>..] = [];
+    bs.push(jc::Block { kind: jc::TEXT, is_error: false, id: "", name: "", text: text });
+    return jc::Msg { role: role, blocks: copy(bs) };
+}
+
+fn run(cfg: jc::Config&, h: jc::Msg[>..]&, u: jc::Usage&, line: const u8[:], p: u8[>..]&) -> i32 {
+    p.clear(); return commands::dispatch(cfg, h, u, line, p);
+}
+
+fn main() {
+    var cfg = config::new_config();
+    config::set_provider_defaults(cfg, "anthropic");
+    let home = str("/tmp/jgoose-cmdtest-", ::time_ns());
+    ::make_dir(home); ::make_dir(str(home, "/sessions"));
+    cfg.home.append(home); cfg.cwd.append("."); cfg.session_id.append("20260101-000000-aaaa");
+    var h: jc::Msg[>..] = [];
+    var u = jc::Usage { 12, 34 };
+    var p: u8[>..] = [];
+
+    check(run(cfg, h, u, "/quit", p) == commands::QUIT, "/quit");
+    check(run(cfg, h, u, "/exit", p) == commands::QUIT, "/exit");
+    check(run(cfg, h, u, "/help", p) == commands::NONE, "/help");
+    check(run(cfg, h, u, "/help rewind", p) == commands::NONE, "/help rewind");
+    check(run(cfg, h, u, "/help cloud", p) == commands::NONE, "/help cloud (unavailable)");
+    check(run(cfg, h, u, "/version", p) == commands::NONE && run(cfg, h, u, "/id", p) == commands::NONE, "/version /id");
+    check(run(cfg, h, u, "/info", p) == commands::NONE && run(cfg, h, u, "/context", p) == commands::NONE && run(cfg, h, u, "/usage", p) == commands::NONE, "/info /context /usage");
+    check(run(cfg, h, u, "/auth", p) == commands::NONE && run(cfg, h, u, "/todos", p) == commands::NONE, "/auth /todos");
+    check(run(cfg, h, u, "/git", p) == commands::NONE, "/git");
+    check(run(cfg, h, u, "/cls", p) == commands::CLEAR_VIEW, "/cls");
+    check(run(cfg, h, u, "/bogus", p) == commands::NONE && run(cfg, h, u, "/voice", p) == commands::NONE, "unknown + unavailable");
+    check(run(cfg, h, u, "/effort", p) == commands::NONE && run(cfg, h, u, "/fast", p) == commands::NONE, "/effort /fast");
+
+    // prompt templates
+    check(run(cfg, h, u, "/commit", p) == commands::SEND && starts_with(p, "Make interactive, logical commits"), "/commit SEND");
+    check(run(cfg, h, u, "/commit-push", p) == commands::SEND && find(p, "git push -u") >= 0, "/commit-push");
+    check(run(cfg, h, u, "/merge", p) == commands::SEND && starts_with(p, "Merge the current Git branch"), "/merge");
+    check(run(cfg, h, u, "/plan add caching", p) == commands::SEND && find(p, "Goal: add caching") >= 0, "/plan goal");
+    check(run(cfg, h, u, "/improve tests", p) == commands::SEND && find(p, "Focus area: tests") >= 0, "/improve focus");
+    check(run(cfg, h, u, "/refactor", p) == commands::SEND && find(p, "Focus area") < 0, "/refactor no focus");
+    check(run(cfg, h, u, "/review", p) == commands::SEND && run(cfg, h, u, "/fix", p) == commands::SEND, "/review /fix");
+    check(run(cfg, h, u, "/triage crashes", p) == commands::SEND && find(p, "Additional focus from the user: crashes") >= 0, "/triage focus");
+    check(run(cfg, h, u, "/btw what is 2+2", p) == commands::SIDE && p == "what is 2+2", "/btw SIDE");
+    check(run(cfg, h, u, "/btw", p) == commands::NONE, "/btw without question");
+
+    // model
+    run(cfg, h, u, "/model claude-opus-4-5", p);
+    check(cfg.model == "claude-opus-4-5" && cfg.provider == "anthropic", "/model <name>");
+    run(cfg, h, u, "/model openai/gpt-4o@openrouter", p);
+    check(cfg.model == "openai/gpt-4o" && cfg.provider == "openai" && cfg.base_url == "https://openrouter.ai/api/v1", "/model name@openrouter");
+    run(cfg, h, u, "/model x@nope", p);
+    check(cfg.model == "openai/gpt-4o", "/model bad provider rejected");
+    run(cfg, h, u, "/model claude-sonnet-4-5@anthropic", p);
+    check(cfg.base_url == "https://api.anthropic.com", "/model back to anthropic");
+
+    // rewind
+    h.push(umsg(jc::USER, "one")); h.push(umsg(jc::ASSISTANT, "r1"));
+    h.push(umsg(jc::USER, "two")); h.push(umsg(jc::ASSISTANT, "r2"));
+    h.push(umsg(jc::USER, "three")); h.push(umsg(jc::ASSISTANT, "r3"));
+    check(run(cfg, h, u, "/rewind", p) == commands::NONE && h.len == 6, "/rewind lists");
+    check(run(cfg, h, u, "/rewind 9", p) == commands::NONE && h.len == 6, "/rewind out of range");
+    check(run(cfg, h, u, "/rewind 1", p) == commands::RELOAD_VIEW && h.len == 2, "/rewind 1 keeps first exchange");
+    check(run(cfg, h, u, "/rewind undo", p) == commands::RELOAD_VIEW && h.len == 6, "/rewind undo restores");
+    var last: u8[>..] = [];
+    for m in h { for b in m.blocks { last.clear(); last.append(b.text); } }
+    check(last == "r3", "undo order preserved");
+    check(run(cfg, h, u, "/rewind undo", p) == commands::NONE, "second undo is a no-op");
+
+    // save / rename / unsave
+    check(run(cfg, h, u, "/save mylabel", p) == commands::NONE, "/save label");
+    check(run(cfg, h, u, "/rename My Session", p) == commands::NONE, "/rename");
+    var bj: u8[>..] = [];
+    check(::read_file(str(home, "/bookmarks.json"), bj) && find(bj, "\"mylabel\"") >= 0 && find(bj, "\"My Session\"") >= 0, "bookmarks.json written");
+    run(cfg, h, u, "/unsave", p);
+    bj.clear(); ::read_file(str(home, "/bookmarks.json"), bj);
+    check(find(bj, "\"saved\":false") >= 0 && find(bj, "\"My Session\"") >= 0, "/unsave keeps name");
+
+    // resume (session saved by /save)
+    let old_id = "20260101-000000-aaaa";
+    check(run(cfg, h, u, "/clear", p) == commands::RELOAD_VIEW && h.len == 0 && cfg.session_id != old_id, "/clear");
+    check(run(cfg, h, u, "/sessions", p) == commands::NONE && run(cfg, h, u, "/resume", p) == commands::NONE, "/sessions /resume list");
+    check(run(cfg, h, u, "/resume nope", p) == commands::NONE && h.len == 0, "/resume missing");
+    check(run(cfg, h, u, str("/resume ", old_id), p) == commands::RELOAD_VIEW && h.len == 6 && cfg.session_id == old_id, "/resume <id>");
+
+    // config
+    check(run(cfg, h, u, "/config", p) == commands::NONE, "/config");
+    check(run(cfg, h, u, "/config init", p) == commands::NONE && ::file_exists(str(home, "/config.json")), "/config init writes file");
+    check(run(cfg, h, u, "/config edit", p) == commands::NONE, "/config edit");
+
+    var l: u8[>..] = []; commands::list(l);
+    check(starts_with(l, "/help\t") && find(l, "/compact\t") >= 0, "list");
+    print("ALL PASS");
+}

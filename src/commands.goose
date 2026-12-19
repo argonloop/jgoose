@@ -2,8 +2,16 @@
 // and commands*.rs). OWNER: slash-commands lane. Keep the signatures stable.
 namespace commands;
 import std;
+import os;
+import json;
 import src.types;
 import src.ui;
+import src.sys;
+import src.config;
+import src.session;
+import src.tools;
+import src.provider;
+import src.commands_prompts;
 
 // What the caller (TUI or plain REPL) does after dispatch.
 let NONE: i32 = 0;         // handled; output already shown via ui::info / ui::error
@@ -13,15 +21,444 @@ let CLEAR_VIEW: i32 = 3;   // /cls: clear the rendered transcript only
 let RELOAD_VIEW: i32 = 4;  // history replaced (/clear, /resume, /rewind): re-render transcript from history
 let SIDE: i32 = 5;         // /btw: ask `prompt` without keeping it in history
 
+let VERSION = "0.1.0";     // keep in sync with jcode.goose
+
+// Messages removed by the last /rewind, restored by /rewind undo.
+var rewound: jc::Msg[>..] = [];
+
+// ---- command table: name, short description (for /help and autocomplete) ----
+let NAMES = ["help", "quit", "exit", "version", "id", "info", "context", "usage", "config", "model", "models", "auth",
+             "clear", "cls", "rewind", "resume", "sessions", "save", "unsave", "rename", "todos", "git",
+             "commit", "commit-push", "merge", "plan", "improve", "refactor", "review", "fix", "triage", "btw", "compact",
+             "effort", "fast"];
+let SHORT = ["Show commands, or /help <command>", "Exit jgoose", "Exit jgoose", "Show jgoose version", "Show session ID and version",
+             "Show session metadata and token usage", "Show provider/model/cwd and context size", "Show session token usage",
+             "Show config, /config init, /config edit", "Show or switch model (/model <name>[@provider])", "List known models",
+             "Show which provider API keys are set", "Clear conversation and start a fresh session", "Clear the rendered view only",
+             "Rewind conversation (/rewind N, /rewind undo)", "List or resume sessions (/resume <id>)", "List saved sessions",
+             "Bookmark this session (/save [label])", "Remove this session's bookmark", "Name this session (/rename <name>)",
+             "Show the todo list", "Show git status", "Make logical commits", "Commit then push", "Merge branch into main/master",
+             "Draft a plan without implementing (/plan [goal])", "Autonomous improvement loop (/improve [focus])",
+             "Refactor loop (/refactor [focus])", "Review current changes", "Recover when the model cannot continue",
+             "Triage GitHub issues (/triage [focus])", "Ask a side question (/btw <question>)", "Summarize history to free context",
+             "Show/set reasoning effort", "Toggle fast mode"];
+let UNAVAILABLE = ["mobile", "cloud", "local", "cache", "provider-test-coverage", "refresh-model-list", "agents", "swarm-prompt",
+                   "subagent", "observe", "splitview", "merge-remote-release", "fast-release", "fast-macos-release", "remote-release",
+                   "catchup", "back", "subagent-model", "autoreview", "autojudge", "judge", "memory", "log", "goals", "swarm", "loop",
+                   "overnight", "jarvis", "voice", "dictate", "poke", "transfer", "reload", "restart", "rebuild", "selfdev", "fork",
+                   "split", "subscription", "hosted", "subscribe", "changelog", "alignment", "compact-notifications",
+                   "show-agentgrep-output", "latex", "tool-call-details", "login", "reset", "account", "client-reload",
+                   "server-reload", "continue"];
+
+let MODELS_ANTHROPIC = ["claude-opus-4-5", "claude-sonnet-4-5", "claude-haiku-4-5"];
+let MODELS_OPENAI = ["gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini", "o3", "o4-mini"];
+let MODELS_OPENROUTER = ["anthropic/claude-sonnet-4.5", "anthropic/claude-opus-4.5", "openai/gpt-4o", "google/gemini-2.5-pro",
+                         "deepseek/deepseek-chat", "meta-llama/llama-3.3-70b-instruct"];
+
+// Detailed help, wording from jcode's input_help.rs adapted to jgoose. False if unknown.
+fn long_help(name: const u8[:], out: u8[>..]&) -> bool {
+    if name == "help" { out.append("/help\nShow general command list.\n\n/help <command>\nShow detailed help for one command."); }
+    else if name == "quit" || name == "exit" { out.append("/quit  or  /exit\nExit jgoose."); }
+    else if name == "version" { out.append("/version\nShow jgoose version/build details."); }
+    else if name == "id" { out.append("/id\nShow session ID and version details."); }
+    else if name == "info" { out.append("/info\nShow session metadata and token usage."); }
+    else if name == "context" { out.append("/context\nShow the session context snapshot: provider, model, working directory, message and block counts, and approximate context size."); }
+    else if name == "usage" { out.append("/usage\nShow input/output tokens used by this session (as reported by the provider)."); }
+    else if name == "config" { out.append("/config\nShow active configuration.\n\n/config init\nCreate default config file.\n\n/config edit\nShow the config path to open in $EDITOR."); }
+    else if name == "model" { out.append("/model\nShow current model and known models.\n\n/model <name>\nSwitch model.\n\n/model <name>@<provider>\nSwitch model and provider (anthropic | openai | openrouter)."); }
+    else if name == "models" { out.append("/models\nList known models per provider."); }
+    else if name == "auth" { out.append("/auth\nShow authentication status for all providers (which API key env vars are set). Keys are never printed."); }
+    else if name == "clear" { out.append("/clear\nClear current conversation and display; starts a fresh session."); }
+    else if name == "cls" { out.append("/cls\nClear the rendered view only. The model keeps its full context; nothing is sent or forgotten."); }
+    else if name == "rewind" { out.append("/rewind\nShow numbered conversation history.\n\n/rewind N\nRewind to message N (drops everything after it).\n\n/rewind undo\nUndo the most recent rewind and restore the removed messages."); }
+    else if name == "resume" { out.append("/resume\nList saved sessions.\n\n/resume <id>\nLoad that session into this conversation and continue it."); }
+    else if name == "sessions" { out.append("/sessions\nList saved sessions, newest first."); }
+    else if name == "save" { out.append("/save\nBookmark the current session.\n\n/save <label>\nBookmark with a custom label for easy identification."); }
+    else if name == "unsave" { out.append("/unsave\nRemove the bookmark from the current session."); }
+    else if name == "rename" { out.append("/rename <session name>\nSet a custom display title for the current session.\n\n/rename --clear\nClear the custom name."); }
+    else if name == "todos" { out.append("/todos\nShow the current session's todo list."); }
+    else if name == "git" { out.append("/git\nShow git status --short --branch for the current session working directory.\n\n/git status\nAlias for /git."); }
+    else if name == "commit" { out.append("/commit\nAsk the agent to inspect current uncommitted changes and create interactive, logical commits.\n\nThe agent should group related files or hunks, preserve unrelated work, validate as appropriate, and report the commits created plus anything left uncommitted."); }
+    else if name == "commit-push" { out.append("/commit-push\nSame as /commit, then push the new commits to the remote tracking branch.\n\nIt will not force-push or rewrite already-pushed history, and reports the commits created plus the push result."); }
+    else if name == "merge" { out.append("/merge\nAsk the agent to merge the current branch into main/master, then leave HEAD on that destination branch.\n\nRequires a clean worktree and an attached branch. Stops on conflicts. Uncommitted changes are never auto-committed or stashed. Nothing is pushed and no branches are deleted."); }
+    else if name == "plan" { out.append("/plan [goal]\nDraft a plan without implementing anything. The model inspects the repo, then presents a structured plan (Goal, Scope, Approach, Validation, Open questions).\n\nNothing is edited: it stops after presenting the plan. Once you approve, it converts the plan into a todo list and starts the work.\n\n/plan with no goal plans the task currently in focus."); }
+    else if name == "improve" { out.append("/improve [focus]\nStart an autonomous repo-improvement loop. The model inspects the project, writes a ranked todo list, implements the highest-leverage safe improvements, validates them, then keeps going until further work has diminishing returns."); }
+    else if name == "refactor" { out.append("/refactor [focus]\nStart a refactor loop aimed at moving the repo toward a practical 10/10. The agent inspects the project, writes a ranked refactor todo list, implements the best safe refactors, and validates each batch."); }
+    else if name == "review" { out.append("/review\nAsk the agent for a skeptical, read-only review of the current changes."); }
+    else if name == "fix" { out.append("/fix\nRun recovery when the model cannot continue: the agent re-reads the conversation and repo state and continues from where it stopped."); }
+    else if name == "triage" { out.append("/triage [focus]\nTriage open GitHub issues for the current repo, then autonomously fix the safe ones.\n\nOptional focus text narrows the triage, for example /triage only crash reports."); }
+    else if name == "btw" { out.append("/btw <question>\nAsk a side question without derailing the current session. The question and answer are not kept in history."); }
+    else if name == "compact" { out.append("/compact\nForce context compaction now: summarizes the conversation into one exchange."); }
+    else if name == "effort" { out.append("/effort\nShow/set reasoning effort. Not supported by this provider yet."); }
+    else if name == "fast" { out.append("/fast\nToggle fast mode. Not supported by this provider yet."); }
+    else {
+        for u in UNAVAILABLE { if u == name { out.append(str("/", name, "\nNot available in jgoose.")); return true; } }
+        return false;
+    }
+    return true;
+}
+
+// ---- helpers ----
+fn text_msg(role: u8, text: const u8[:]) -> jc::Msg {
+    var bs: jc::Block[>..] = [];
+    bs.push(jc::Block { kind: jc::TEXT, is_error: false, id: "", name: "", text: text });
+    return jc::Msg { role: role, blocks: copy(bs) };
+}
+
+// A user prompt (as opposed to a tool-result carrier) has a TEXT block.
+fn is_prompt(m: const jc::Msg&) -> bool {
+    guard m.role == jc::USER else { return false; }
+    for b in m.blocks { if b.kind == jc::TEXT { return true; } }
+    return false;
+}
+
+fn first_text(m: const jc::Msg&, out: u8[>..]&, n: i64) {
+    for b in m.blocks { if b.kind == jc::TEXT { ui::oneline(out, b.text, n); return; } }
+}
+
+fn count_prompts(history: const jc::Msg[:]) -> i64 {
+    var n = 0; for m in history { if is_prompt(m) { n++; } } return n;
+}
+
+fn new_session(cfg: jc::Config&) {
+    var id: u8[>..] = []; session::new_id(id); cfg.session_id.clear(); cfg.session_id.append(id);
+}
+
+fn bookmarks_path(cfg: const jc::Config&, out: u8[>..]&) { out.append(cfg.home); out.append("/bookmarks.json"); }
+
+struct Bm { id: u8[..64], saved: bool, label: u8[..256], name: u8[..256] }
+
+fn load_bookmarks(cfg: const jc::Config&, bms: Bm[>..]&) {
+    var p: u8[>..] = []; bookmarks_path(cfg, p);
+    var text: u8[>..] = [];
+    guard ::read_file(p, text) else { return; }
+    var r = json::reader(text);
+    var scratch: u8[>..] = [];
+    json::each_member(r) { key =>
+        var b = Bm { id: [], saved: false, label: [], name: [] };
+        b.id.append(key);
+        json::each_member(r) { k =>
+            if k == "saved" { b.saved = json::read_bool(r); }
+            else if k == "label" { scratch.clear(); b.label.append(json::read_string(r, scratch)); }
+            else if k == "name" { scratch.clear(); b.name.append(json::read_string(r, scratch)); }
+            else { json::skip(r); }
+        };
+        bms.push(b);
+    };
+    json::finish(r);
+}
+
+fn save_bookmarks(cfg: const jc::Config&, bms: const Bm[:]) -> bool {
+    var out: u8[>..] = []; out.push('{');
+    var first = true;
+    for b in bms {
+        guard b.saved || b.name.len > 0;
+        if !first { out.push(','); } first = false;
+        out.append("\n");
+        json::format_key(out, b.id);
+        out.push('{'); json::format_key(out, "saved"); json::format_bool(out, b.saved);
+        out.push(','); json::format_key(out, "label"); json::format_string(out, b.label);
+        out.push(','); json::format_key(out, "name"); json::format_string(out, b.name); out.push('}');
+    }
+    out.append("\n}\n");
+    var p: u8[>..] = []; bookmarks_path(cfg, p);
+    return ::write_file_atomic(p, out);
+}
+
+// Index of the current session's bookmark, adding an empty one if missing.
+fn bookmark_index(cfg: const jc::Config&, bms: Bm[>..]&) -> i64 {
+    var i = 0;
+    while i < bms.len { if bms[i].id == cfg.session_id { return i; } i++; }
+    var b = Bm { id: [], saved: false, label: [], name: [] };
+    b.id.append(cfg.session_id);
+    bms.push(b);
+    return bms.len - 1;
+}
+
+fn key_set(name: const u8[:]) -> bool { var k: u8[>..] = []; return ::env(name, k) && k.len > 0; }
+
+fn show_help(out: u8[>..]&) {
+    out.append("Commands (type /help <command> for details):\n");
+    var i = 0;
+    while i < NAMES.len {
+        out.append("  /"); out.append(NAMES[i]);
+        var w = 14 - NAMES[i].len; while w > 0 { out.push(32); w--; }
+        out.append(SHORT[i]); out.push('\n'); i++;
+    }
+    out.append("Not available in jgoose: ");
+    var first = true;
+    for u in UNAVAILABLE { if !first { out.append(", "); } first = false; out.push('/'); out.append(u); }
+}
+
+fn show_models(cfg: const jc::Config&, out: u8[>..]&) {
+    out.append(str("current: ", cfg.model, " (", cfg.provider, " @ ", cfg.base_url, ")\n"));
+    out.append("anthropic:"); for m in MODELS_ANTHROPIC { out.append(" "); out.append(m); } out.push('\n');
+    out.append("openai:"); for m in MODELS_OPENAI { out.append(" "); out.append(m); } out.push('\n');
+    out.append("openrouter:"); for m in MODELS_OPENROUTER { out.append(" "); out.append(m); }
+    out.append("\nswitch: /model <name>  or  /model <name>@<anthropic|openai|openrouter>");
+}
+
+fn switch_model(cfg: jc::Config&, arg: const u8[:]) {
+    let name, prov, has = split_once(arg, '@');
+    if has {
+        guard prov == "anthropic" || prov == "openai" || prov == "openrouter" else {
+            ui::error(str("unknown provider: ", prov, " (anthropic | openai | openrouter)")); return;
+        }
+        config::set_provider_defaults(cfg, prov);
+        cfg.api_key.clear();
+        if prov == "anthropic" { config::set_key(cfg, "ANTHROPIC_API_KEY"); }
+        else if prov == "openai" { config::set_key(cfg, "OPENAI_API_KEY"); }
+        else { config::set_key(cfg, "OPENROUTER_API_KEY"); }
+        if cfg.api_key.len == 0 { ui::error(str("warning: no API key set for ", prov)); }
+    }
+    if name.len > 0 {
+        guard name.len <= 128 else { ui::error("model name too long"); return; }
+        cfg.model.clear(); cfg.model.append(name);
+    }
+    ui::info(str("model: ", cfg.model, " (", cfg.provider, " @ ", cfg.base_url, ")"));
+}
+
+fn rewind(history: jc::Msg[>..]&, arg: const u8[:]) -> i32 {
+    if arg.len == 0 {
+        var out: u8[>..] = [];
+        var n = 0;
+        for m in history { guard is_prompt(m); n++; format(out, "  ", n, ". "); first_text(m, out, 80); out.push('\n'); }
+        if n == 0 { out.append("(no messages)"); } else { out.append("/rewind N keeps messages 1..N and drops everything after"); }
+        ui::info(out);
+        return NONE;
+    }
+    if arg == "undo" {
+        guard rewound.len > 0 else { ui::error("nothing to undo"); return NONE; }
+        for m in rewound { history.push(copy(m)); }
+        let k = rewound.len;
+        rewound.clear();
+        ui::info(str("restored ", k, " messages"));
+        return RELOAD_VIEW;
+    }
+    let n, ok = parse_int(arg);
+    let total = count_prompts(history);
+    guard ok && n >= 1 && n <= total else { ui::error(str("usage: /rewind N with N in 1..", total)); return NONE; }
+    guard n < total else { ui::info("already at the latest message"); return NONE; }
+    var keep: jc::Msg[>..] = [];
+    var drop: jc::Msg[>..] = [];
+    var seen = 0;
+    for m in history {
+        if is_prompt(m) { seen++; }
+        if seen <= n { keep.push(copy(m)); } else { drop.push(copy(m)); }
+    }
+    history.clear(); for m in keep { history.push(copy(m)); }
+    rewound.clear(); for m in drop { rewound.push(copy(m)); }
+    ui::info(str("rewound to message ", n, " (", rewound.len, " messages removed, /rewind undo restores)"));
+    return RELOAD_VIEW;
+}
+
+fn sessions_list(cfg: const jc::Config&) {
+    var l: u8[>..] = []; session::list(cfg, l);
+    guard l.len > 0 else { ui::info("(no saved sessions)"); return; }
+    var bms: Bm[>..] = []; load_bookmarks(cfg, bms);
+    var out: u8[>..] = [];
+    each_split(l, '\n') {
+        guard it.len > 0;
+        let id, rest, _h = split_once(it, '\t');
+        var tag: u8[>..] = [];
+        for b in bms {
+            guard b.id == id;
+            if b.name.len > 0 { tag.append(str(" \"", b.name, "\"")); }
+            if b.saved { tag.append(" [saved"); if b.label.len > 0 { tag.append(str(": ", b.label)); } tag.push(']'); }
+        }
+        out.append(str(if id == cfg.session_id { "* " } else { "  " }, id, tag, "  ", rest, "\n"));
+    };
+    out.append("/resume <id> to continue one");
+    ui::info(out);
+}
+
+fn compact(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) -> i32 {
+    guard history.len > 0 else { ui::info("nothing to compact"); return NONE; }
+    var tr: u8[>..] = [];
+    tr.append("Summarize this conversation:\n\n");
+    for m in history {
+        for b in m.blocks {
+            if b.kind == jc::TEXT { tr.append(if m.role == jc::USER { "USER: " } else { "ASSISTANT: " }); tr.append(b.text); }
+            else if b.kind == jc::TOOL_USE { tr.append(str("TOOL CALL ", b.name, ": ", b.text)); }
+            else if b.kind == jc::TOOL_RESULT {
+                tr.append(if b.is_error { "TOOL ERROR: " } else { "TOOL RESULT: " });
+                if b.text.len > 2000 { tr.append(b.text[0 .. 2000]); tr.append(" ...(truncated)"); } else { tr.append(b.text); }
+            }
+            else { continue; }
+            tr.append("\n\n");
+        }
+    }
+    var sys_p: u8[>..] = []; cmdp::compact_system(sys_p);
+    var tmp: jc::Msg[>..] = [];
+    tmp.push(text_msg(jc::USER, tr));
+    var err: u8[>..] = [];
+    ui::info("compacting...");
+    guard provider::complete(cfg, sys_p, "", tmp, usage, err) else { ui::error(str("compact failed: ", err)); return NONE; }
+    var summary: u8[>..] = [];
+    var idx = 0;
+    for m in tmp { idx++; guard idx == tmp.len && m.role == jc::ASSISTANT; for b in m.blocks { if b.kind == jc::TEXT { summary.append(b.text); } } }
+    guard summary.len > 0 else { ui::error("compact failed: empty summary"); return NONE; }
+    let before = history.len;
+    history.clear();
+    history.push(text_msg(jc::USER, "Summary of the conversation so far (compacted). Continue from here."));
+    history.push(text_msg(jc::ASSISTANT, summary));
+    ui::info(str("\ncompacted ", before, " messages into a summary (", summary.len, " chars)"));
+    return RELOAD_VIEW;
+}
+
 // line: the full input starting with '/'. May mutate cfg (/model) and history (/clear, /rewind, /resume).
 // prompt: filled for SEND and SIDE.
 fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: const u8[:], prompt: u8[>..]&) -> i32 {
-    if line == "/quit" || line == "/exit" { return QUIT; }
-    ui::error(str("unknown command: ", line, " (try /help)"));
+    let t = trim(line);
+    let head, rest0, _sp = split_once(t, ' ');
+    let cmd = if head.len > 0 && head[0] == '/' { head[1 .. head.len] } else { head };
+    let arg = trim(rest0);
+
+    if cmd == "quit" || cmd == "exit" || cmd == "q" { return QUIT; }
+    if cmd == "help" || cmd == "?" {
+        var out: u8[>..] = [];
+        if arg.len > 0 {
+            let a = if arg[0] == '/' { arg[1 .. arg.len] } else { arg };
+            guard long_help(a, out) else { ui::error(str("unknown command: /", a)); return NONE; }
+        } else { show_help(out); }
+        ui::info(out); return NONE;
+    }
+    if cmd == "version" { ui::info(str("jgoose ", VERSION, " (Goose rebuild of jcode)")); return NONE; }
+    if cmd == "id" { ui::info(str("session: ", cfg.session_id, "\nversion: jgoose ", VERSION)); return NONE; }
+    if cmd == "info" {
+        var bms: Bm[>..] = []; load_bookmarks(cfg, bms);
+        var name: u8[>..] = [];
+        for b in bms { if b.id == cfg.session_id && b.name.len > 0 { name.append(str(" \"", b.name, "\"")); } }
+        var sp: u8[>..] = []; session::path_of(cfg, cfg.session_id, sp);
+        ui::info(str("session:  ", cfg.session_id, name,
+                     "\nfile:     ", sp, "\nmodel:    ", cfg.model, " (", cfg.provider, ")",
+                     "\nmessages: ", history.len, " (", count_prompts(history), " prompts)",
+                     "\ntokens:   ", usage.input_tokens, " in, ", usage.output_tokens, " out, ", usage.input_tokens + usage.output_tokens, " total"));
+        return NONE;
+    }
+    if cmd == "context" {
+        var blocks = 0; var chars = 0; var tu = 0; var tr = 0;
+        for m in history { for b in m.blocks { blocks++; chars += b.text.len; if b.kind == jc::TOOL_USE { tu++; } else if b.kind == jc::TOOL_RESULT { tr++; } } }
+        ui::info(str("provider: ", cfg.provider, " @ ", cfg.base_url, "\nmodel:    ", cfg.model, "\ncwd:      ", cfg.cwd,
+                     "\nmessages: ", history.len, ", blocks: ", blocks, " (", tu, " tool calls, ", tr, " tool results)",
+                     "\ncontext:  ~", chars, " chars (~", chars / 4, " tokens)",
+                     "\nlast input tokens reported: ", usage.input_tokens));
+        return NONE;
+    }
+    if cmd == "usage" {
+        ui::info(str("session tokens: ", usage.input_tokens, " input, ", usage.output_tokens, " output, ", usage.input_tokens + usage.output_tokens, " total"));
+        return NONE;
+    }
+    if cmd == "config" {
+        var p: u8[>..] = []; p.append(cfg.home); p.append("/config.json");
+        if arg == "init" {
+            guard !::file_exists(p) else { ui::error(str("config already exists: ", p)); return NONE; }
+            var out: u8[>..] = [];
+            out.append("{\n  "); json::format_key(out, "provider"); json::format_string(out, if cfg.provider == "anthropic" { "anthropic" } else { "openai" });
+            out.append(",\n  "); json::format_key(out, "model"); json::format_string(out, cfg.model);
+            out.append(",\n  "); json::format_key(out, "base_url"); json::format_string(out, cfg.base_url);
+            out.append(",\n  "); json::format_key(out, "max_tokens"); json::format_int(out, cfg.max_tokens);
+            out.append("\n}\n");
+            guard ::write_file_atomic(p, out) else { ui::error(str("cannot write ", p)); return NONE; }
+            ui::info(str("created ", p)); return NONE;
+        }
+        if arg == "edit" {
+            var ed: u8[>..] = []; if !::env("EDITOR", ed) || ed.len == 0 { ed.clear(); ed.append("$EDITOR"); }
+            ui::info(str("config file: ", p, "\nopen it with: ", ed, " ", p, if ::file_exists(p) { "" } else { "\n(not created yet: /config init)" }));
+            return NONE;
+        }
+        ui::info(str("provider:     ", cfg.provider, "\nmodel:        ", cfg.model, "\nbase_url:     ", cfg.base_url,
+                     "\napi_key:      ", if cfg.api_key.len > 0 { "set" } else { "not set" },
+                     "\nmax_tokens:   ", cfg.max_tokens, "\ncwd:          ", cfg.cwd, "\nhome:         ", cfg.home,
+                     "\nauto_approve: ", cfg.auto_approve, "\nverbose:      ", cfg.verbose,
+                     "\nconfig file:  ", p, if ::file_exists(p) { "" } else { " (not created: /config init)" }));
+        return NONE;
+    }
+    if cmd == "model" {
+        if arg.len == 0 { var out: u8[>..] = []; show_models(cfg, out); ui::info(out); }
+        else { switch_model(cfg, arg); }
+        return NONE;
+    }
+    if cmd == "models" { var out: u8[>..] = []; show_models(cfg, out); ui::info(out); return NONE; }
+    if cmd == "auth" {
+        ui::info(str("anthropic:  ANTHROPIC_API_KEY ", if key_set("ANTHROPIC_API_KEY") { "set" } else { "not set" },
+                     "\nopenai:     OPENAI_API_KEY ", if key_set("OPENAI_API_KEY") { "set" } else { "not set" },
+                     "\nopenrouter: OPENROUTER_API_KEY ", if key_set("OPENROUTER_API_KEY") { "set" } else { "not set" },
+                     "\nactive:     ", cfg.provider, " key ", if cfg.api_key.len > 0 { "loaded" } else { "missing" }));
+        return NONE;
+    }
+    if cmd == "clear" {
+        history.clear(); rewound.clear(); new_session(cfg);
+        ui::info(str("cleared; new session ", cfg.session_id));
+        return RELOAD_VIEW;
+    }
+    if cmd == "cls" { return CLEAR_VIEW; }
+    if cmd == "rewind" { return rewind(history, arg); }
+    if cmd == "sessions" || (cmd == "resume" && arg.len == 0) { sessions_list(cfg); return NONE; }
+    if cmd == "resume" {
+        guard arg.len <= 64 else { ui::error("session id too long"); return NONE; }
+        var h: jc::Msg[>..] = []; var err: u8[>..] = [];
+        guard session::load(cfg, arg, h, err) else { ui::error(err); return NONE; }
+        history.clear(); for m in h { history.push(copy(m)); }
+        rewound.clear();
+        cfg.session_id.clear(); cfg.session_id.append(arg);
+        ui::info(str("resumed ", arg, " (", history.len, " messages)"));
+        return RELOAD_VIEW;
+    }
+    if cmd == "save" || cmd == "unsave" || cmd == "rename" {
+        var bms: Bm[>..] = []; load_bookmarks(cfg, bms);
+        let i = bookmark_index(cfg, bms);
+        if cmd == "save" {
+            guard arg.len <= 256 else { ui::error("label too long"); return NONE; }
+            bms[i].saved = true; bms[i].label.clear(); bms[i].label.append(arg);
+        } else if cmd == "unsave" {
+            guard bms[i].saved else { ui::info("this session is not bookmarked"); return NONE; }
+            bms[i].saved = false; bms[i].label.clear();
+        } else {
+            guard arg.len > 0 else { ui::error("usage: /rename <session name>  or  /rename --clear"); return NONE; }
+            guard arg.len <= 256 else { ui::error("name too long"); return NONE; }
+            bms[i].name.clear(); if arg != "--clear" { bms[i].name.append(arg); }
+        }
+        guard save_bookmarks(cfg, bms) else { ui::error("cannot write bookmarks.json"); return NONE; }
+        // make sure the session itself exists on disk so it can be resumed
+        if cmd == "save" && history.len > 0 { session::save(cfg, history); }
+        if cmd == "save" && arg.len > 0 { ui::info(str("saved ", cfg.session_id, " as \"", arg, "\"")); }
+        else if cmd == "save" { ui::info(str("saved ", cfg.session_id)); }
+        else if cmd == "unsave" { ui::info("bookmark removed"); }
+        else if arg == "--clear" { ui::info("name cleared"); }
+        else { ui::info(str("renamed session to \"", arg, "\"")); }
+        return NONE;
+    }
+    if cmd == "todos" { var out: u8[>..] = []; tools::list_todos(out); ui::info(trim_end(out)); return NONE; }
+    if cmd == "git" {
+        guard arg.len == 0 || arg == "status" else { ui::error("usage: /git [status]"); return NONE; }
+        var out: u8[>..] = [];
+        let code = sys::run("git status --short --branch", cfg.cwd, 10000, out);
+        if code != 0 { ui::error(str("git failed (exit ", code, "): ", trim(out))); } else { ui::info(trim_end(out)); }
+        return NONE;
+    }
+    if cmd == "commit" { cmdp::commit(prompt); return SEND; }
+    if cmd == "commit-push" { cmdp::commit_push(prompt); return SEND; }
+    if cmd == "merge" { cmdp::merge(prompt); return SEND; }
+    if cmd == "plan" { cmdp::plan(arg, prompt); return SEND; }
+    if cmd == "improve" { cmdp::improve(arg, prompt); return SEND; }
+    if cmd == "refactor" { cmdp::refactor(arg, prompt); return SEND; }
+    if cmd == "review" { cmdp::review(prompt); return SEND; }
+    if cmd == "fix" { cmdp::fix(prompt); return SEND; }
+    if cmd == "triage" { cmdp::triage(arg, prompt); return SEND; }
+    if cmd == "btw" {
+        guard arg.len > 0 else { ui::error("usage: /btw <question>"); return NONE; }
+        prompt.append(arg); return SIDE;
+    }
+    if cmd == "compact" { return compact(cfg, history, usage); }
+    if cmd == "effort" || cmd == "fast" { ui::info(str("/", cmd, " is not supported by this provider yet")); return NONE; }
+    for u in UNAVAILABLE { if u == cmd { ui::error(str("/", cmd, " is not available in jgoose")); return NONE; } }
+    ui::error(str("unknown command: ", t, " (try /help)"));
     return NONE;
 }
 
 // Appends "name\tshort description\n" for every command, for TUI autocomplete.
 fn list(out: u8[>..]&) {
-    out.append("/help\tShow commands\n/quit\tExit jgoose\n");
+    var i = 0;
+    while i < NAMES.len { out.push('/'); out.append(NAMES[i]); out.push('\t'); out.append(SHORT[i]); out.push('\n'); i++; }
 }

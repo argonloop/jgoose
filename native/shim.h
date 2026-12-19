@@ -235,7 +235,7 @@ static struct termios jc_saved_termios;
 /* enable=1: raw mode (no echo, no canonical, no signals, no flow control); 0: restore. */
 static void jc_term_restore_hard(void) {
     if (!jc_raw_on) return;
-    static const char seq[] = "\x1b[?2004l\x1b[0m\x1b[?25h\x1b[?1049l";
+    static const char seq[] = "\x1b[?2004l\x1b[0m\x1b[0 q\x1b[?25h\x1b[?1049l";
     ssize_t w = write(1, seq, sizeof seq - 1); (void)w;
     tcsetattr(0, TCSANOW, &jc_saved_termios);
     jc_raw_on = 0;

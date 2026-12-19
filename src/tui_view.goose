@@ -653,7 +653,9 @@ fn draw() {
     f.append("\x1b[K");
 
     goto(f, box_top + 1 + crow - top, 5 + ccol);
-    f.append("\x1b[?25h");
+    // Show the cursor only when the user can type: hidden while a turn streams or a picker is open,
+    // so per-frame redraws do not make it flicker.
+    if !busy && !pk_on { f.append("\x1b[?25h"); }
     sys::term_write(f);
 }
 
@@ -667,13 +669,13 @@ fn draw_soon() { if ::clock() - last_draw >= 0.033 { draw(); } }
 
 fn enter() {
     sys::term_raw(1);
-    sys::term_write("\x1b[?1049h\x1b[?2004h\x1b[2J");
+    sys::term_write("\x1b[?1049h\x1b[?2004h\x1b[2J\x1b[6 q");   // 6 q: steady (non-blinking) bar cursor
     active = true; full_clear = true;
 }
 fn leave() {
     guard active;
     active = false;
-    sys::term_write("\x1b[?2004l\x1b[0m\x1b[?25h\x1b[?1049l");
+    sys::term_write("\x1b[?2004l\x1b[0m\x1b[0 q\x1b[?25h\x1b[?1049l");   // 0 q: terminal default cursor
     sys::term_raw(0);
 }
 

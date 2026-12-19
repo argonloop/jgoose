@@ -429,7 +429,7 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
         for b in bms { if b.id == cfg.session_id && b.name.len > 0 { name.append(str(" \"", b.name, "\"")); } }
         var sp: u8[>..] = []; session::path_of(cfg, cfg.session_id, sp);
         ui::info(str("session:  ", cfg.session_id, name,
-                     "\nfile:     ", sp, "\nmodel:    ", cfg.model, " (", cfg.provider, ")",
+                     "\nfile:     ", sp, "\nmodel:    ", cfg.model, " (", config::provider_label(cfg), ")",
                      "\nmessages: ", history.len, " (", count_prompts(history), " prompts)",
                      "\ntokens:   ", usage.input_tokens, " in, ", usage.output_tokens, " out, ", usage.input_tokens + usage.output_tokens, " total"));
         return NONE;
@@ -437,7 +437,7 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
     if cmd == "context" {
         var blocks = 0; var chars = 0; var tu = 0; var tr = 0;
         for m in history { for b in m.blocks { blocks++; chars += b.text.len; if b.kind == jc::TOOL_USE { tu++; } else if b.kind == jc::TOOL_RESULT { tr++; } } }
-        ui::info(str("provider: ", cfg.provider, " @ ", cfg.base_url, "\nmodel:    ", cfg.model, "\ncwd:      ", cfg.cwd,
+        ui::info(str("provider: ", config::provider_label(cfg), " @ ", cfg.base_url, "\nmodel:    ", cfg.model, "\ncwd:      ", cfg.cwd,
                      "\nmessages: ", history.len, ", blocks: ", blocks, " (", tu, " tool calls, ", tr, " tool results)",
                      "\ncontext:  ~", chars, " chars (~", chars / 4, " tokens)",
                      "\nlast input tokens reported: ", usage.input_tokens));
@@ -465,7 +465,7 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
             ui::info(str("config file: ", p, "\nopen it with: ", ed, " ", p, if ::file_exists(p) { "" } else { "\n(not created yet: /config init)" }));
             return NONE;
         }
-        ui::info(str("provider:     ", cfg.provider, "\nmodel:        ", cfg.model, "\nbase_url:     ", cfg.base_url,
+        ui::info(str("provider:     ", config::provider_label(cfg), "\nmodel:        ", cfg.model, "\nbase_url:     ", cfg.base_url,
                      "\napi_key:      ", if cfg.api_key.len > 0 { "set" } else { "not set" },
                      "\nmax_tokens:   ", cfg.max_tokens, "\ncwd:          ", cfg.cwd, "\nhome:         ", cfg.home,
                      "\nauto_approve: ", cfg.auto_approve, "\nverbose:      ", cfg.verbose,
@@ -482,7 +482,7 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
         ui::info(str("anthropic:  ANTHROPIC_API_KEY ", if key_set("ANTHROPIC_API_KEY") { "set" } else { "not set" },
                      "\nopenai:     OPENAI_API_KEY ", if key_set("OPENAI_API_KEY") { "set" } else { "not set" },
                      "\nopenrouter: OPENROUTER_API_KEY ", if key_set("OPENROUTER_API_KEY") { "set" } else { "not set" },
-                     "\nactive:     ", cfg.provider, " key ", if cfg.api_key.len > 0 { "loaded" } else { "missing" }));
+                     "\nactive:     ", config::provider_label(cfg), " key ", if cfg.api_key.len > 0 { "loaded" } else { "missing" }));
         return NONE;
     }
     if cmd == "clear" {

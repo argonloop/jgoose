@@ -8,6 +8,7 @@ import src.tools;
 import src.ui;
 import src.sys;
 import src.agent_memory;
+import src.config;
 
 // Tools allowed for the rest of the session ("Yes, and don't ask again"), one name per line.
 var allowed: u8[>..] = [];
@@ -17,7 +18,7 @@ var pending_note: u8[>..] = [];
 fn system_prompt(cfg: const jc::Config&, out: u8[>..]&) {
     out.append("You are jgoose (a Goose rebuild of jcode), a helpful, proactive, persistent coding agent running in a terminal. ");
     out.append("Use the tools to inspect and change files and run commands. Be concise.");
-    out.append(str("\n\nYou are running as model `", cfg.model, "` via provider `", cfg.provider, "` (", cfg.base_url, "). "));
+    out.append(str("\n\nYou are running as model `", cfg.model, "` via ", config::provider_label(cfg), ". "));
     out.append("If asked which model you are, answer with exactly this model id; do not guess a different version from memory.");
     amem::env_info(cfg, out);
     if cfg.mode == jc::MODE_PLAN {

@@ -156,13 +156,16 @@ fn wrap_line(ln: const u8[:], width: i64, p1: const u8[:], p2: const u8[:], styl
     }
 }
 
+var model_label: u8[>..];   // live "provider · model", substituted for the banner's \x02 placeholder
 fn render_banner(text: const u8[:], width: i64) {
     let bw = min(width - 2, 72);
     var top: u8[>..] = []; top.append("\x1b[38;5;214m╭"); rep(top, "─", bw - 2); top.append("╮");
     emit(" ", "", top);
     each_split(text, '\n') {
-        var b: u8[>..] = []; b.append("\x1b[38;5;214m│\x1b[0m "); b.append(it); b.append(RESET);
-        spaces(b, bw - 3 - vcols(it)); b.append("\x1b[38;5;214m│");
+        var line: u8[>..] = [];
+        for c in it { if c == 2 { line.append(model_label); } else { line.push(c); } }
+        var b: u8[>..] = []; b.append("\x1b[38;5;214m│\x1b[0m "); b.append(line); b.append(RESET);
+        spaces(b, bw - 3 - vcols(line)); b.append("\x1b[38;5;214m│");
         emit(" ", "", b);
     };
     var bot: u8[>..] = []; bot.append("\x1b[38;5;214m╰"); rep(bot, "─", bw - 2); bot.append("╯");

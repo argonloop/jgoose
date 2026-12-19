@@ -37,6 +37,7 @@ fn update_status(cfg: const jc::Config&, history: const jc::Msg[:], usage: const
     var bytes = 0;
     for m in history { for b in m.blocks { bytes += b.text.len + b.name.len; } }
     tv::ctx_tokens = bytes / 4 + 3000;
+    tv::model_label.clear(); tv::model_label.append(str(config::provider_label(cfg), " · ", cfg.model));
     tv::mode = cfg.mode;
     tv::todo.clear(); tools::todo_lines(tv::todo);
     var cwd: u8[>..] = []; short_cwd(cfg, cwd);
@@ -49,7 +50,7 @@ fn banner(cfg: const jc::Config&) {
     let y = "\x1b[38;5;214m"; let d = "\x1b[2m"; let r = "\x1b[0m"; let b = "\x1b[1m";
     var t: u8[>..] = [];
     t.append(str(y, "   __     ", r, b, "jgoose", r, d, " v", VERSION, r, "\n"));
-    t.append(str(y, " >(o )___ ", r, d, "model ", r, config::provider_label(cfg), " · ", cfg.model, "\n"));
+    t.append(str(y, " >(o )___ ", r, d, "model ", r, "\x02\n"));   // \x02 = live model, kept current after /model
     t.append(str(y, "  ( ._> / ", r, d, "cwd   ", r, cwd, "\n"));
     t.append(str(y, "   `---'  ", r, d, "session ", cfg.session_id, r, "\n"));
     t.append("\n");

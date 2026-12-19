@@ -8,3 +8,4 @@ tests/provider_test
 tests/commands_test
 tests/agent_features_test
 tests/render_test
+tests/provider_test

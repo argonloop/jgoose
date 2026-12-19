@@ -10,7 +10,7 @@ import src.ui;
 // and pushes exactly one ASSISTANT jc::Msg (text + tool_use blocks) onto history.
 // tools_json: the Anthropic-style tool array from tools::schema_json.
 // Returns false with err filled on failure (history untouched).
-fn complete(cfg: const jc::Config&, system: const u8[:], tools_json: const u8[:], history: jc::Msg[>..]&, usage: jc::Usage&, err: u8[>..]&) -> bool {
+fn complete_once(cfg: const jc::Config&, system: const u8[:], tools_json: const u8[:], history: jc::Msg[>..]&, usage: jc::Usage&, err: u8[>..]&) -> bool {
     let anthropic = cfg.provider == "anthropic";
     var url: u8[>..] = [];
     var base: u8[>..] = [];
@@ -81,7 +81,7 @@ fn complete(cfg: const jc::Config&, system: const u8[:], tools_json: const u8[:]
     }
     let status = sys::stream_status(h);
     sys::stream_close(h);
-    guard status >= 200 && status < 300 else { format(err, "provider: HTTP ", status, ": ", raw); return false; }
+    guard status >= 200 && status < 300 else { format(err, "provider: HTTP ", status, ": "); short_error(raw, err); return false; }
     guard !p.failed else { format(err, "provider: stream error: ", perr); return false; }
     flush(p, cur_id, cur_name, cur_text, blocks);
     usage.input_tokens += p.in_tok;
@@ -378,4 +378,42 @@ fn nth(n: json::Node?, k: i64) -> json::Node? {
         c .= c.next;
     }
     return null;
+}
+
+// Readable error from a JSON error body: OpenRouter's metadata.raw, else error.message, else the body.
+fn short_error(raw: const u8[:], out: u8[>..]&) {
+    var doc: json::Node[>..] = []; var dec: u8[>..] = [];
+    let root, _e = json::parse(raw, doc, dec);
+    let e = json::member(root, "error");
+    let r, has_raw = json::as_string(json::member(json::member(e, "metadata"), "raw"));
+    if has_raw && r.len > 0 { out.append(r); return; }
+    let m, has_msg = json::as_string(json::member(e, "message"));
+    if has_msg && m.len > 0 { out.append(m); return; }
+    if raw.len > 500 { out.append(raw[..500]); out.append("…"); } else { out.append(raw); }
+}
+
+fn retryable(err: const u8[:]) -> bool {
+    for code in ["HTTP 429", "HTTP 500", "HTTP 502", "HTTP 503", "HTTP 504", "HTTP 529", "transport error"] {
+        if find(err, code) >= 0 { return true; }
+    }
+    return false;
+}
+
+// complete_once with retries on rate limits, overload and transient network errors
+// (4 attempts, 2s/4s/8s backoff; Esc during the wait cancels).
+fn complete(cfg: const jc::Config&, system: const u8[:], tools_json: const u8[:], history: jc::Msg[>..]&, usage: jc::Usage&, err: u8[>..]&) -> bool {
+    var attempt = 1;
+    loop {
+        var e: u8[>..] = [];
+        if complete_once(cfg, system, tools_json, history, usage, e) { return true; }
+        guard attempt < 4 && retryable(e) else { err.append(e); return false; }
+        let wait_s = 1 << attempt;
+        ui::info(str("⟳ ", e, " · retrying in ", wait_s, "s (attempt ", attempt + 1, "/4, esc to stop)"));
+        var waited = 0;
+        while waited < wait_s * 1000 {
+            ::sleep_ms(100); waited += 100;
+            if ui::poll_cancel() { err.append("cancelled"); return false; }
+        }
+        attempt++;
+    }
 }

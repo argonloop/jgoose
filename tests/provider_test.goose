@@ -16,8 +16,8 @@ fn main() {
     var which: u8[>..] = [];
     if arg_count() > 1 { arg(1, which); } else { which.append("openai"); }
     var key: u8[>..] = [];
-    var cfg = jc::Config { provider: "openai", model: "gpt-4o-mini", api_key: "", base_url: "", max_tokens: 512,
-        cwd: "", home: "", session_id: "", auto_approve: false, verbose: true };
+    var cfg = jc::Config { provider: "openai", model: "gpt-5.4-mini", api_key: "", base_url: "", max_tokens: 512,
+        cwd: "", home: "", session_id: "", auto_approve: false, mode: 0, verbose: true };
     if which == "openrouter" {
         cfg.base_url.append("https://openrouter.ai/api/v1");
         cfg.model.clear(); cfg.model.append("openai/gpt-4o-mini");

@@ -1,15 +1,366 @@
 // Tool registry and implementations. OWNER: tools lane. Keep signatures stable.
 namespace tools;
 import std;
+import os;
+import json;
+import regex;
 import src.types;
 import src.sys;
 
+let MAX_OUT: i64 = 30000;
+
+struct Todo { id: i64, status: u8[..16], content: u8[..1024] }
+var todos: Todo[>..<] = [];
+var todo_next: i64 = 1;
+
+fn tool(out: u8[>..]&, first: bool, name: const u8[:], desc: const u8[:], schema: const u8[:]) {
+    if !first { out.push(','); }
+    out.append("{\"name\":"); json::format_string(out, name);
+    out.append(",\"description\":"); json::format_string(out, desc);
+    out.append(",\"input_schema\":"); out.append(schema); out.push('}');
+}
+
 // Appends a JSON array of {"name","description","input_schema"} (Anthropic shape).
-fn schema_json(out: u8[>..]&) { out.append("[]"); }
+fn schema_json(out: u8[>..]&) {
+    out.push('[');
+    tool(out, true, "bash", "Run a shell command (sh -c) in the working directory. Returns combined stdout/stderr (truncated to ~30KB) and the exit code.",
+        """{"type":"object","properties":{"command":{"type":"string","description":"Shell command to run"},"timeout_ms":{"type":"integer","description":"Timeout in milliseconds (default 120000)"}},"required":["command"]}""");
+    tool(out, false, "read", "Read a text file. Returns lines prefixed with 1-based line numbers.",
+        """{"type":"object","properties":{"file_path":{"type":"string","description":"Path to the file"},"start_line":{"type":"integer","description":"1-based first line (default 1)"},"limit":{"type":"integer","description":"Max lines to read (default 2000)"}},"required":["file_path"]}""");
+    tool(out, false, "write", "Write a file, creating parent directories and overwriting any existing content.",
+        """{"type":"object","properties":{"file_path":{"type":"string","description":"Path to the file"},"content":{"type":"string","description":"Full file content"}},"required":["file_path","content"]}""");
+    tool(out, false, "edit", "Replace an exact string in a file. old_string must match exactly once unless replace_all is true.",
+        """{"type":"object","properties":{"file_path":{"type":"string"},"old_string":{"type":"string","description":"Exact text to replace"},"new_string":{"type":"string","description":"Replacement text"},"replace_all":{"type":"boolean","description":"Replace every occurrence"}},"required":["file_path","old_string","new_string"]}""");
+    tool(out, false, "grep", "Search file contents recursively. Returns path:line:text for matches. Skips .git, target, node_modules.",
+        """{"type":"object","properties":{"query":{"type":"string","description":"Text or regex to search for"},"path":{"type":"string","description":"Directory or file (default: working directory)"},"regex":{"type":"boolean","description":"Treat query as a regex (default false)"},"glob":{"type":"string","description":"Only search files matching this glob, e.g. *.rs"}},"required":["query"]}""");
+    tool(out, false, "glob", "Find files by glob pattern (supports *, ?, **). Patterns without '/' match file names.",
+        """{"type":"object","properties":{"pattern":{"type":"string","description":"Glob pattern, e.g. src/**/*.goose"},"path":{"type":"string","description":"Base directory (default: working directory)"}},"required":["pattern"]}""");
+    tool(out, false, "ls", "List a directory. Directories are shown with a trailing '/'.",
+        """{"type":"object","properties":{"path":{"type":"string","description":"Directory (default: working directory)"}}}""");
+    tool(out, false, "todo", "Manage a session todo list. action: add (content), update (id, status: pending|in_progress|completed, optional content), list.",
+        """{"type":"object","properties":{"action":{"type":"string","enum":["add","update","list"]},"content":{"type":"string"},"id":{"type":"integer"},"status":{"type":"string","enum":["pending","in_progress","completed"]}},"required":["action"]}""");
+    out.push(']');
+}
+
+// ---- helpers ----
+
+fn resolve(cfg: const jc::Config&, p: const u8[:], out: u8[>..]&) {
+    if p.len > 0 && p[0] == '/' { out.append(p); return; }
+    if p.len > 0 && p[0] == '~' {
+        var h: u8[>..] = []; ::env("HOME", h); out.append(h); out.append(p[1..]); return;
+    }
+    out.append(cfg.cwd);
+    if p.len == 0 || p == "." { return; }
+    if out.len > 0 && out[out.len - 1] != '/' { out.push('/'); }
+    out.append(p);
+}
+
+fn make_parents(path: const u8[:]) {
+    for i in 1 .. path.len {
+        if path[i] == '/' { ::make_dir(path[..i]); }
+    }
+}
+
+fn truncate(out: u8[>..]&, start: i64) {
+    if out.len - start > MAX_OUT {
+        out.resize(start + MAX_OUT, 0);
+        out.append("\n... (output truncated)");
+    }
+}
+
+fn count_occ(hay: const u8[:], needle: const u8[:]) -> i64 {
+    var n = 0; var pos = 0;
+    loop {
+        let k = find(hay[pos..], needle);
+        if k < 0 { break; }
+        n++; pos += k + needle.len;
+    }
+    return n;
+}
+
+// Glob match with *, ?, ** (** may cross '/').
+recursive fn glob_match(p: const u8[:], s: const u8[:]) -> bool {
+    if p.len == 0 { return s.len == 0; }
+    if p[0] == '*' {
+        if p.len > 1 && p[1] == '*' {
+            var rest = p[2..];
+            if rest.len > 0 && rest[0] == '/' {
+                // "**/" also matches zero directories
+                if glob_match(rest[1..], s) { return true; }
+            }
+            for i in 0 .. s.len + 1 { if glob_match(rest, s[i..]) { return true; } }
+            return false;
+        }
+        for i in 0 .. s.len + 1 {
+            if glob_match(p[1..], s[i..]) { return true; }
+            if i < s.len && s[i] == '/' { return false; }
+        }
+        return false;
+    }
+    if s.len == 0 { return false; }
+    if p[0] == '?' { return s[0] != '/' && glob_match(p[1..], s[1..]); }
+    return p[0] == s[0] && glob_match(p[1..], s[1..]);
+}
+
+fn basename(s: const u8[:]) -> const u8[:] {
+    let k = rfind(s, "/");
+    if k < 0 { return s; }
+    return s[k + 1 ..];
+}
+
+fn skip_dir(name: const u8[:]) -> bool { return name == ".git" || name == "target" || name == "node_modules"; }
+
+// Calls F(full_path, rel_path) for every file under root (iterative walk).
+fn walk_files<F>(root: const u8[:]) {
+    var stack: u8[..1024][>..<] = [];
+    var s0: u8[..1024] = []; s0.append(""); stack.push(s0);
+    while stack.len > 0 {
+        let rel = stack.pop();
+        var dir: u8[>..] = []; dir.append(root);
+        if rel.len > 0 { dir.push('/'); dir.append(rel); }
+        var names: u8[>..] = [];
+        if !::list_dir(dir, names) { continue; }
+        var subs: u8[..1024][>..] = [];
+        each_split(names, '\n') { nm =>
+            if nm.len > 0 {
+                var full: u8[>..] = []; full.append(dir); full.push('/'); full.append(nm);
+                var r: u8[..1024] = [];
+                if rel.len > 0 { r.append(rel); r.push('/'); }
+                if r.len + nm.len <= 1024 {
+                    r.append(nm);
+                    if ::is_dir(full) {
+                        if !skip_dir(nm) { subs.push(r); }
+                    } else {
+                        F(full, r);
+                    }
+                }
+            }
+        };
+        // push in reverse so traversal stays sorted
+        var i = subs.len - 1;
+        while i >= 0 { stack.push(subs[i]); i--; }
+    }
+}
+
+// ---- tools ----
+
+fn t_bash(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
+    let cmd, ok = json::as_string(json::member(root, "command"));
+    if !ok || cmd.len == 0 { out.append("missing 'command'"); return false; }
+    var to, has = json::as_i64(json::member(root, "timeout_ms"));
+    if !has || to <= 0 { to = 120000; }
+    let start = out.len;
+    let code = sys::run(cmd, cfg.cwd, to, out);
+    truncate(out, start);
+    if code == 124 { out.append("\n[timed out after "); format(out, to); out.append(" ms]"); return false; }
+    if code != 0 { out.append("\n[exit code "); format(out, code); out.push(']'); }
+    if out.len == start { out.append("(no output)"); }
+    return true;
+}
+
+fn t_read(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
+    let fp, ok = json::as_string(json::member(root, "file_path"));
+    if !ok { out.append("missing 'file_path'"); return false; }
+    var path: u8[>..] = []; resolve(cfg, fp, path);
+    var data: u8[>..] = [];
+    if !::read_file(path, data) { out.append("cannot read file: "); out.append(path); return false; }
+    var sl, h1 = json::as_i64(json::member(root, "start_line"));
+    if !h1 || sl < 1 { sl = 1; }
+    var lim, h2 = json::as_i64(json::member(root, "limit"));
+    if !h2 || lim <= 0 { lim = 2000; }
+    let start = out.len;
+    var ln = 0; var shown = 0;
+    let body = if data.len > 0 && data[data.len - 1] == '\n' { data[..data.len - 1] } else { data[..] };
+    if data.len > 0 { each_split(body, '\n') { line =>
+        ln++;
+        if ln >= sl && shown < lim {
+            format_int(out, ln, 10, 6, ' '); out.push('\t'); out.append(line); out.push('\n');
+            shown++;
+        }
+    }; }
+    truncate(out, start);
+    if shown == 0 { out.append("(no lines in range; file has "); format(out, ln); out.append(" lines)"); }
+    return true;
+}
+
+fn t_write(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
+    let fp, ok = json::as_string(json::member(root, "file_path"));
+    let content, ok2 = json::as_string(json::member(root, "content"));
+    if !ok || !ok2 { out.append("missing 'file_path' or 'content'"); return false; }
+    var path: u8[>..] = []; resolve(cfg, fp, path);
+    make_parents(path);
+    if !::write_file(path, content) { out.append("cannot write file: "); out.append(path); return false; }
+    out.append("wrote "); format(out, content.len); out.append(" bytes to "); out.append(path);
+    return true;
+}
+
+fn t_edit(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
+    let fp, ok = json::as_string(json::member(root, "file_path"));
+    let olds, ok2 = json::as_string(json::member(root, "old_string"));
+    let news, ok3 = json::as_string(json::member(root, "new_string"));
+    if !ok || !ok2 || !ok3 { out.append("missing 'file_path', 'old_string' or 'new_string'"); return false; }
+    let all, _h = json::as_bool(json::member(root, "replace_all"));
+    if olds.len == 0 { out.append("old_string must not be empty"); return false; }
+    if olds == news { out.append("old_string and new_string are identical"); return false; }
+    var path: u8[>..] = []; resolve(cfg, fp, path);
+    var data: u8[>..] = [];
+    if !::read_file(path, data) { out.append("cannot read file: "); out.append(path); return false; }
+    let n = count_occ(data, olds);
+    if n == 0 { out.append("old_string not found in "); out.append(path); return false; }
+    if n > 1 && !all {
+        out.append("old_string occurs "); format(out, n);
+        out.append(" times; add context to make it unique or set replace_all");
+        return false;
+    }
+    var res: u8[>..] = [];
+    if all { format_replaced(res, data, olds, news); }
+    else {
+        let k = find(data, olds);
+        res.append(data[..k]); res.append(news); res.append(data[k + olds.len ..]);
+    }
+    if !::write_file(path, res) { out.append("cannot write file: "); out.append(path); return false; }
+    out.append("replaced "); format(out, if all { n } else { 1 }); out.append(" occurrence(s) in "); out.append(path);
+    return true;
+}
+
+fn grep_file(full: const u8[:], shown: const u8[:], query: const u8[:], use_re: bool, re: regex::Regex&, out: u8[>..]&, hits: i64&) {
+    var data: u8[>..] = [];
+    if !::read_file(full, data) { return; }
+    let probe = if data.len > 8000 { data[..8000] } else { data[..] };
+    if find(probe, "\x00") >= 0 { return; }   // binary
+    var ln = 0;
+    each_split(data, '\n') { line =>
+        ln++;
+        let m = if use_re { regex::matches(re, line) } else { find(line, query) >= 0 };
+        if m && out.len < MAX_OUT {
+            out.append(shown); out.push(':'); format(out, ln); out.push(':');
+            out.append(if line.len > 300 { line[..300] } else { line[..] }); out.push('\n');
+            hits++;
+        }
+    };
+}
+
+fn t_grep(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
+    let q, ok = json::as_string(json::member(root, "query"));
+    if !ok || q.len == 0 { out.append("missing 'query'"); return false; }
+    let p, _hp = json::as_string(json::member(root, "path"));
+    let use_re, _hr = json::as_bool(json::member(root, "regex"));
+    let g, has_glob = json::as_string(json::member(root, "glob"));
+    var base: u8[>..] = []; resolve(cfg, p, base);
+    var err: u8[>..] = [];
+    let re = regex::compile(if use_re { q } else { "x" }, err);
+    if err.len > 0 { out.append(err); return false; }
+    let start = out.len;
+    var hits = 0;
+    if ::file_exists(base) {
+        grep_file(base, base, q, use_re, re, out, hits);
+    } else if ::is_dir(base) {
+        walk_files(base) { full, rel =>
+            if !has_glob || g.len == 0 || glob_match(g, rel) || glob_match(g, basename(rel)) {
+                grep_file(full, rel, q, use_re, re, out, hits);
+            }
+        };
+    } else { out.append("no such path: "); out.append(base); return false; }
+    truncate(out, start);
+    if hits == 0 { out.append("no matches"); }
+    return true;
+}
+
+fn t_glob(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
+    let pat, ok = json::as_string(json::member(root, "pattern"));
+    if !ok || pat.len == 0 { out.append("missing 'pattern'"); return false; }
+    let p, _hp = json::as_string(json::member(root, "path"));
+    var base: u8[>..] = []; resolve(cfg, p, base);
+    if !::is_dir(base) { out.append("not a directory: "); out.append(base); return false; }
+    let by_name = find(pat, "/") < 0;
+    let start = out.len;
+    var n = 0;
+    walk_files(base) { full, rel =>
+        let m = if by_name { glob_match(pat, basename(rel)) } else { glob_match(pat, rel) };
+        if m && out.len - start < MAX_OUT { out.append(rel); out.push('\n'); n++; }
+    };
+    truncate(out, start);
+    if n == 0 { out.append("no files matched"); }
+    return true;
+}
+
+fn t_ls(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
+    let p, _hp = json::as_string(json::member(root, "path"));
+    var base: u8[>..] = []; resolve(cfg, p, base);
+    var names: u8[>..] = [];
+    if !::list_dir(base, names) { out.append("cannot list directory: "); out.append(base); return false; }
+    let start = out.len;
+    each_split(names, '\n') { nm =>
+        if nm.len > 0 {
+            var full: u8[>..] = []; full.append(base); full.push('/'); full.append(nm);
+            out.append(nm);
+            if ::is_dir(full) { out.push('/'); }
+            out.push('\n');
+        }
+    };
+    truncate(out, start);
+    if out.len == start { out.append("(empty)"); }
+    return true;
+}
+
+fn list_todos(out: u8[>..]&) {
+    if todos.len == 0 { out.append("(no todos)"); return; }
+    for t in todos {
+        let mark = if t.status == "completed" { "[x]" } else if t.status == "in_progress" { "[~]" } else { "[ ]" };
+        out.append(mark); out.push(' '); format(out, t.id); out.append(". "); out.append(t.content); out.push('\n');
+    }
+}
+
+fn t_todo(root: json::Node?, out: u8[>..]&) -> bool {
+    let action, ok = json::as_string(json::member(root, "action"));
+    if !ok { out.append("missing 'action'"); return false; }
+    let content, hc = json::as_string(json::member(root, "content"));
+    let status, hs = json::as_string(json::member(root, "status"));
+    if hs && status != "pending" && status != "in_progress" && status != "completed" {
+        out.append("invalid status: "); out.append(status); return false;
+    }
+    if action == "add" {
+        if !hc || content.len == 0 { out.append("missing 'content'"); return false; }
+        var t = Todo { id: todo_next, status: [], content: [] };
+        todo_next++;
+        t.status.append(if hs { status } else { "pending" });
+        t.content.append(if content.len > 1024 { content[..1024] } else { content[..] });
+        todos.push(t);
+    } else if action == "update" {
+        let id, hi = json::as_i64(json::member(root, "id"));
+        if !hi { out.append("missing 'id'"); return false; }
+        var found = false;
+        for &t in todos {
+            if t.id == id {
+                found = true;
+                if hs { t.status.clear(); t.status.append(status); }
+                if hc && content.len > 0 { t.content.clear(); t.content.append(if content.len > 1024 { content[..1024] } else { content[..] }); }
+            }
+        }
+        if !found { out.append("no todo with id "); format(out, id); return false; }
+    } else if action != "list" {
+        out.append("unknown action: "); out.append(action); return false;
+    }
+    list_todos(out);
+    return true;
+}
 
 // Executes tool `name` with JSON object `input`. Appends output to out.
 // Returns true on success, false if the result is an error (out holds the message).
 fn exec(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>..]&) -> bool {
+    var doc: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let text = if input.len == 0 { "{}" } else { input[..] };
+    let root, err = json::parse(text, doc, decoded);
+    guard root else { out.append("invalid tool input: "); out.append(err); return false; }
+    if name == "bash" { return t_bash(cfg, root, out); }
+    if name == "read" { return t_read(cfg, root, out); }
+    if name == "write" { return t_write(cfg, root, out); }
+    if name == "edit" { return t_edit(cfg, root, out); }
+    if name == "grep" { return t_grep(cfg, root, out); }
+    if name == "glob" { return t_glob(cfg, root, out); }
+    if name == "ls" { return t_ls(cfg, root, out); }
+    if name == "todo" { return t_todo(root, out); }
     out.append("unknown tool: "); out.append(name);
     return false;
 }

@@ -57,7 +57,7 @@ fn main() {
             let act = commands::dispatch(cfg, history, usage, line, p);
             if act == commands::QUIT { break; }
             guard act == commands::SEND || act == commands::SIDE else { continue; }
-        } else { p.append(line); }
+        } else if agent::preprocess(cfg, line, p) == 1 { continue; }
         history.push(user_msg(p));
         agent::run_turn(cfg, history, usage);
         session::save(cfg, history);

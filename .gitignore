@@ -6,3 +6,4 @@ tests/session_cli_test
 tests/provider_test
 /jgoose
 tests/commands_test
+tests/agent_features_test

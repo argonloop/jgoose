@@ -1,6 +1,7 @@
 // LLM providers. OWNER: providers lane. Keep signatures stable.
 namespace provider;
 import std;
+import json;
 import src.types;
 import src.sys;
 import src.ui;
@@ -10,6 +11,370 @@ import src.ui;
 // tools_json: the Anthropic-style tool array from tools::schema_json.
 // Returns false with err filled on failure (history untouched).
 fn complete(cfg: const jc::Config&, system: const u8[:], tools_json: const u8[:], history: jc::Msg[>..]&, usage: jc::Usage&, err: u8[>..]&) -> bool {
-    err.append("provider::complete not implemented");
-    return false;
+    let anthropic = cfg.provider == "anthropic";
+    var url: u8[>..] = [];
+    var base: u8[>..] = [];
+    base.append(cfg.base_url);
+    if base.len == 0 { base.append(if anthropic { "https://api.anthropic.com" } else { "https://api.openai.com/v1" }); }
+    while base.len > 0 && base[base.len - 1] == '/' { base.pop(); }
+    url.append(base);
+    var headers: u8[>..] = [];
+    headers.append("Content-Type: application/json\nAccept: text/event-stream\n");
+    var body: u8[>..] = [];
+    if anthropic {
+        url.append("/v1/messages");
+        format(headers, "x-api-key: ", cfg.api_key, "\nanthropic-version: 2023-06-01\n");
+        anthropic_body(cfg, system, tools_json, history, body);
+    } else {
+        url.append("/chat/completions");
+        format(headers, "Authorization: Bearer ", cfg.api_key, "\n");
+        var terr: u8[>..] = [];
+        guard openai_body(cfg, system, tools_json, history, body, terr) else { err.append(terr); return false; }
+    }
+    if cfg.verbose { ui::info(str("[provider] POST ", url, " (", body.len, " bytes)")); }
+
+    let h = sys::stream_open(url, headers, body);
+    guard h >= 0 else { err.append("provider: no free stream slot"); return false; }
+
+    var p = Parser { kind: -1, index: -1, in_tok: 0, out_tok: 0, failed: false };
+    var cur_id: u8[>..] = [];
+    var cur_name: u8[>..] = [];
+    var cur_text: u8[>..] = [];
+    var blocks: jc::Block[>..] = [];
+    var perr: u8[>..] = [];
+    var pending: u8[>..] = [];
+    var raw: u8[>..] = [];       // whole body, kept for error reporting
+    var rc: i32 = 1;
+    while rc == 1 {
+        var chunk: u8[>..] = [];
+        rc = sys::stream_poll(h, 200, chunk);
+        guard rc >= 0 else { sys::stream_close(h); format(err, "provider: transport error: ", chunk); return false; }
+        let status = sys::stream_status(h);
+        if raw.len < 65536 { raw.append(chunk); }
+        if status >= 300 { continue; }
+        pending.append(chunk);
+        // Process every complete line.
+        var start: i64 = 0;
+        var i: i64 = 0;
+        while i < pending.len {
+            if pending[i] == '\n' {
+                var line = pending[start..i];
+                if line.len > 0 && line[line.len - 1] == '\r' { line = line[..line.len - 1]; }
+                if starts_with(line, "data:") {
+                    let data = trim(line[5..]);
+                    if data.len > 0 && data != "[DONE]" {
+                        if anthropic { anthropic_event(data, p, cur_id, cur_name, cur_text, blocks, perr); }
+                        else { openai_event(data, p, cur_id, cur_name, cur_text, blocks, perr); }
+                    }
+                }
+                start = i + 1;
+            }
+            i++;
+        }
+        if start > 0 {
+            var rest: u8[>..] = [];
+            rest.append(pending[start..]);
+            pending.clear();
+            pending.append(rest);
+        }
+    }
+    let status = sys::stream_status(h);
+    sys::stream_close(h);
+    guard status >= 200 && status < 300 else { format(err, "provider: HTTP ", status, ": ", raw); return false; }
+    guard !p.failed else { format(err, "provider: stream error: ", perr); return false; }
+    flush(p, cur_id, cur_name, cur_text, blocks);
+    usage.input_tokens += p.in_tok;
+    usage.output_tokens += p.out_tok;
+    history.push(jc::Msg { role: jc::ASSISTANT, blocks: copy(blocks) });
+    return true;
+}
+
+struct Parser { kind: i64, index: i64, in_tok: i64, out_tok: i64, failed: bool }
+
+// Finishes the block being accumulated, if any.
+fn flush(p: Parser&, id: u8[>..]&, name: u8[>..]&, text: u8[>..]&, blocks: jc::Block[>..]&) {
+    if p.kind == jc::TOOL_USE && text.len == 0 { text.append("{}"); }
+    if p.kind >= 0 && (p.kind == jc::TOOL_USE || text.len > 0) {
+        blocks.push(jc::Block { kind: p.kind as u8, is_error: false, id: copy(id), name: copy(name), text: copy(text) });
+    }
+    p.kind = -1;
+    id.clear(); name.clear(); text.clear();
+}
+
+fn begin(p: Parser&, kind: u8, id: u8[>..]&, name: u8[>..]&, text: u8[>..]&, blocks: jc::Block[>..]&) {
+    if p.kind != kind || kind == jc::TOOL_USE { flush(p, id, name, text, blocks); }
+    p.kind = kind;
+}
+
+// ---------- Anthropic ----------
+
+fn anthropic_body(cfg: const jc::Config&, system: const u8[:], tools_json: const u8[:], history: jc::Msg[>..]&, out: u8[>..]&) {
+    out.push('{');
+    json::format_key(out, "model"); json::format_string(out, cfg.model);
+    out.push(','); json::format_key(out, "max_tokens"); json::format_int(out, if cfg.max_tokens > 0 { cfg.max_tokens } else { 8192 });
+    out.append(",\"stream\":true");
+    if system.len > 0 { out.push(','); json::format_key(out, "system"); json::format_string(out, system); }
+    if trim(tools_json).len > 2 { out.append(",\"tools\":"); out.append(tools_json); }
+    out.append(",\"messages\":[");
+    var first_msg = true;
+    for m in history {
+        var n = 0;
+        for b in m.blocks { if b.kind == jc::TOOL_USE || b.kind == jc::TOOL_RESULT || (b.kind == jc::TEXT && b.text.len > 0) { n++; } }
+        guard n > 0;
+        if !first_msg { out.push(','); }
+        first_msg = false;
+        out.append("{\"role\":");
+        json::format_string(out, if m.role == jc::ASSISTANT { "assistant" } else { "user" });
+        out.append(",\"content\":[");
+        var first = true;
+        for b in m.blocks {
+            if b.kind == jc::TEXT && b.text.len > 0 {
+                if !first { out.push(','); } first = false;
+                out.append("{\"type\":\"text\",\"text\":"); json::format_string(out, b.text); out.push('}');
+            } else if b.kind == jc::TOOL_USE {
+                if !first { out.push(','); } first = false;
+                out.append("{\"type\":\"tool_use\",\"id\":"); json::format_string(out, b.id);
+                out.append(",\"name\":"); json::format_string(out, b.name);
+                out.append(",\"input\":"); out.append(if valid_object(b.text) { b.text[..] } else { "{}" }); out.push('}');
+            } else if b.kind == jc::TOOL_RESULT {
+                if !first { out.push(','); } first = false;
+                out.append("{\"type\":\"tool_result\",\"tool_use_id\":"); json::format_string(out, b.id);
+                out.append(",\"content\":"); json::format_string(out, if b.text.len > 0 { b.text[..] } else { "(no output)" });
+                if b.is_error { out.append(",\"is_error\":true"); }
+                out.push('}');
+            }
+        }
+        out.append("]}");
+    }
+    out.append("]}");
+}
+
+fn valid_object(s: const u8[:]) -> bool {
+    var doc: json::Node[>..] = [];
+    var dec: u8[>..] = [];
+    let root, e = json::parse(s, doc, dec);
+    guard root else { return false; }
+    return trim(s).len > 0 && trim(s)[0] == '{';
+}
+
+fn anthropic_event(data: const u8[:], p: Parser&, id: u8[>..]&, name: u8[>..]&, text: u8[>..]&, blocks: jc::Block[>..]&, perr: u8[>..]&) {
+    var doc: json::Node[>..] = [];
+    var dec: u8[>..] = [];
+    let root, e = json::parse(data, doc, dec);
+    guard root else { return; }
+    let t, _ = json::as_string(json::member(root, "type"));
+    if t == "message_start" {
+        let u = json::member(json::member(root, "message"), "usage");
+        let a, _ = json::as_i64(json::member(u, "input_tokens"));
+        let c, _ = json::as_i64(json::member(u, "cache_read_input_tokens"));
+        let w, _ = json::as_i64(json::member(u, "cache_creation_input_tokens"));
+        p.in_tok += a + c + w;
+    } else if t == "content_block_start" {
+        let cb = json::member(root, "content_block");
+        let ct, _ = json::as_string(json::member(cb, "type"));
+        if ct == "tool_use" {
+            begin(p, jc::TOOL_USE, id, name, text, blocks);
+            let i, _ = json::as_string(json::member(cb, "id"));
+            let nm, _ = json::as_string(json::member(cb, "name"));
+            id.append(i); name.append(nm);
+        } else if ct == "thinking" {
+            begin(p, jc::THINKING, id, name, text, blocks);
+        } else if ct == "text" {
+            begin(p, jc::TEXT, id, name, text, blocks);
+        } else {
+            flush(p, id, name, text, blocks);
+        }
+    } else if t == "content_block_delta" {
+        let d = json::member(root, "delta");
+        let dt, _ = json::as_string(json::member(d, "type"));
+        if dt == "text_delta" {
+            if p.kind != jc::TEXT { begin(p, jc::TEXT, id, name, text, blocks); }
+            let s, _ = json::as_string(json::member(d, "text"));
+            text.append(s); ui::stream_text(s);
+        } else if dt == "input_json_delta" {
+            let s, _ = json::as_string(json::member(d, "partial_json"));
+            text.append(s);
+        } else if dt == "thinking_delta" {
+            let s, _ = json::as_string(json::member(d, "thinking"));
+            text.append(s); ui::stream_thinking(s);
+        }
+    } else if t == "content_block_stop" {
+        flush(p, id, name, text, blocks);
+    } else if t == "message_delta" {
+        let o, _ = json::as_i64(json::member(json::member(root, "usage"), "output_tokens"));
+        p.out_tok += o;
+    } else if t == "error" {
+        p.failed = true;
+        perr.append(data);
+    }
+}
+
+// ---------- OpenAI-compatible ----------
+
+fn openai_body(cfg: const jc::Config&, system: const u8[:], tools_json: const u8[:], history: jc::Msg[>..]&, out: u8[>..]&, err: u8[>..]&) -> bool {
+    out.push('{');
+    json::format_key(out, "model"); json::format_string(out, cfg.model);
+    if cfg.max_tokens > 0 { out.push(','); json::format_key(out, "max_tokens"); json::format_int(out, cfg.max_tokens); }
+    out.append(",\"stream\":true,\"stream_options\":{\"include_usage\":true}");
+    if trim(tools_json).len > 2 {
+        out.append(",\"tools\":");
+        guard openai_tools(tools_json, out, err) else { return false; }
+    }
+    out.append(",\"messages\":[");
+    var first_msg = true;
+    if system.len > 0 {
+        out.append("{\"role\":\"system\",\"content\":"); json::format_string(out, system); out.push('}');
+        first_msg = false;
+    }
+    for m in history {
+        if m.role == jc::ASSISTANT {
+            var txt: u8[>..] = [];
+            var ncalls = 0;
+            for b in m.blocks { if b.kind == jc::TEXT { txt.append(b.text); } else if b.kind == jc::TOOL_USE { ncalls++; } }
+            guard txt.len > 0 || ncalls > 0;
+            if !first_msg { out.push(','); } first_msg = false;
+            out.append("{\"role\":\"assistant\",\"content\":");
+            if txt.len > 0 { json::format_string(out, txt); } else { out.append("null"); }
+            if ncalls > 0 {
+                out.append(",\"tool_calls\":[");
+                var first = true;
+                for b in m.blocks {
+                    guard b.kind == jc::TOOL_USE;
+                    if !first { out.push(','); } first = false;
+                    out.append("{\"id\":"); json::format_string(out, b.id);
+                    out.append(",\"type\":\"function\",\"function\":{\"name\":"); json::format_string(out, b.name);
+                    out.append(",\"arguments\":"); json::format_string(out, if b.text.len > 0 { b.text[..] } else { "{}" });
+                    out.append("}}");
+                }
+                out.push(']');
+            }
+            out.push('}');
+        } else {
+            // tool results become role:tool messages; text becomes one user message after them.
+            for b in m.blocks {
+                guard b.kind == jc::TOOL_RESULT;
+                if !first_msg { out.push(','); } first_msg = false;
+                out.append("{\"role\":\"tool\",\"tool_call_id\":"); json::format_string(out, b.id);
+                out.append(",\"content\":");
+                var c: u8[>..] = [];
+                if b.is_error { c.append("Error: "); }
+                c.append(b.text);
+                if c.len == 0 { c.append("(no output)"); }
+                json::format_string(out, c);
+                out.push('}');
+            }
+            var txt: u8[>..] = [];
+            for b in m.blocks { if b.kind == jc::TEXT { txt.append(b.text); } }
+            if txt.len > 0 {
+                if !first_msg { out.push(','); } first_msg = false;
+                out.append("{\"role\":\"user\",\"content\":"); json::format_string(out, txt); out.push('}');
+            }
+        }
+    }
+    out.append("]}");
+    return true;
+}
+
+// Anthropic [{name, description, input_schema}] -> OpenAI [{type:function, function:{name, description, parameters}}].
+fn openai_tools(tools_json: const u8[:], out: u8[>..]&, err: u8[>..]&) -> bool {
+    var r = json::reader(tools_json);
+    var scratch: u8[>..] = [];
+    out.push('[');
+    var first = true;
+    json::each_element(r) {
+        if !first { out.push(','); } first = false;
+        out.append("{\"type\":\"function\",\"function\":{");
+        var fm = true;
+        json::each_member(r) { key =>
+            if key == "name" || key == "description" {
+                if !fm { out.push(','); } fm = false;
+                json::format_key(out, key);
+                scratch.clear();
+                json::format_string(out, json::read_string(r, scratch));
+            } else if key == "input_schema" {
+                if !fm { out.push(','); } fm = false;
+                out.append("\"parameters\":");
+                let s = r.pos;
+                json::skip(r);
+                out.append(r.text[s..r.pos]);
+            } else {
+                json::skip(r);
+            }
+        };
+        out.append("}}");
+    };
+    out.push(']');
+    guard json::finish(r) else { format(err, "provider: bad tools json: ", json::message(r)); return false; }
+    return true;
+}
+
+fn openai_event(data: const u8[:], p: Parser&, id: u8[>..]&, name: u8[>..]&, text: u8[>..]&, blocks: jc::Block[>..]&, perr: u8[>..]&) {
+    var doc: json::Node[>..] = [];
+    var dec: u8[>..] = [];
+    var buf: u8[>..] = []; buf.append(data);
+    let root, e = json::parse(buf, doc, dec);
+    guard root else { return; }
+    let er = json::member(root, "error");
+    if er { p.failed = true; perr.append(data); return; }
+    let u = json::member(root, "usage");
+    if u {
+        let a, _ = json::as_i64(json::member(u, "prompt_tokens"));
+        let o, _ = json::as_i64(json::member(u, "completion_tokens"));
+        p.in_tok += a; p.out_tok += o;
+    }
+    let choices = json::member(root, "choices");
+    guard choices else { return; }
+    let d = json::member(choices.first, "delta");
+    {
+        var rs: u8[>..] = [];
+        let r1, _ = json::as_string(json::member(d, "reasoning_content")); rs.append(r1);
+        if rs.len == 0 { let r2, _ = json::as_string(json::member(d, "reasoning")); rs.append(r2); }
+        if rs.len > 0 {
+            if p.kind != jc::THINKING { begin(p, jc::THINKING, id, name, text, blocks); }
+            text.append(rs); ui::stream_thinking(rs);
+        }
+        var cs: u8[>..] = [];
+        let c, _ = json::as_string(json::member(d, "content")); cs.append(c);
+        if cs.len > 0 {
+            if p.kind != jc::TEXT { begin(p, jc::TEXT, id, name, text, blocks); }
+            text.append(cs); ui::stream_text(cs);
+        }
+        let tcs = json::member(d, "tool_calls");
+        if tcs {
+            var k: i64 = 0;
+            loop {
+                let tc = nth(tcs, k);
+                guard tc else { break; }
+                k++;
+                let idx, has_idx = json::as_i64(json::member(tc, "index"));
+                var tidb: u8[>..] = [];
+                let tid0, has_id = json::as_string(json::member(tc, "id")); tidb.append(tid0);
+                let tid = tidb[..];
+                let f = json::member(tc, "function");
+                let new_call = p.kind != jc::TOOL_USE || (has_idx && idx != p.index) || (!has_idx && has_id && tid.len > 0 && tid != id);
+                if new_call {
+                    begin(p, jc::TOOL_USE, id, name, text, blocks);
+                    p.index = if has_idx { idx } else { -1 };
+                }
+                if has_id && id.len == 0 { id.append(tid); }
+                let nm, has_nm = json::as_string(json::member(f, "name"));
+                let args, has_args = json::as_string(json::member(f, "arguments"));
+                if has_nm { name.append(nm); }
+                if has_args { text.append(args); }
+            }
+        }
+    }
+}
+
+// The k-th child of an array or object node, or null.
+fn nth(n: json::Node?, k: i64) -> json::Node? {
+    guard n else { return null; }
+    var i: i64 = 0;
+    var c = n.first;
+    while c {
+        if i == k { return c; }
+        i++;
+        c .= c.next;
+    }
+    return null;
 }

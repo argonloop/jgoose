@@ -9,6 +9,10 @@ import src.ui;
 import src.sys;
 import src.agent_memory;
 import src.config;
+import src.undo;
+import src.hooks;
+import src.mcp;
+import src.agent_compact;
 
 // Tools allowed for the rest of the session ("Yes, and don't ask again"), one name per line.
 var allowed: u8[>..] = [];
@@ -37,7 +41,9 @@ fn allow(name: const u8[:]) { if !is_allowed(name) { allowed.append(name); allow
 fn allowed_list(out: u8[>..]&) { out.append(allowed); }
 fn reset_allowed() { allowed.clear(); }
 
-fn mutating(name: const u8[:]) -> bool { return name == "bash" || name == "write" || name == "edit" || name == "multiedit"; }
+fn mutating(name: const u8[:]) -> bool {
+    return name == "bash" || name == "write" || name == "edit" || name == "multiedit" || name == "subagent" || mcp::owns(name);
+}
 fn is_edit(name: const u8[:]) -> bool { return name == "write" || name == "edit" || name == "multiedit"; }
 
 let GATE_RUN: i32 = 0;      // go ahead
@@ -47,7 +53,7 @@ let GATE_DENY: i32 = 2;     // user said no: error result, turn ends
 // Permission check for one tool call. May ask the user via ui::choose. On refuse/deny, out holds the message.
 fn gate(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>..]&) -> i32 {
     guard mutating(name) else { return GATE_RUN; }
-    if cfg.mode == jc::MODE_PLAN {
+    if cfg.mode == jc::MODE_PLAN && !mcp::owns(name) {
         out.append(str("refused: jgoose is in plan mode (read-only), so '", name, "' is not allowed. Research with read-only tools and present a plan instead; the user will switch modes to implement it."));
         return GATE_REFUSE;
     }
@@ -67,7 +73,11 @@ fn exec_tool(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out:
     let g = gate(cfg, name, input, out);
     if g == GATE_DENY { denied = true; return false; }
     if g == GATE_REFUSE { return false; }
-    return tools::exec(cfg, name, input, out);
+    var reason: u8[>..] = [];
+    if !hooks::pre_tool(cfg, name, input, reason) { out.append(reason); return false; }
+    let ok = tools::exec(cfg, name, input, out);
+    hooks::post_tool(cfg, name, input, out, ok);
+    return ok;
 }
 
 // Moves pending '!cmd' output into the last user message as an extra text block.
@@ -121,6 +131,10 @@ fn preprocess(cfg: const jc::Config&, line: const u8[:], out_prompt: u8[>..]&) -
 
 // Runs model turns until the assistant stops calling tools. Returns false on provider error.
 fn run_turn(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) -> bool {
+    var label: u8[>..] = [];
+    var li = 0;
+    for m in history { li++; guard li == history.len && m.role == jc::USER; for b in m.blocks { if b.kind == jc::TEXT && label.len == 0 { label.append(b.text); } } }
+    undo::begin_turn(cfg, label);
     flush_note(history);
     var system: u8[>..] = []; system_prompt(cfg, system);
     var schema: u8[>..] = []; tools::schema_json(schema);
@@ -128,6 +142,7 @@ fn run_turn(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) -
     loop {
         steps++;
         guard steps <= 100 else { ui::error("agent: step limit reached"); return false; }
+        maybe_compact(cfg, history, usage);
         var err: u8[>..] = [];
         guard provider::complete(cfg, system, schema, history, usage, err) else { ui::error(err); return false; }
         var results: jc::Block[>..] = [];

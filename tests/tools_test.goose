@@ -17,7 +17,7 @@ fn run(cfg: const jc::Config&, name: const u8[:], input: const u8[:], want_ok: b
 }
 
 fn main() {
-    var cfg = jc::Config { provider: [], model: [], api_key: [], base_url: [], max_tokens: 0, cwd: [], home: [], session_id: [], auto_approve: true, verbose: false };
+    var cfg = jc::Config { provider: [], model: [], api_key: [], base_url: [], max_tokens: 0, cwd: [], home: [], session_id: [], auto_approve: true, mode: jc::MODE_NORMAL, verbose: false };
     var cwd: u8[>..] = []; sys::getcwd(cwd);
     var dir: u8[>..] = []; dir.append(cwd); dir.append("/tests/tmp_tools");
     var rm: u8[>..] = []; sys::run(str("rm -rf ", dir, " && mkdir -p ", dir), "", 5000, rm);
@@ -32,7 +32,7 @@ fn main() {
     run(cfg, "bash", """{"command":"exit 3"}""", true, "[exit code 3]");
     run(cfg, "bash", """{"command":"sleep 2","timeout_ms":200}""", false, "timed out");
     run(cfg, "bash", """{"command":"yes | head -c 100000"}""", true, "output truncated");
-    run(cfg, "write", """{"file_path":"a/b/c.txt","content":"one\ntwo\nthree\ntwo\n"}""", true, "wrote 18 bytes");
+    run(cfg, "write", """{"file_path":"a/b/c.txt","content":"one\ntwo\nthree\ntwo\n"}""", true, "created 18 bytes");
     run(cfg, "read", """{"file_path":"a/b/c.txt"}""", true, "     3\tthree");
     run(cfg, "read", """{"file_path":"a/b/c.txt","start_line":2,"limit":1}""", true, "     2\ttwo");
     run(cfg, "read", """{"file_path":"nope.txt"}""", false, "cannot read");
@@ -41,8 +41,8 @@ fn main() {
     run(cfg, "edit", """{"file_path":"a/b/c.txt","old_string":"two","new_string":"2","replace_all":true}""", true, "replaced 2");
     run(cfg, "edit", """{"file_path":"a/b/c.txt","old_string":"zzz","new_string":"y"}""", false, "not found");
     run(cfg, "read", """{"file_path":"a/b/c.txt"}""", true, "     2\t2");
-    run(cfg, "write", """{"file_path":"src/main.rs","content":"fn main() {\n    println!(\"hi\");\n}\n"}""", true, "wrote");
-    run(cfg, "write", """{"file_path":"node_modules/x.rs","content":"fn main() {}\n"}""", true, "wrote");
+    run(cfg, "write", """{"file_path":"src/main.rs","content":"fn main() {\n    println!(\"hi\");\n}\n"}""", true, "created");
+    run(cfg, "write", """{"file_path":"node_modules/x.rs","content":"fn main() {}\n"}""", true, "created");
     run(cfg, "grep", """{"query":"main"}""", true, "src/main.rs:1:fn main() {");
     run(cfg, "grep", """{"query":"print\\w+!","regex":true}""", true, "src/main.rs:2:");
     run(cfg, "grep", """{"query":"two","glob":"*.rs"}""", true, "no matches");

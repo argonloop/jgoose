@@ -7,6 +7,10 @@ import regex;
 import src.types;
 import src.sys;
 import src.diff;
+import src.undo;
+import src.mcp;
+import src.subagent;
+import src.tools_websearch;
 
 let MAX_OUT: i64 = 30000;
 
@@ -36,6 +40,8 @@ fn schema_json(out: u8[>..]&) {
         """{"type":"object","properties":{"file_path":{"type":"string"},"edits":{"type":"array","items":{"type":"object","properties":{"old_string":{"type":"string"},"new_string":{"type":"string"},"replace_all":{"type":"boolean"}},"required":["old_string","new_string"]}}},"required":["file_path","edits"]}""");
     tool(out, false, "webfetch", "Fetch a URL (HTTP GET) and return its text content with HTML tags, scripts and styles stripped (capped at 50KB).",
         """{"type":"object","properties":{"url":{"type":"string","description":"http(s) URL"}},"required":["url"]}""");
+    tool(out, false, "websearch", "Search the web (DuckDuckGo). Returns numbered results with title, URL and snippet.",
+        """{"type":"object","properties":{"query":{"type":"string","description":"Search query"},"max_results":{"type":"integer","description":"Max results (default 8, max 20)"}},"required":["query"]}""");
     tool(out, false, "grep", "Search file contents recursively. Returns path:line:text for matches. Skips .git, target, node_modules.",
         """{"type":"object","properties":{"query":{"type":"string","description":"Text or regex to search for"},"path":{"type":"string","description":"Directory or file (default: working directory)"},"regex":{"type":"boolean","description":"Treat query as a regex (default false)"},"glob":{"type":"string","description":"Only search files matching this glob, e.g. *.rs"}},"required":["query"]}""");
     tool(out, false, "glob", "Find files by glob pattern (supports *, ?, **). Patterns without '/' match file names.",
@@ -44,6 +50,8 @@ fn schema_json(out: u8[>..]&) {
         """{"type":"object","properties":{"path":{"type":"string","description":"Directory (default: working directory)"}}}""");
     tool(out, false, "todo", "Manage a session todo list. action: add (content), update (id, status: pending|in_progress|completed, optional content), list.",
         """{"type":"object","properties":{"action":{"type":"string","enum":["add","update","list"]},"content":{"type":"string"},"id":{"type":"integer"},"status":{"type":"string","enum":["pending","in_progress","completed"]}},"required":["action"]}""");
+    mcp::schema_json(out);
+    subagent::schema_json(out);
     out.push(']');
 }
 
@@ -194,6 +202,7 @@ fn t_write(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
     if !ok || !ok2 { out.append("missing 'file_path' or 'content'"); return false; }
     var path: u8[>..] = []; resolve(cfg, fp, path);
     make_parents(path);
+    undo::snapshot(cfg, path);
     var old: u8[>..] = [];
     let existed = ::read_file(path, old);
     if !::write_file(path, content) { out.append("cannot write file: "); out.append(path); return false; }
@@ -227,6 +236,7 @@ fn t_edit(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
         let k = find(data, olds);
         res.append(data[..k]); res.append(news); res.append(data[k + olds.len ..]);
     }
+    undo::snapshot(cfg, path);
     if !::write_file(path, res) { out.append("cannot write file: "); out.append(path); return false; }
     out.append("replaced "); format(out, if all { n } else { 1 }); out.append(" occurrence(s) in "); out.append(path);
     var d: u8[>..] = []; diff::unified(data, res, 3, d);
@@ -392,6 +402,7 @@ fn t_multiedit(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool
     };
     if failed { out.append("edit "); format(out, n); out.append(" failed: "); out.append(err); out.append(" (no changes written to "); out.append(path); out.push(')'); return false; }
     if n == 0 { out.append("missing or empty 'edits'"); return false; }
+    undo::snapshot(cfg, path);
     if !::write_file(path, buf) { out.append("cannot write file: "); out.append(path); return false; }
     out.append("applied "); format(out, n); out.append(" edit(s) to "); out.append(path);
     var d: u8[>..] = []; diff::unified(data, buf, 3, d);
@@ -491,6 +502,8 @@ fn todo_lines(out: u8[>..]&) {
 // Executes tool `name` with JSON object `input`. Appends output to out.
 // Returns true on success, false if the result is an error (out holds the message).
 fn exec(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>..]&) -> bool {
+    if mcp::owns(name) { return mcp::exec(cfg, name, input, out); }
+    if name == "subagent" { return subagent::exec(cfg, input, out); }
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
     let text = if input.len == 0 { "{}" } else { input[..] };
@@ -502,6 +515,7 @@ fn exec(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>
     if name == "edit" { return t_edit(cfg, root, out); }
     if name == "multiedit" { return t_multiedit(cfg, root, out); }
     if name == "webfetch" { return t_webfetch(root, out); }
+    if name == "websearch" { return websearch::run(root, out); }
     if name == "grep" { return t_grep(cfg, root, out); }
     if name == "glob" { return t_glob(cfg, root, out); }
     if name == "ls" { return t_ls(cfg, root, out); }

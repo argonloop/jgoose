@@ -1,23 +1,29 @@
-// TUI state and rendering: transcript, composer, header, popup, key decoding.
+// TUI state and rendering: transcript, composer box, footer, popups, pickers, key decoding.
 // OWNER: tui-window lane. Imported by ui (routing) and tui (event loop); imports neither.
 namespace tv;
 import std;
 import os;
 import src.sys;
+import src.markdown;
+import src.diff;
+import src.tui_files;
 
 // Transcript segment kinds.
 let K_USER: u8 = 1; let K_TEXT: u8 = 2; let K_THINK: u8 = 3;
 let K_RUN: u8 = 4; let K_OK: u8 = 5; let K_FAIL: u8 = 6; let K_PREV: u8 = 7;
-let K_INFO: u8 = 8; let K_ERR: u8 = 9;
+let K_INFO: u8 = 8; let K_ERR: u8 = 9; let K_BANNER: u8 = 10;
 
 // Keys above the byte range.
 let KEY_NONE: i32 = -1; let KEY_EOF: i32 = -2;
 let KEY_UP: i32 = 1000; let KEY_DOWN: i32 = 1001; let KEY_LEFT: i32 = 1002; let KEY_RIGHT: i32 = 1003;
 let KEY_HOME: i32 = 1004; let KEY_END: i32 = 1005; let KEY_DEL: i32 = 1006;
 let KEY_PGUP: i32 = 1007; let KEY_PGDN: i32 = 1008; let KEY_ESC: i32 = 1009; let KEY_ALT_ENTER: i32 = 1010;
-let KEY_SHIFT_TAB: i32 = 1011;
+let KEY_SHIFT_TAB: i32 = 1011; let KEY_PASTED: i32 = 1012;
 
 let RESET = "\x1b[0m";
+let PLACEHOLDER = "Ask jgoose anything · / commands · @ files · ! shell · # memory";
+let VERBS = ["Thinking", "Honking", "Waddling", "Preening", "Pondering", "Flapping", "Foraging", "Migrating",
+             "Gliding", "Paddling", "Noodling", "Hatching"];
 
 var active: bool = false;
 var busy: bool = false;
@@ -28,23 +34,59 @@ var last_kind: u8 = 0;
 var scroll: i64 = 0;      // visual lines scrolled up from the bottom
 var inp: u8[>..];         // composer text
 var cur: i64 = 0;         // byte cursor in inp
-var hdr: u8[>..];         // header text
+var hdr: u8[>..];         // header text (kept for callers; the banner replaces the old bar)
 var cmds: u8[>..];        // "name\tdesc\n" lines for autocomplete
 var pop_sel: i64 = 0;
 var last_draw: f64 = 0.0;
 var spin: i64 = 0;
-var note: u8[>..];         // one-shot hint override
+var note: u8[>..];        // one-shot hint override
 var vl: u8[>..];          // rendered visual lines
 var vo: i64[>..];         // start offset of each visual line in vl
 
+// status shown in the footer / spinner
+var mode: u8 = 0;         // jc::MODE_* mirror (0 normal, 1 accept edits, 2 plan)
+var ctx_tokens: i64 = 0;  // estimated context size
+var tok_in: i64 = 0;      // usage at turn start
+var tok_out: i64 = 0;
+var turn_t0: f64 = 0.0;
+var stream_bytes: i64 = 0;
+var todo: u8[>..];        // tools::list_todos output, shown as a pinned strip
+var files_root: u8[>..];  // cwd for @file completion
+
+// bracketed paste
+var paste_at: i64 = 0;
+var pastes: u8[>..];      // collapsed pastes, each followed by 0x00
+var npastes: i64 = 0;
+
+// modal picker (ui::choose, /resume, Ctrl+R)
+var pk_on: bool = false;
+var pk_title: u8[>..];
+var pk_items: u8[>..];
+var pk_sep: u8 = '\n';
+var pk_filter: bool = false;
+var pk_q: u8[>..];
+var pk_sel: i64 = 0;
+
 fn is_cont(c: u8) -> bool { return (c & 0xC0) == 0x80; }
 fn cols(s: const u8[:]) -> i64 { var n = 0; for c in s { if !is_cont(c) { n++; } } return n; }
+// Columns, skipping ANSI CSI sequences.
+fn vcols(s: const u8[:]) -> i64 {
+    var n = 0; var i = 0;
+    while i < s.len {
+        if s[i] == 27 { i++; if i < s.len && s[i] == '[' { i++; while i < s.len && !(s[i] >= '@' && s[i] <= '~') { i++; } } i++; continue; }
+        if !is_cont(s[i]) { n++; }
+        i++;
+    }
+    return n;
+}
 
 // Append s cut to at most n columns.
 fn trunc(out: u8[>..]&, s: const u8[:], n: i64) {
     var k = 0;
     for c in s { if !is_cont(c) { guard k < n else { break; } k++; } out.push(c); }
 }
+fn spaces(out: u8[>..]&, n: i64) { var k = n; while k > 0 { out.push(' '); k--; } }
+fn rep(out: u8[>..]&, s: const u8[:], n: i64) { var k = n; while k > 0 { out.append(s); k--; } }
 
 fn set_header(s: const u8[:]) { hdr.clear(); hdr.append(s); }
 fn set_cmds(s: const u8[:]) { cmds.clear(); cmds.append(s); }
@@ -53,14 +95,20 @@ fn set_cmds(s: const u8[:]) { cmds.clear(); cmds.append(s); }
 
 fn clean_push(c: u8) {
     if c == '\t' { tr.append("    "); }
-    else if c == '\n' || c >= 32 || c >= 128 { if c != 127 { tr.push(c); } }
+    else if c == '\n' || c == 0x1f || c >= 32 { if c != 127 { tr.push(c); } }
 }
 fn add(kind: u8, text: const u8[:]) {
     tr.push(1); tr.push(kind); last_kind = kind;
     for c in text { clean_push(c); }
 }
+// Like add, but keeps ANSI escapes (trusted text such as the banner).
+fn add_raw(kind: u8, text: const u8[:]) {
+    tr.push(1); tr.push(kind); last_kind = kind;
+    for c in text { if c != 1 { tr.push(c); } }
+}
 fn append(kind: u8, text: const u8[:]) {
     if last_kind != kind { tr.push(1); tr.push(kind); last_kind = kind; }
+    if busy { stream_bytes += text.len; }
     for c in text { clean_push(c); }
 }
 fn clear_transcript() { tr.clear(); last_kind = 0; scroll = 0; full_clear = true; }
@@ -79,12 +127,18 @@ fn is_tool(k: u8) -> bool { return k == K_RUN || k == K_OK || k == K_FAIL || k =
 fn emit(prefix: const u8[:], style: const u8[:], body: const u8[:]) {
     vo.push(vl.len); vl.append(prefix); vl.append(style); vl.append(body); vl.append(RESET);
 }
+// A full-width shaded row.
+fn emit_shaded(prefix: const u8[:], style: const u8[:], body: const u8[:], width: i64) {
+    let bg = "\x1b[48;5;236m";
+    vo.push(vl.len); vl.append(bg); vl.append(prefix); vl.append(bg); vl.append(style); vl.append(body);
+    spaces(vl, width - 2 - cols(body)); vl.append(RESET);
+}
 
 // Word-wraps one logical line into visual lines of `width` columns after a 2-column prefix.
-fn wrap_line(ln: const u8[:], width: i64, p1: const u8[:], p2: const u8[:], style: const u8[:], first: bool) {
-    let avail = max(width - 2, 10);
+fn wrap_line(ln: const u8[:], width: i64, p1: const u8[:], p2: const u8[:], style: const u8[:], first: bool, shaded: bool) {
+    let avail = max(width - 3, 10);
     var first_row = first;
-    if ln.len == 0 { emit(if first_row { p1 } else { p2 }, style, ""); return; }
+    if ln.len == 0 { if shaded { emit_shaded(if first_row { p1 } else { p2 }, style, "", width); } else { emit(if first_row { p1 } else { p2 }, style, ""); } return; }
     var pos = 0;
     while pos < ln.len {
         var i = pos; var c = 0; var sp = -1;
@@ -95,33 +149,58 @@ fn wrap_line(ln: const u8[:], width: i64, p1: const u8[:], p2: const u8[:], styl
         }
         var end = i; var next = i;
         if i < ln.len && sp > pos { end = sp; next = sp + 1; }
-        emit(if first_row { p1 } else { p2 }, style, ln[pos..end]);
+        if shaded { emit_shaded(if first_row { p1 } else { p2 }, style, ln[pos..end], width); }
+        else { emit(if first_row { p1 } else { p2 }, style, ln[pos..end]); }
         first_row = false;
         pos = next;
     }
 }
 
+fn render_banner(text: const u8[:], width: i64) {
+    let bw = min(width - 2, 72);
+    var top: u8[>..] = []; top.append("\x1b[38;5;214m╭"); rep(top, "─", bw - 2); top.append("╮");
+    emit(" ", "", top);
+    each_split(text, '\n') {
+        var b: u8[>..] = []; b.append("\x1b[38;5;214m│\x1b[0m "); b.append(it); b.append(RESET);
+        spaces(b, bw - 3 - vcols(it)); b.append("\x1b[38;5;214m│");
+        emit(" ", "", b);
+    };
+    var bot: u8[>..] = []; bot.append("\x1b[38;5;214m╰"); rep(bot, "─", bw - 2); bot.append("╯");
+    emit(" ", "", bot);
+}
+
 fn render_seg(kind: u8, text: const u8[:], width: i64) {
+    if kind == K_BANNER { render_banner(text, width); return; }
     if kind == K_RUN || kind == K_OK || kind == K_FAIL {
-        let mark = if kind == K_OK { "\x1b[32m✓\x1b[0m " } else if kind == K_FAIL { "\x1b[31m✗\x1b[0m " } else { "\x1b[33m⋯\x1b[0m " };
-        let name, summ, _f = split_once(text, '\t');
+        let mark = if kind == K_OK { "\x1b[32m●\x1b[0m " } else if kind == K_FAIL { "\x1b[31m●\x1b[0m " } else { "\x1b[33m○\x1b[0m " };
+        let name, summ, _f = split_once(text, 0x1f);
         var b: u8[>..] = [];
-        b.append("\x1b[1m"); trunc(b, name, width - 4); b.append("\x1b[0;2m  ");
-        trunc(b, summ, max(width - 6 - cols(name), 0));
-        emit(str("  ", mark), "", b);
+        b.append("\x1b[1m"); trunc(b, name, width - 4); b.append("\x1b[0;2m(");
+        trunc(b, summ, max(width - 8 - cols(name), 0)); b.append(")");
+        emit(mark, "", b);
         return;
     }
     if kind == K_PREV {
-        each_split(text, '\n') { var b: u8[>..] = []; trunc(b, it, max(width - 6, 0)); emit("\x1b[2m    │ ", "\x1b[2m", b); };
+        var o: u8[>..] = [];
+        diff::colorize(text, max(width - 6, 10), o);
+        var first = true;
+        each_split(trim_end(o), '\n') { emit(if first { "\x1b[2m  ⎿ \x1b[0m" } else { "    " }, "", it); first = false; };
         return;
     }
-    var p1 = "  "; var style = "";
-    if kind == K_USER { p1 = "\x1b[1;36m❯\x1b[0m "; style = "\x1b[1m"; }
-    else if kind == K_THINK { style = "\x1b[2;3m"; }
+    if kind == K_TEXT {
+        var o: u8[>..] = [];
+        md::render(text, max(width - 4, 10), o);
+        var first = true;
+        each_split(trim_end(o), '\n') { emit(if first { "\x1b[37m●\x1b[0m " } else { "  " }, "", it); first = false; };
+        return;
+    }
+    var p1 = "  "; var style = ""; var shaded = false;
+    if kind == K_USER { p1 = "\x1b[2m❯\x1b[0m "; style = "\x1b[38;5;252m"; shaded = true; }
+    else if kind == K_THINK { p1 = "\x1b[2m✻\x1b[0m "; style = "\x1b[2;3m"; }
     else if kind == K_INFO { style = "\x1b[36m"; }
     else if kind == K_ERR { p1 = "\x1b[31m!\x1b[0m "; style = "\x1b[31m"; }
     var first = true;
-    each_split(text, '\n') { wrap_line(it, width, p1, "  ", style, first); first = false; };
+    each_split(text, '\n') { wrap_line(it, width, p1, "  ", style, first, shaded); first = false; };
 }
 
 fn layout(width: i64) {
@@ -129,15 +208,13 @@ fn layout(width: i64) {
     var prev: u8 = 0;
     var i = 0;
     while i < tr.len {
-        // tr[i] == 1, tr[i+1] == kind
         let kind = tr[i + 1];
         var j = i + 2;
         while j < tr.len && tr[j] != 1 { j++; }
         var body = tr[i + 2..j];
-        // assistant text: drop leading/trailing blank lines
         if kind == K_TEXT || kind == K_THINK { body = trim(body); }
         if body.len > 0 || kind == K_USER {
-            let sep = prev != 0 && !(is_tool(kind) && is_tool(prev)) && !(kind == K_INFO && prev == K_INFO);
+            let sep = prev != 0 && !(kind == K_PREV && is_tool(prev)) && !(kind == K_INFO && prev == K_INFO);
             if sep { emit("", "", ""); }
             render_seg(kind, body, width);
             prev = kind;
@@ -176,6 +253,8 @@ fn move_vert(dir: i64) -> bool {
 
 fn page() -> i64 { let sz = sys::term_size(); return max(sz / 65536 / 2, 1); }
 
+fn cycle_mode() { mode = (mode + 1) % 3; }
+
 // Editing keys shared by the idle loop and the in-turn poll. True if handled.
 fn edit_key(k: i32) -> bool {
     if k == 13 && pasting { insert('\n'); return true; }
@@ -202,7 +281,43 @@ fn edit_key(k: i32) -> bool {
     return false;
 }
 
-// ---------- autocomplete ----------
+// ---------- bracketed paste ----------
+
+fn paste_begin() { pasting = true; paste_at = cur; }
+fn paste_end() {
+    pasting = false;
+    guard paste_at <= cur && cur <= inp.len;
+    let body = inp[paste_at..cur];
+    let lines = count(trim_end(body)) { c => c == '\n' } + 1;
+    guard lines > 5 || body.len > 500;
+    npastes++;
+    pastes.append(body); pastes.push(0);
+    let a = paste_at;
+    del_range(a, cur);
+    insert_str(str("[Pasted text #", npastes, " +", lines, " lines]"));
+}
+// Copies text into out with every "[Pasted text #N +L lines]" replaced by the paste.
+fn expand_pastes(text: const u8[:], out: u8[>..]&) {
+    var i = 0;
+    let tag = "[Pasted text #";
+    while i < text.len {
+        if starts_with(text[i..], tag) {
+            let rest = text[i + tag.len..];
+            let numtxt, _r, f1 = split_once(rest, ' ');
+            let close = find(rest, "]");
+            let n, ok = parse_int(numtxt);
+            if f1 && ok && close > 0 && n >= 1 && n <= npastes {
+                var k = 1; var s = 0;
+                for j in 0..pastes.len { if pastes[j] == 0 { if k == n { out.append(pastes[s..j]); } k++; s = j + 1; } }
+                i += tag.len + close + 1;
+                continue;
+            }
+        }
+        out.push(text[i]); i++;
+    }
+}
+
+// ---------- autocomplete (slash commands and @files) ----------
 
 // True when the composer holds a bare "/word" being typed.
 fn popup_query() -> bool {
@@ -210,9 +325,26 @@ fn popup_query() -> bool {
     for c in inp { if c == ' ' || c == '\n' { return false; } }
     return true;
 }
-// Fills out with matching "name\tdesc\n" lines.
+// Start of an "@query" token ending at the cursor, or -1.
+fn at_token() -> i64 {
+    var j = cur;
+    while j > 0 && inp[j - 1] != ' ' && inp[j - 1] != '\n' { j--; }
+    guard j < inp.len && j < cur + 1 && j < inp.len && inp[j] == '@' else { return -1; }
+    // the token must end at the cursor
+    guard cur >= inp.len || inp[cur] == ' ' || inp[cur] == '\n' else { return -1; }
+    return j;
+}
+// Fills out with matching "name\tdesc\n" lines. File matches have an empty desc.
 fn matches(out: u8[>..]&) -> i64 {
     var n = 0;
+    let at = at_token();
+    if at >= 0 && files_root.len > 0 {
+        tf::load(files_root);
+        var m: u8[>..] = [];
+        n = tf::search(inp[at + 1..cur], 8, m);
+        each_split(m, '\n') { if it.len > 0 { out.append(it); out.append("\t\n"); } };
+        return n;
+    }
     guard popup_query() else { return 0; }
     each_split(cmds, '\n') {
         let name, _d, _f = split_once(it, '\t');
@@ -230,28 +362,154 @@ fn selected(out: u8[>..]&) -> bool {
     each_split(m, '\n') { if !done && i == sel { let name, _d, _f = split_once(it, '\t'); out.append(name); done = true; } i++; };
     return done;
 }
+// Applies the selected completion. True if something was inserted.
+fn accept_popup() -> bool {
+    var s: u8[>..] = [];
+    guard selected(s) else { return false; }
+    let at = at_token();
+    if at >= 0 {
+        del_range(at + 1, cur); insert_str(s); insert(' ');
+        pop_sel = 0; return true;
+    }
+    set_input(s);
+    return true;
+}
+fn file_popup() -> bool { return at_token() >= 0; }
+
+// ---------- modal picker ----------
+
+// Case-insensitive substring test.
+fn ci_contains(hay: const u8[:], q: const u8[:]) -> bool {
+    guard q.len <= hay.len else { return false; }
+    for i in 0..hay.len - q.len + 1 {
+        var ok = true;
+        for j in 0..q.len { if tf::lc(hay[i + j]) != tf::lc(q[j]) { ok = false; break; } }
+        if ok { return true; }
+    }
+    return false;
+}
+// Indices (into the sep-separated item list) that match the current filter.
+fn pk_visible(idx: i64[>..]&, offs: i64[>..]&, ends: i64[>..]&) {
+    var i = 0; var s = 0;
+    for j in 0..pk_items.len + 1 {
+        guard j == pk_items.len || pk_items[j] == pk_sep;
+        let it = pk_items[s..j];
+        let last = j == pk_items.len;
+        if it.len > 0 || !last {
+            if !pk_filter || ci_contains(it, pk_q) {
+                if it.len > 0 { idx.push(i); offs.push(s); ends.push(j); }
+            }
+            i++;
+        }
+        s = j + 1;
+    }
+}
+
+// Runs a blocking picker in place of the composer. Returns the chosen item index, -1 on Esc.
+// numbered: 1-9 pick directly. filter: typed text narrows the list (substring match).
+fn pick(title: const u8[:], items: const u8[:], sep: u8, filter: bool, numbered: bool) -> i64 {
+    pk_on = true; pk_title.clear(); pk_title.append(title);
+    pk_items.clear(); pk_items.append(items); pk_sep = sep; pk_filter = filter; pk_q.clear(); pk_sel = 0;
+    var result = -1;
+    loop {
+        draw();
+        var k = KEY_NONE;
+        while k == KEY_NONE { k = read_key(200); if k == KEY_NONE { draw(); } }
+        var idx: i64[>..] = []; var o: i64[>..] = []; var e: i64[>..] = [];
+        pk_visible(idx, o, e);
+        if k == KEY_EOF || k == KEY_ESC || k == 3 { break; }
+        if k == KEY_UP || k == 16 || (k == 18 && filter) { pk_sel = max(pk_sel - 1, 0); continue; }
+        if k == KEY_DOWN || k == 14 || k == 9 { pk_sel = min(pk_sel + 1, max(idx.len - 1, 0)); continue; }
+        if k == 13 || k == 10 { if idx.len > 0 { result = idx[clamp(pk_sel, 0, idx.len - 1)]; } break; }
+        if numbered && !filter && k >= '1' && k <= '9' { let n = (k - '1') as i64; if n < idx.len { result = idx[n]; break; } continue; }
+        if filter {
+            if k == 127 || k == 8 { if pk_q.len > 0 { pk_q.pop(); } pk_sel = 0; continue; }
+            if k >= 32 && k < 256 && k != 127 { pk_q.push(k as u8); pk_sel = 0; continue; }
+        }
+    }
+    pk_on = false;
+    draw();
+    return result;
+}
 
 // ---------- drawing ----------
 
 fn goto(f: u8[>..]&, row: i64, col: i64) { f.append(str("\x1b[", row, ";", col, "H")); }
 
+fn kfmt(n: i64) -> u8[>..] {
+    var o: u8[>..] = [];
+    if n >= 1000 { o.append(str(n / 1000, ".", (n % 1000) / 100, "k")); } else { o.append(str(n)); }
+    return o;
+}
+
+fn mode_badge(out: u8[>..]&) {
+    if mode == 1 { out.append("\x1b[1;35m⏵⏵ accept edits on\x1b[0m"); }
+    else if mode == 2 { out.append("\x1b[1;36m⏸ plan mode on\x1b[0m"); }
+    else { out.append("\x1b[2m● normal\x1b[0m"); }
+}
+
+// Inner rows of the picker box (list rows plus the search row).
+fn pk_height(h: i64) -> i64 {
+    var idx: i64[>..] = []; var o: i64[>..] = []; var e: i64[>..] = [];
+    pk_visible(idx, o, e);
+    return max(min(idx.len, min(10, h / 2)), 1) + (if pk_filter { 1 } else { 0 });
+}
+
+fn draw_picker(f: u8[>..]&, h: i64, w: i64) -> i64 {
+    var idx: i64[>..] = []; var o: i64[>..] = []; var e: i64[>..] = [];
+    pk_visible(idx, o, e);
+    let n = idx.len;
+    pk_sel = clamp(pk_sel, 0, max(n - 1, 0));
+    let extra = if pk_filter { 1 } else { 0 };
+    let rows = pk_height(h) - extra;
+    let top_row = h - 2 - rows - extra;
+    goto(f, top_row, 1);
+    var t: u8[>..] = []; t.append("╭─ "); t.append("\x1b[1m"); trunc(t, pk_title, w - 8); t.append("\x1b[0;36m ");
+    let tl = min(4 + cols(pk_title), w - 4);
+    f.append("\x1b[36m"); f.append(t); rep(f, "─", w - tl - 3); f.append("╮\x1b[0m\x1b[K");
+    var r = top_row + 1;
+    if pk_filter {
+        goto(f, r, 1);
+        var q: u8[>..] = []; q.append("search: "); trunc(q, pk_q, w - 14); q.append("▏");
+        f.append("\x1b[36m│\x1b[0m "); f.append(q); spaces(f, w - 4 - cols(q)); f.append(" \x1b[36m│\x1b[0m");
+        r++;
+    }
+    let first = clamp(pk_sel - rows + 1, 0, max(n - rows, 0));
+    for i in 0..rows {
+        goto(f, r + i, 1);
+        f.append("\x1b[36m│\x1b[0m");
+        let vi = first + i;
+        var line: u8[>..] = [];
+        if vi < n {
+            let it = pk_items[o[vi]..e[vi]];
+            line.append(if vi == pk_sel { " ❯ " } else { "   " });
+            if !pk_filter { line.append(str(vi + 1, ". ")); }
+            let a, b, has = split_once(it, '\t');
+            for c in a { if c == '\n' { line.append("⏎ "); } else { line.push(c); } }
+            if has { line.append("  "); for c in b { line.push(if c == '\n' { ' ' } else { c }); } }
+        } else if n == 0 { line.append("   (no matches)"); }
+        var lb: u8[>..] = []; trunc(lb, line, w - 3);
+        if vi == pk_sel && vi < n { f.append("\x1b[1;36m"); } else { f.append("\x1b[0m"); }
+        f.append(lb); spaces(f, w - 2 - cols(lb)); f.append("\x1b[0;36m│\x1b[0m");
+    }
+    goto(f, r + rows, 1);
+    f.append("\x1b[36m╰"); rep(f, "─", w - 2); f.append("╯\x1b[0m\x1b[K");
+    goto(f, h, 1);
+    f.append("\x1b[2m  ↑↓ select · Enter confirm · Esc cancel"); if !pk_filter { f.append(" · 1-9 pick"); } f.append("\x1b[0m\x1b[K");
+    return top_row;
+}
+
 fn draw() {
     guard active;
     last_draw = ::clock();
     let sz = sys::term_size();
-    let h = max(sz / 65536, 6); let w = max(sz % 65536, 20);
+    let h = max(sz / 65536, 8); let w = max(sz % 65536, 30);
     var f: u8[>..] = [];
     f.append("\x1b[?25l");
     if full_clear { f.append("\x1b[2J"); full_clear = false; }
 
-    // header
-    goto(f, 1, 1); f.append("\x1b[7m ");
-    var hb: u8[>..] = []; trunc(hb, hdr, w - 2); f.append(hb);
-    var fill = w - 1 - cols(hb); while fill > 0 { f.push(0x20); fill--; }
-    f.append(RESET);
-
-    // composer rows
-    let cw = w - 2;
+    // composer rows (inner width cw)
+    let cw = w - 6;
     var rs: i64[>..] = []; var re: i64[>..] = [];
     var col = 0; var start = 0; var crow = 0; var ccol = 0;
     for i in 0..inp.len {
@@ -264,11 +522,28 @@ fn draw() {
     if cur >= inp.len { crow = rs.len; ccol = col; }
     rs.push(start); re.push(inp.len);
     let nrows = rs.len;
-    let shown = min(nrows, min(8, h - 4));
+    let shown = max(min(nrows, h / 3), 1);
     let top = clamp(crow - shown + 1, 0, nrows - shown);
-    let comp_row = h - shown;          // first composer row; hint on row h
-    let rule_row = comp_row - 1;
-    let t_rows = rule_row - 2;         // transcript rows 2..rule_row-1
+    let box_bot = h - 1;
+    let box_top = box_bot - (if pk_on { pk_height(h) } else { shown }) - 1;
+
+    // todo strip
+    var tl: u8[>..] = [];
+    var ntodo = 0;
+    if todo.len > 0 && !starts_with(todo[..], "(no todos)") {
+        each_split(todo, '\n') {
+            if it.len > 4 && ntodo < 6 {
+                let st = it[0..3]; let body = it[4..];
+                if st == "[x]" { tl.append("\x1b[2;32m  ☒ \x1b[9m"); }
+                else if st == "[~]" { tl.append("\x1b[1;33m  ◐ "); }
+                else { tl.append("\x1b[0m  ☐ "); }
+                trunc(tl, body, w - 6); tl.append("\x1b[0m\n"); ntodo++;
+            }
+        };
+    }
+    let strip_top = box_top - ntodo;
+    let status_row = strip_top - 1;
+    let t_rows = max(status_row - 1, 1);   // transcript rows 1..status_row-1
 
     // transcript
     layout(w);
@@ -276,13 +551,43 @@ fn draw() {
     scroll = clamp(scroll, 0, max(total - t_rows, 0));
     let first = max(total - t_rows - scroll, 0);
     for r in 0..t_rows {
-        goto(f, 2 + r, 1);
+        goto(f, 1 + r, 1);
         let li = first + r;
         if li < total { let e = if li + 1 < total { vo[li + 1] } else { vl.len }; f.append(vl[vo[li]..e]); }
         f.append("\x1b[K");
     }
 
-    // popup over the bottom of the transcript
+    // status / spinner line
+    goto(f, status_row, 1);
+    if busy && pk_on {
+        f.append("\x1b[33m? \x1b[0;2mwaiting for your answer\x1b[0m");
+    } else if busy {
+        let frames = ["✶", "✸", "✹", "✺", "✹", "✷"];
+        let t = ::clock();
+        spin = (t * 8.0) as i64;
+        let secs = (t - turn_t0) as i64;
+        let verb = VERBS[((turn_t0 * 7.0) as i64 + secs / 4) % VERBS.len];
+        f.append(str("\x1b[38;5;214m", frames[spin % 6], " ", verb, "…\x1b[0;2m (", secs, "s · ↑ ",
+            kfmt(tok_in), " ↓ ", kfmt(tok_out + stream_bytes / 4), " tokens · esc to interrupt)\x1b[0m"));
+    } else if scroll > 0 {
+        f.append(str("\x1b[2m  ↑ scrolled ", scroll, " lines · PgDn to return\x1b[0m"));
+    }
+    f.append("\x1b[K");
+
+    // todo strip rows
+    var ti = 0;
+    each_split(tl, '\n') { if ti < ntodo { goto(f, strip_top + ti, 1); f.append(it); f.append("\x1b[K"); ti++; } };
+
+    if pk_on {
+        // clear the composer area, then draw the picker over it
+        for r in box_top..h + 1 { goto(f, r, 1); f.append("\x1b[K"); }
+        draw_picker(f, h, w);
+        f.append("\x1b[?25l");
+        sys::term_write(f);
+        return;
+    }
+
+    // popup above the box
     var m: u8[>..] = [];
     let nm = matches(m);
     if nm > 0 {
@@ -290,55 +595,70 @@ fn draw() {
         let ph = min(nm, min(8, t_rows));
         let ptop = clamp(pop_sel - ph + 1, 0, nm - ph);
         var i = 0;
+        let files_mode = file_popup();
         each_split(m, '\n') {
             if it.len > 0 && i >= ptop && i < ptop + ph {
                 let name, desc, _f = split_once(it, '\t');
-                goto(f, rule_row - ph + (i - ptop), 1);
-                f.append(if i == pop_sel { "\x1b[7m" } else { "\x1b[48;5;236m" });
-                var row: u8[>..] = []; row.append("  "); row.append(name);
-                var p = 16 - cols(name); while p > 0 { row.push(' '); p--; }
-                row.append("  "); row.append(desc);
+                goto(f, box_top - ph + (i - ptop), 1);
+                f.append(if i == pop_sel { "\x1b[1;36;48;5;238m" } else { "\x1b[48;5;235m" });
+                var row: u8[>..] = []; row.append(if i == pop_sel { " ❯ " } else { "   " });
+                if files_mode { row.append("@"); }
+                row.append(name);
+                if !files_mode { var p = 16 - cols(name); while p > 0 { row.push(' '); p--; } row.append("\x1b[0;2;48;5;235m  "); row.append(desc); }
                 var rb: u8[>..] = []; trunc(rb, row, w);
-                f.append(rb); var q = w - cols(rb); while q > 0 { f.push(' '); q--; }
-                f.append(RESET);
+                f.append(rb); spaces(f, w - vcols(rb)); f.append(RESET);
             }
             i++;
         };
     }
 
-    // rule with status
-    goto(f, rule_row, 1);
-    var rl: u8[>..] = [];
-    if busy {
-        let frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-        spin = (::clock() * 10.0) as i64;
-        rl.append(str("─ ", frames[spin % 10], " working · Esc to cancel "));
-    } else if scroll > 0 {
-        rl.append(str("─ scrolled ", scroll, " lines · PgDn to return "));
-    } else { rl.append("─"); }
-    var rb: u8[>..] = []; trunc(rb, rl, w);
-    var rest = w - cols(rb);
-    f.append("\x1b[2m"); f.append(rb); while rest > 0 { f.append("─"); rest--; } f.append(RESET);
-
-    // composer
+    // box
+    let bc = if mode == 2 { "\x1b[36m" } else if mode == 1 { "\x1b[35m" } else { "\x1b[38;5;244m" };
+    goto(f, box_top, 1);
+    f.append(bc); f.append("╭"); rep(f, "─", w - 2); f.append("╮\x1b[0m");
     for r in 0..shown {
         let ri = top + r;
-        goto(f, comp_row + r, 1);
-        if ri == 0 { f.append("\x1b[1;32m❯\x1b[0m "); } else { f.append("  "); }
-        f.append(inp[rs[ri]..re[ri]]);
-        f.append("\x1b[K");
+        goto(f, box_top + 1 + r, 1);
+        f.append(bc); f.append("│\x1b[0m ");
+        if ri == 0 { f.append("\x1b[1m❯\x1b[0m "); } else { f.append("  "); }
+        if inp.len == 0 {
+            var ph: u8[>..] = []; trunc(ph, PLACEHOLDER, cw);
+            f.append("\x1b[2m"); f.append(ph); f.append(RESET); spaces(f, cw - cols(ph));
+        } else {
+            let seg = inp[rs[ri]..re[ri]];
+            f.append(seg); spaces(f, cw - cols(seg));
+        }
+        f.append(" "); f.append(bc); f.append("│\x1b[0m");
     }
+    goto(f, box_bot, 1);
+    f.append(bc); f.append("╰"); rep(f, "─", w - 2); f.append("╯\x1b[0m");
+
+    // footer
     goto(f, h, 1);
-    var hn: u8[>..] = [];
-    trunc(hn, if note.len > 0 { note[..] } else if busy { "Esc/Ctrl+C cancel · type ahead, send when the turn ends" } else { hint() }, w - 1);
-    f.append("\x1b[2m "); f.append(hn); f.append("\x1b[0m\x1b[K");
-    goto(f, crow - top + comp_row, 3 + ccol);
+    var ft: u8[>..] = [];
+    ft.append("  "); mode_badge(ft);
+    ft.append("\x1b[2m (shift+tab to cycle)\x1b[0m");
+    let pct = ctx_tokens * 100 / 200000;
+    let pc = if pct >= 80 { "\x1b[31m" } else if pct >= 50 { "\x1b[33m" } else { "\x1b[2m" };
+    var right: u8[>..] = [];
+    if note.len > 0 { right.append("\x1b[33m"); right.append(note); right.append("\x1b[0m"); }
+    else {
+        right.append(pc); right.append(str("◔ ", pct, "% ctx")); right.append("\x1b[0;2m · ");
+        right.append(if busy { "esc interrupt" } else if file_popup() { "tab insert file" } else { "? / for commands · ctrl+r history" });
+        right.append(RESET);
+    }
+    let gap = w - vcols(ft) - vcols(right) - 2;
+    f.append(ft);
+    if gap > 0 { spaces(f, gap); f.append(right); }
+    f.append("\x1b[K");
+
+    goto(f, box_top + 1 + crow - top, 5 + ccol);
     f.append("\x1b[?25h");
     sys::term_write(f);
 }
 
-// Hint text shown as an info line on start.
-fn hint() -> const u8[:] { return "Enter send · Alt+Enter/Ctrl+J newline · PgUp/PgDn scroll · / commands · Esc cancel · Ctrl+D quit"; }
+// Hint text (shortcuts) for /help.
+fn hint() -> const u8[:] { return "Enter send · Alt+Enter/Ctrl+J newline · PgUp/PgDn scroll · / commands · @ files · Ctrl+R history · Shift+Tab mode · Esc cancel · Ctrl+D quit"; }
 
 // Redraw at most ~30 times a second (streaming).
 fn draw_soon() { if ::clock() - last_draw >= 0.033 { draw(); } }
@@ -388,7 +708,7 @@ fn read_key(timeout_ms: i32) -> i32 {
     if fin == '~' {
         if param == 1 || param == 7 { return KEY_HOME; } if param == 4 || param == 8 { return KEY_END; }
         if param == 3 { return KEY_DEL; } if param == 5 { return KEY_PGUP; } if param == 6 { return KEY_PGDN; }
-        if param == 200 { pasting = true; } if param == 201 { pasting = false; }
+        if param == 200 { paste_begin(); } if param == 201 { paste_end(); return KEY_PASTED; }
     }
     return KEY_NONE;
 }
@@ -399,8 +719,9 @@ fn poll_cancel() -> bool {
     loop {
         let k = read_key(0);
         guard k != KEY_NONE else { break; }
-        if k == KEY_ESC || k == 3 { cancel = true; break; }
+        if (k == KEY_ESC || k == 3) && !pasting { cancel = true; break; }
         if k == KEY_EOF { break; }
+        if k == KEY_SHIFT_TAB { cycle_mode(); continue; }
         edit_key(k);
     }
     draw_soon();

@@ -4,6 +4,7 @@ import std;
 import os;
 import src.sys;
 import src.tui_view;
+import src.tools;
 
 fn color_out() -> bool { return sys::isatty(1) != 0; }
 fn color_err() -> bool { return sys::isatty(2) != 0; }
@@ -54,7 +55,7 @@ fn stream_thinking(s: const u8[:]) {
 fn tool_start(name: const u8[:], input_json: const u8[:]) {
     var l: u8[>..] = [];
     summarize(l, input_json);
-    if tv::active { tv::add(tv::K_RUN, str(name, "\t", l)); tv::draw(); return; }
+    if tv::active { tv::add(tv::K_RUN, str(name, "\x1f", l)); tv::draw(); return; }
     in_thinking = false;
     ::write_stdout("\n"); esc(DIM); ::write_stdout(str("> ", name, " ", l)); esc(RESET); ::write_stdout("\n"); ::flush_stdout();
 }
@@ -66,6 +67,7 @@ fn tool_end(name: const u8[:], output: const u8[:], is_error: bool) {
     each_split(output, '\n') { if lines < 3 && it.len > 0 { prev.append("  "); oneline(prev, it, 120); prev.push('\n'); lines++; } total++; };
     if tv::active {
         tv::finish_tool(!is_error);
+        if name == "todo" { tv::todo.clear(); tools::todo_lines(tv::todo); }
         if total > lines + 1 { prev.append(str("... (", total, " lines, ", output.len, " bytes)\n")); }
         if is_error && output.len == 0 { prev.append(str(name, " failed\n")); }
         var t: u8[>..] = [];
@@ -91,17 +93,7 @@ fn error(s: const u8[:]) {
 }
 // Ask yes/no on the terminal. Returns true for yes.
 fn confirm(q: const u8[:]) -> bool {
-    if tv::active {
-        tv::add(tv::K_INFO, str(q, " [y/N]"));
-        tv::note.clear(); tv::note.append("y = yes · any other key = no");
-        tv::draw();
-        var k = tv::KEY_NONE;
-        while k == tv::KEY_NONE { k = tv::read_key(-1); }
-        tv::note.clear();
-        let yes = k == 'y' || k == 'Y';
-        tv::add(tv::K_INFO, if yes { "  -> yes" } else { "  -> no" }); tv::draw();
-        return yes;
-    }
+    if tv::active { return tv::pick(q, "Yes\nNo", '\n', false, true) == 0; }
     esc(BOLD); ::write_stdout(q); ::write_stdout(" [y/N] "); esc(RESET); ::flush_stdout();
     var l: u8[>..] = []; guard ::read_line(l) else { return false; }
     let t = trim(l);
@@ -118,6 +110,14 @@ fn poll_cancel() -> bool { if tv::active { return tv::poll_cancel(); } return fa
 // Returns the chosen index, or -1 if cancelled (Esc). Plain mode: numbered prompt on stdin.
 // OWNER: chatbox lane (TUI version: arrow-key selectable box).
 fn choose(q: const u8[:], options: const u8[:]) -> i64 {
+    if tv::active {
+        let r = tv::pick(q, options, '\n', false, true);
+        var label: u8[>..] = [];
+        var i = 0;
+        each_split(options, '\n') { if i == r { label.append(it); } i++; };
+        tv::add(tv::K_INFO, str("  ", q, " → ", if r < 0 { "cancelled" } else { label[..] })); tv::draw();
+        return r;
+    }
     ::write_stdout(q); ::write_stdout("\n");
     var i = 0;
     each_split(options, '\n') { i++; ::write_stdout(str("  ", i, ") ", it, "\n")); };

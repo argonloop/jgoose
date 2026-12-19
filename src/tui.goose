@@ -7,15 +7,18 @@ import src.types;
 import src.sys;
 import src.ui;
 import src.agent;
+import src.tools;
 import src.session;
 import src.commands;
 import src.tui_view;
 
-let VERSION = "0.1.0";
+let VERSION = "0.2.0";
+let MAX_ATTACH: i64 = 100000;
 
 var hist: u8[>..];        // sent inputs, each followed by 0x00
 var hist_idx: i64 = -1;   // entry being shown while browsing, -1 = draft
 var draft: u8[>..];
+var hist_path: u8[>..];
 
 fn user_msg(text: const u8[:]) -> jc::Msg {
     var bs: jc::Block[>..] = [];
@@ -23,12 +26,37 @@ fn user_msg(text: const u8[:]) -> jc::Msg {
     return jc::Msg { role: jc::USER, blocks: copy(bs) };
 }
 
-fn update_header(cfg: const jc::Config&, usage: const jc::Usage&) {
+fn short_cwd(cfg: const jc::Config&, out: u8[>..]&) {
     var home: u8[>..] = []; ::env("HOME", home);
-    var cwd: u8[>..] = [];
-    if home.len > 0 && starts_with(cfg.cwd[..], home[..]) { cwd.push('~'); cwd.append(cfg.cwd[home.len..]); } else { cwd.append(cfg.cwd); }
+    if home.len > 0 && starts_with(cfg.cwd[..], home[..]) { out.push('~'); out.append(cfg.cwd[home.len..]); } else { out.append(cfg.cwd); }
+}
+
+// Context estimate (~4 bytes per token) and footer state.
+fn update_status(cfg: const jc::Config&, history: const jc::Msg[:], usage: const jc::Usage&) {
+    var bytes = 0;
+    for m in history { for b in m.blocks { bytes += b.text.len + b.name.len; } }
+    tv::ctx_tokens = bytes / 4 + 3000;
+    tv::mode = cfg.mode;
+    tv::todo.clear(); tools::todo_lines(tv::todo);
+    var cwd: u8[>..] = []; short_cwd(cfg, cwd);
     tv::set_header(str("jgoose ", VERSION, " · ", cfg.provider, "/", cfg.model, " · ", cfg.session_id,
         " · ↑", usage.input_tokens, " ↓", usage.output_tokens, " tok · ", cwd));
+}
+
+fn banner(cfg: const jc::Config&) {
+    var cwd: u8[>..] = []; short_cwd(cfg, cwd);
+    let y = "\x1b[38;5;214m"; let d = "\x1b[2m"; let r = "\x1b[0m"; let b = "\x1b[1m";
+    var t: u8[>..] = [];
+    t.append(str(y, "   __     ", r, b, "jgoose", r, d, " v", VERSION, r, "\n"));
+    t.append(str(y, " >(o )___ ", r, d, "model ", r, cfg.provider, "/", cfg.model, "\n"));
+    t.append(str(y, "  ( ._> / ", r, d, "cwd   ", r, cwd, "\n"));
+    t.append(str(y, "   `---'  ", r, d, "session ", cfg.session_id, r, "\n"));
+    t.append("\n");
+    t.append(str(d, "Tips:", r, "\n"));
+    t.append(str(d, " · ", r, "@ to attach files, ! to run shell, # to save a memory", "\n"));
+    t.append(str(d, " · ", r, "Shift+Tab cycles normal / accept edits / plan mode", "\n"));
+    t.append(str(d, " · ", r, "Ctrl+R searches history, /resume picks a past session"));
+    tv::add_raw(tv::K_BANNER, t);
 }
 
 // Re-renders the transcript from history (resume, /clear, /rewind).
@@ -36,13 +64,19 @@ fn render_history(history: const jc::Msg[:]) {
     tv::clear_transcript();
     for m in history {
         for b in m.blocks {
-            if b.kind == jc::TEXT { tv::add(if m.role == jc::USER { tv::K_USER } else { tv::K_TEXT }, b.text); }
+            if b.kind == jc::TEXT && m.role == jc::USER {
+                let k = find(b.text, "\n\n<file path=");
+                tv::add(tv::K_USER, if k >= 0 { b.text[..k] } else { b.text[..] });
+            }
+            else if b.kind == jc::TEXT { tv::add(tv::K_TEXT, b.text); }
             else if b.kind == jc::THINKING { tv::add(tv::K_THINK, b.text); }
             else if b.kind == jc::TOOL_USE { ui::tool_start(b.name, b.text); }
             else if b.kind == jc::TOOL_RESULT { ui::tool_end(b.name, b.text, b.is_error); }
         }
     }
 }
+
+// ---------- input history (persisted to <home>/history, entries 0-terminated) ----------
 
 fn hist_count() -> i64 { return count(hist) { c => c == 0 }; }
 // Puts history entry i (0 = oldest) into out.
@@ -53,7 +87,10 @@ fn hist_get(i: i64, out: u8[>..]&) {
 fn hist_push(s: const u8[:]) {
     var last: u8[>..] = []; let n = hist_count();
     if n > 0 { hist_get(n - 1, last); }
-    if last != s { hist.append(s); hist.push(0); }
+    if last != s {
+        hist.append(s); hist.push(0);
+        if hist_path.len > 0 { var e: u8[>..] = []; e.append(s); e.push(0); ::append_file(hist_path, e); }
+    }
     hist_idx = -1;
 }
 // dir -1 older, +1 newer.
@@ -65,15 +102,63 @@ fn hist_nav(dir: i64) {
     else { hist_idx++; if hist_idx >= n { hist_idx = -1; tv::set_input(draft); return; } }
     var e: u8[>..] = []; hist_get(hist_idx, e); tv::set_input(e);
 }
+// Ctrl+R: searchable picker over history, newest first.
+fn hist_search() {
+    let n = hist_count();
+    guard n > 0 else { tv::note.clear(); tv::note.append("no history yet"); return; }
+    var items: u8[>..] = [];
+    var i = n - 1;
+    while i >= 0 { hist_get(i, items); items.push(0); i--; }
+    let r = tv::pick("reverse history search", items, 0, true, false);
+    guard r >= 0;
+    var e: u8[>..] = []; hist_get(n - 1 - r, e); tv::set_input(e);
+}
+
+// ---------- @file attachments ----------
+
+// Appends a <file> block for every @path in text that names an existing file.
+fn attach_files(cfg: const jc::Config&, text: const u8[:], out: u8[>..]&) {
+    var seen: u8[>..] = [];
+    var i = 0;
+    while i < text.len {
+        let at_start = i == 0 || text[i - 1] == ' ' || text[i - 1] == '\n';
+        if text[i] == '@' && at_start {
+            var j = i + 1;
+            while j < text.len && text[j] != ' ' && text[j] != '\n' { j++; }
+            var p = text[i + 1..j];
+            while p.len > 0 && (p[p.len - 1] == ',' || p[p.len - 1] == '.' || p[p.len - 1] == ')') { p = p[..p.len - 1]; }
+            if p.len > 0 && find(seen, str("\n", p, "\n")) < 0 {
+                var full: u8[>..] = [];
+                if p[0] == '/' { full.append(p); } else { full.append(cfg.cwd); full.push('/'); full.append(p); }
+                var body: u8[>..] = [];
+                if ::file_exists(full) && ::read_file(full, body) {
+                    seen.append(str("\n", p, "\n"));
+                    var trunc = false;
+                    if body.len > MAX_ATTACH { body.resize(MAX_ATTACH); trunc = true; }
+                    out.append(str("\n\n<file path=\"", p, "\">\n", body));
+                    if trunc { out.append("\n... (truncated at 100KB)"); }
+                    out.append("\n</file>");
+                }
+            }
+            i = j; continue;
+        }
+        i++;
+    }
+}
+
+// ---------- turns ----------
 
 // One agent turn on `text`. keep=false (/btw) drops the exchange afterwards.
-fn turn(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, text: const u8[:], keep: bool, echo: bool) {
-    if echo { tv::add(tv::K_USER, text); }
+fn turn(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, text: const u8[:], shown: const u8[:], keep: bool, echo: bool) {
+    if echo { tv::add(tv::K_USER, shown); }
     let n0 = history.len;
     history.push(user_msg(text));
+    update_status(cfg, history, usage);
+    tv::tok_in = tv::ctx_tokens; tv::tok_out = 0; tv::stream_bytes = 0; tv::turn_t0 = ::clock();
     tv::busy = true; tv::scroll = 0; tv::draw();
     agent::run_turn(cfg, history, usage);
     tv::busy = false;
+    cfg.mode = tv::mode;   // Shift+Tab pressed during the turn
     if keep { session::save(cfg, history); return; }
     var kept: jc::Msg[>..] = [];
     var i = 0;
@@ -82,16 +167,39 @@ fn turn(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, text: const
     for m in kept { history.push(copy(m)); }
 }
 
+// /resume with no argument: interactive session picker.
+fn resume_picker(cfg: jc::Config&, history: jc::Msg[>..]&) {
+    var l: u8[>..] = []; session::list(cfg, l);
+    guard l.len > 0 else { ui::info("no saved sessions"); return; }
+    let r = tv::pick("Resume a session", l, '\n', true, false);
+    guard r >= 0;
+    var id: u8[>..] = [];
+    var i = 0;
+    each_split(l, '\n') { if i == r { let a, _b, _f = split_once(it, '\t'); id.append(a); } i++; };
+    var h: jc::Msg[>..] = []; var err: u8[>..] = [];
+    guard session::load(cfg, id, h, err) else { ui::error(err); return; }
+    history.clear();
+    for m in h { history.push(copy(m)); }
+    cfg.session_id.clear(); cfg.session_id.append(id);
+    render_history(history);
+    ui::info(str("resumed ", id, " (", history.len, " messages)"));
+}
+
 // Runs the interactive window until the user quits. Saves the session after each turn.
 fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
     var cl: u8[>..] = []; commands::list(cl); tv::set_cmds(cl);
+    tv::files_root.clear(); tv::files_root.append(cfg.cwd);
+    hist_path.clear(); hist_path.append(cfg.home); hist_path.append("/history");
+    hist.clear(); ::read_file(hist_path, hist);
+    if hist.len > 0 && hist[hist.len - 1] != 0 { hist.push(0); }
     tv::enter();
     render_history(history);
-    tv::add(tv::K_INFO, str("jgoose ", VERSION, " · ", cfg.provider, "/", cfg.model, " · type /help for commands"));
+    if history.len == 0 { banner(cfg); }
+    else { ui::info(str("jgoose ", VERSION, " · ", cfg.provider, "/", cfg.model, " · resumed ", cfg.session_id)); }
     var armed = false;   // Ctrl+C pressed once on an empty composer
     var last_size = 0;
     loop {
-        update_header(cfg, usage);
+        update_status(cfg, history, usage);
         tv::draw();
         last_size = sys::term_size();
         var k = tv::KEY_NONE;
@@ -115,9 +223,11 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
             if tv::inp.len == 0 { break; }
             tv::edit_key(tv::KEY_DEL); continue;
         }
-        if k == tv::KEY_ESC { if has_pop { tv::clear_input(); } tv::scroll = 0; continue; }
-        if k == 9 && !tv::pasting { if has_pop { tv::set_input(popup); } continue; }
-        if k == tv::KEY_UP || k == tv::KEY_DOWN || k == tv::KEY_SHIFT_TAB {
+        if k == 18 && !tv::pasting { hist_search(); continue; }
+        if k == tv::KEY_ESC { if has_pop { if tv::file_popup() { tv::insert(' '); } else { tv::clear_input(); } } tv::scroll = 0; continue; }
+        if k == 9 && !tv::pasting { if has_pop { tv::accept_popup(); } continue; }
+        if k == tv::KEY_SHIFT_TAB { tv::cycle_mode(); cfg.mode = tv::mode; continue; }
+        if k == tv::KEY_UP || k == tv::KEY_DOWN {
             let dir = if k == tv::KEY_DOWN { 1 } else { -1 };
             if has_pop { tv::pop_sel += dir; continue; }
             if tv::multiline() && hist_idx < 0 { if tv::move_vert(dir) { continue; } }
@@ -125,22 +235,30 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
             continue;
         }
         if k == 13 && !tv::pasting {
+            if has_pop && tv::file_popup() { tv::accept_popup(); continue; }
             if has_pop && tv::inp[..] != popup[..] { tv::set_input(popup); }
-            var text: u8[>..] = []; text.append(trim(tv::inp));
-            guard text.len > 0 else { continue; }
-            hist_push(text);
+            var shown: u8[>..] = []; shown.append(trim(tv::inp));
+            guard shown.len > 0 else { continue; }
+            hist_push(shown);
             tv::clear_input(); tv::scroll = 0;
+            var text: u8[>..] = []; tv::expand_pastes(shown, text);
             if text[0] == '/' {
+                if trim(text) == "/resume" { tv::add(tv::K_USER, shown); resume_picker(cfg, history); continue; }
                 var p: u8[>..] = [];
-                tv::add(tv::K_USER, text); tv::draw();
+                tv::add(tv::K_USER, shown); tv::draw();
                 let act = commands::dispatch(cfg, history, usage, text, p);
+                tv::mode = cfg.mode;
                 if act == commands::QUIT { break; }
                 if act == commands::CLEAR_VIEW { tv::clear_transcript(); }
                 if act == commands::RELOAD_VIEW { render_history(history); }
-                if act == commands::SEND { turn(cfg, history, usage, p, true, false); }
-                if act == commands::SIDE { turn(cfg, history, usage, p, false, false); }
+                if act == commands::SEND { turn(cfg, history, usage, p, p, true, false); }
+                if act == commands::SIDE { turn(cfg, history, usage, p, p, false, false); }
             } else {
-                turn(cfg, history, usage, text, true, true);
+                var p: u8[>..] = [];
+                tv::add(tv::K_USER, shown); tv::draw();
+                if agent::preprocess(cfg, text, p) == 1 { continue; }
+                attach_files(cfg, shown, p);
+                turn(cfg, history, usage, p, shown, true, false);
             }
             continue;
         }

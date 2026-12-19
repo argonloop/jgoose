@@ -13,11 +13,11 @@ fn new_config() -> jc::Config { return jc::Config { provider: [], model: [], api
 fn set_provider_defaults(cfg: jc::Config&, p: const u8[:]) {
     cfg.provider.clear(); cfg.model.clear(); cfg.base_url.clear();
     if p == "openai" {
-        cfg.provider.append("openai"); cfg.model.append("gpt-4o-mini"); cfg.base_url.append("https://api.openai.com/v1");
+        cfg.provider.append("openai"); cfg.model.append("gpt-5.4-mini"); cfg.base_url.append("https://api.openai.com/v1");
     } else if p == "openrouter" {
-        cfg.provider.append("openai"); cfg.model.append("anthropic/claude-sonnet-4.5"); cfg.base_url.append("https://openrouter.ai/api/v1");
+        cfg.provider.append("openai"); cfg.model.append("anthropic/claude-sonnet-5.5"); cfg.base_url.append("https://openrouter.ai/api/v1");
     } else {
-        cfg.provider.append("anthropic"); cfg.model.append("claude-sonnet-4-5"); cfg.base_url.append("https://api.anthropic.com");
+        cfg.provider.append("anthropic"); cfg.model.append("claude-sonnet-5-5"); cfg.base_url.append("https://api.anthropic.com");
     }
 }
 

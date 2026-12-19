@@ -54,10 +54,11 @@ let UNAVAILABLE = ["mobile", "cloud", "local", "cache", "provider-test-coverage"
                    "show-agentgrep-output", "latex", "tool-call-details", "login", "reset", "account", "client-reload",
                    "server-reload", "continue"];
 
-let MODELS_ANTHROPIC = ["claude-opus-4-5", "claude-sonnet-4-5", "claude-haiku-4-5"];
-let MODELS_OPENAI = ["gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini", "o3", "o4-mini"];
-let MODELS_OPENROUTER = ["anthropic/claude-sonnet-4.5", "anthropic/claude-opus-4.5", "openai/gpt-4o", "google/gemini-2.5-pro",
-                         "deepseek/deepseek-chat", "meta-llama/llama-3.3-70b-instruct"];
+// Offline fallback only; /model and /models fetch the live catalog from the provider.
+let MODELS_ANTHROPIC = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"];
+let MODELS_OPENAI = ["gpt-5.5", "gpt-5.4", "gpt-5.4-mini"];
+let MODELS_OPENROUTER = ["anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5", "openai/gpt-6.3-astra",
+                         "x-ai/grok-4.7", "z-ai/glm-5.4", "moonshotai/kimi-k3.1-pro"];
 
 // Detailed help, wording from jcode's input_help.rs adapted to jgoose. False if unknown.
 fn long_help(name: const u8[:], out: u8[>..]&) -> bool {
@@ -194,12 +195,52 @@ fn show_help(out: u8[>..]&) {
     for u in UNAVAILABLE { if !first { out.append(", "); } first = false; out.push('/'); out.append(u); }
 }
 
-fn show_models(cfg: const jc::Config&, out: u8[>..]&) {
+// Live model ids from the active provider's GET {base_url}/models (OpenAI, OpenRouter and Anthropic
+// all answer {"data":[{"id":...}]}), in the provider's order (newest first on OpenRouter/Anthropic).
+fn fetch_models(cfg: const jc::Config&, ids: u8[>..]&) -> bool {
+    var url: u8[>..] = []; url.append(cfg.base_url);
+    if cfg.provider == "anthropic" { url.append("/v1/models?limit=100"); } else { url.append("/models"); }
+    var h: u8[>..] = [];
+    if cfg.provider == "anthropic" { format(h, "x-api-key: ", cfg.api_key, "\nanthropic-version: 2023-06-01\n"); }
+    else if cfg.api_key.len > 0 { format(h, "Authorization: Bearer ", cfg.api_key, "\n"); }
+    var body: u8[>..] = [];
+    let st = sys::http("GET", url, h, "", 15, body);
+    guard st >= 200 && st < 300 else { return false; }
+    var doc: json::Node[>..] = []; var dec: u8[>..] = [];
+    let root, _e = json::parse(body, doc, dec);
+    guard root else { return false; }
+    let data = json::member(root, "data");
+    guard data else { return false; }
+    json::each(data) { m =>
+        let id, ok = json::as_string(json::member(m, "id"));
+        if ok && find(id, ":") < 0 { ids.append(id); ids.push('\n'); }
+    };
+    return ids.len > 0;
+}
+
+fn show_models(cfg: const jc::Config&, filter: const u8[:], out: u8[>..]&) {
     out.append(str("current: ", cfg.model, " (", cfg.provider, " @ ", cfg.base_url, ")\n"));
-    out.append("anthropic:"); for m in MODELS_ANTHROPIC { out.append(" "); out.append(m); } out.push('\n');
-    out.append("openai:"); for m in MODELS_OPENAI { out.append(" "); out.append(m); } out.push('\n');
-    out.append("openrouter:"); for m in MODELS_OPENROUTER { out.append(" "); out.append(m); }
-    out.append("\nswitch: /model <name>  or  /model <name>@<anthropic|openai|openrouter>");
+    var ids: u8[>..] = [];
+    if fetch_models(cfg, ids) {
+        var shown = 0; var total = 0; var line: u8[>..] = [];
+        each_split(ids, '\n') {
+            guard it.len > 0;
+            guard filter.len == 0 || find(it, filter) >= 0;
+            total++;
+            guard shown < 60;
+            if line.len + it.len + 2 > 100 { out.append(line); out.push('\n'); line.clear(); }
+            line.append("  "); line.append(it); shown++;
+        };
+        if line.len > 0 { out.append(line); out.push('\n'); }
+        if total > shown { out.append(str("  ... ", total - shown, " more (narrow with /models <filter>, e.g. /models claude)\n")); }
+        if total == 0 { out.append(str("  no models match '", filter, "'\n")); }
+    } else {
+        out.append("(could not fetch the live list; offline fallback)\n");
+        out.append("anthropic:"); for m in MODELS_ANTHROPIC { out.append(" "); out.append(m); } out.push('\n');
+        out.append("openai:"); for m in MODELS_OPENAI { out.append(" "); out.append(m); } out.push('\n');
+        out.append("openrouter:"); for m in MODELS_OPENROUTER { out.append(" "); out.append(m); } out.push('\n');
+    }
+    out.append("switch: /model <name>  or  /model <name>@<anthropic|openai|openrouter>");
 }
 
 fn switch_model(cfg: jc::Config&, arg: const u8[:]) {
@@ -379,11 +420,11 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
         return NONE;
     }
     if cmd == "model" {
-        if arg.len == 0 { var out: u8[>..] = []; show_models(cfg, out); ui::info(out); }
+        if arg.len == 0 { var out: u8[>..] = []; show_models(cfg, "", out); ui::info(out); }
         else { switch_model(cfg, arg); }
         return NONE;
     }
-    if cmd == "models" { var out: u8[>..] = []; show_models(cfg, out); ui::info(out); return NONE; }
+    if cmd == "models" { var out: u8[>..] = []; show_models(cfg, arg, out); ui::info(out); return NONE; }
     if cmd == "auth" {
         ui::info(str("anthropic:  ANTHROPIC_API_KEY ", if key_set("ANTHROPIC_API_KEY") { "set" } else { "not set" },
                      "\nopenai:     OPENAI_API_KEY ", if key_set("OPENAI_API_KEY") { "set" } else { "not set" },

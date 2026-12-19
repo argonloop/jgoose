@@ -24,3 +24,10 @@ Goose gotchas found so far:
 - Arrays of variable-size elements (jc::Msg[>..]) cannot be indexed, only iterated.
 - A resizable field (`u8[>..]`) must be the last field of a struct.
 - C side: `sl_u8` = {data,len} for `const u8[:]`, `gs_rref` + `gs_bld_append(out, p, n)` for `u8[>..]&`.
+
+## TUI + slash commands (phase 2)
+- src/tui.goose (+ src/tui_*.goose) and src/ui.goose: tui-window lane. `tui::run` is the full-screen chat window, default when stdin/stdout are a TTY (`--plain` keeps the line REPL).
+  ui:: functions must route into the TUI transcript while it is active (a global flag), and `ui::poll_cancel()` must return true after Esc/Ctrl+C during a turn.
+- src/commands.goose (+ src/commands_*.goose): slash-commands lane. `commands::dispatch` returns an action code the caller acts on.
+- Terminal primitives in src/sys.goose: term_raw, term_size, read_byte, term_write.
+- Test the TUI headlessly with tmux: `tmux new-session -d -x 120 -y 40 -s t './jgoose'; tmux send-keys -t t 'hi' Enter; tmux capture-pane -p -t t`.

@@ -9,3 +9,9 @@ extern fn stream_close(h: i32) = "jc_stream_close";
 extern fn run(cmd: const u8[:], cwd: const u8[:], timeout_ms: i64, out: u8[>..]&) -> i32 = "jc_run";
 extern fn getcwd(out: u8[>..]&) = "jc_getcwd";
 extern fn isatty(fd: i32) -> i32 = "jc_isatty";
+
+// Terminal, for the TUI.
+extern fn term_raw(enable: i32) -> i32 = "jc_term_raw";        // 1 enter raw mode, 0 restore
+extern fn term_size() -> i32 = "jc_term_size";                 // rows * 65536 + cols
+extern fn read_byte(timeout_ms: i32) -> i32 = "jc_read_byte";  // byte, -1 timeout, -2 EOF
+extern fn term_write(s: const u8[:]) = "jc_term_write";        // unbuffered write to fd 1

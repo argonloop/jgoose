@@ -211,4 +211,52 @@ static void jc_getcwd(gs_rref out) {
 
 static int32_t jc_isatty(int32_t fd) { return isatty(fd); }
 
+
+/* ---- Terminal (TUI) ---- */
+#include <sys/ioctl.h>
+static struct termios jc_saved_termios;
+static int jc_raw_on = 0;
+/* enable=1: raw mode (no echo, no canonical, no signals, no flow control); 0: restore. */
+static int32_t jc_term_raw(int32_t enable) {
+    if (enable && !jc_raw_on) {
+        if (tcgetattr(0, &jc_saved_termios) != 0) return 0;
+        struct termios t = jc_saved_termios;
+        t.c_iflag &= ~(BRKINT | ICRNL | INPCK | ISTRIP | IXON);
+        t.c_oflag &= ~(OPOST);
+        t.c_cflag |= CS8;
+        t.c_lflag &= ~(ECHO | ICANON | IEXTEN | ISIG);
+        t.c_cc[VMIN] = 0; t.c_cc[VTIME] = 0;
+        if (tcsetattr(0, TCSAFLUSH, &t) != 0) return 0;
+        jc_raw_on = 1;
+    } else if (!enable && jc_raw_on) {
+        tcsetattr(0, TCSAFLUSH, &jc_saved_termios);
+        jc_raw_on = 0;
+    }
+    return 1;
+}
+/* Terminal size; returns rows*65536+cols, or 24*65536+80 if unknown. */
+static int32_t jc_term_size(void) {
+    struct winsize w;
+    if (ioctl(1, TIOCGWINSZ, &w) == 0 && w.ws_row > 0 && w.ws_col > 0) return (int32_t)w.ws_row * 65536 + w.ws_col;
+    return 24 * 65536 + 80;
+}
+/* One byte from stdin, waiting up to timeout_ms (0 = poll, <0 = forever). -1 on timeout, -2 on EOF/error. */
+static int32_t jc_read_byte(int32_t timeout_ms) {
+    fd_set rs; FD_ZERO(&rs); FD_SET(0, &rs);
+    struct timeval tv, *tvp = NULL;
+    if (timeout_ms >= 0) { tv.tv_sec = timeout_ms / 1000; tv.tv_usec = (timeout_ms % 1000) * 1000; tvp = &tv; }
+    int r = select(1, &rs, NULL, NULL, tvp);
+    if (r == 0) return -1;
+    if (r < 0) return -1;
+    unsigned char c;
+    ssize_t n = read(0, &c, 1);
+    if (n == 1) return c;
+    return -2;
+}
+/* Write bytes straight to fd 1, unbuffered (whole-frame writes). */
+static void jc_term_write(sl_u8 s) {
+    int64_t off = 0;
+    while (off < s.len) { ssize_t n = write(1, s.data + off, (size_t)(s.len - off)); if (n <= 0) break; off += n; }
+}
+
 #endif

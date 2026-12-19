@@ -6,8 +6,8 @@ import json;
 import src.types;
 import src.sys;
 
-struct Args { resume: u8[..64], list_sessions: bool, help: bool, version: bool, prompt: u8[>..] }
-fn new_args() -> Args { return Args { resume: [], list_sessions: false, help: false, version: false, prompt: [] }; }
+struct Args { resume: u8[..64], list_sessions: bool, help: bool, version: bool, plain: bool, prompt: u8[>..] }
+fn new_args() -> Args { return Args { resume: [], list_sessions: false, help: false, version: false, plain: false, prompt: [] }; }
 fn new_config() -> jc::Config { return jc::Config { provider: [], model: [], api_key: [], base_url: [], max_tokens: 8192, cwd: [], home: [], session_id: [], auto_approve: false, verbose: false }; }
 
 fn set_provider_defaults(cfg: jc::Config&, p: const u8[:]) {
@@ -54,6 +54,7 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
         }
         else if a == "--sessions" { args.list_sessions = true; i++; }
         else if a == "--yes" || a == "-y" { cfg.auto_approve = true; i++; }
+        else if a == "--plain" { args.plain = true; i++; }
         else if a == "--verbose" || a == "-v" { cfg.verbose = true; i++; }
         else if a == "--help" || a == "-h" { args.help = true; i++; }
         else if a == "--version" || a == "-V" { args.version = true; i++; }

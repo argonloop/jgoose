@@ -7,6 +7,8 @@ import src.ui;
 import src.config;
 import src.session;
 import src.agent;
+import src.commands;
+import src.tui;
 
 let VERSION = "0.1.0";
 
@@ -40,13 +42,23 @@ fn main() {
         print("");
         exit(if ok { 0 } else { 1 });
     }
-    ui::info(str("jgoose ", VERSION, " | ", cfg.provider, "/", cfg.model, " | session ", cfg.session_id, " | /exit to quit"));
+    if sys::isatty(0) != 0 && sys::isatty(1) != 0 && !args.plain {
+        tui::run(cfg, history, usage);
+        session::save(cfg, history);
+        return;
+    }
+    ui::info(str("jgoose ", VERSION, " | ", cfg.provider, "/", cfg.model, " | session ", cfg.session_id, " | /help, /quit"));
     loop {
         var line: u8[>..] = [];
         guard ui::prompt(line) else { break; }
         guard line.len > 0 else { continue; }
-        if line == "/exit" || line == "/quit" { break; }
-        history.push(user_msg(line));
+        var p: u8[>..] = [];
+        if line[0] == '/' {
+            let act = commands::dispatch(cfg, history, usage, line, p);
+            if act == commands::QUIT { break; }
+            guard act == commands::SEND || act == commands::SIDE else { continue; }
+        } else { p.append(line); }
+        history.push(user_msg(p));
         agent::run_turn(cfg, history, usage);
         session::save(cfg, history);
     }

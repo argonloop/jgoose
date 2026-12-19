@@ -47,7 +47,8 @@ fn complete(cfg: const jc::Config&, system: const u8[:], tools_json: const u8[:]
     var rc: i32 = 1;
     while rc == 1 {
         var chunk: u8[>..] = [];
-        rc = sys::stream_poll(h, 200, chunk);
+        rc = sys::stream_poll(h, 50, chunk);
+        if ui::poll_cancel() { sys::stream_close(h); err.append("cancelled"); return false; }
         guard rc >= 0 else { sys::stream_close(h); format(err, "provider: transport error: ", chunk); return false; }
         let status = sys::stream_status(h);
         if raw.len < 65536 { raw.append(chunk); }

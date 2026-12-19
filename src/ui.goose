@@ -77,3 +77,7 @@ fn confirm(q: const u8[:]) -> bool {
 }
 // Read one user prompt. Returns false at EOF.
 fn prompt(out: u8[>..]&) -> bool { ::write_stdout("\n"); esc(GREEN); esc(BOLD); ::write_stdout("> "); esc(RESET); ::flush_stdout(); return ::read_line(out); }
+
+// Cancel hook: the provider calls this between stream polls; the TUI makes it
+// return true after Esc / Ctrl+C. Plain mode never cancels.
+fn poll_cancel() -> bool { return false; }

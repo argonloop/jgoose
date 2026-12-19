@@ -5,6 +5,8 @@ import json;
 import src.types;
 import src.sys;
 import src.ui;
+import src.pricing;
+import src.config;
 
 // Sends system + history + tools to cfg.provider, streams text via ui::stream_text,
 // and pushes exactly one ASSISTANT jc::Msg (text + tool_use blocks) onto history.
@@ -36,7 +38,7 @@ fn complete_once(cfg: const jc::Config&, system: const u8[:], tools_json: const 
     let h = sys::stream_open(url, headers, body);
     guard h >= 0 else { err.append("provider: no free stream slot"); return false; }
 
-    var p = Parser { kind: -1, index: -1, in_tok: 0, out_tok: 0, failed: false };
+    var p = Parser { kind: -1, index: -1, in_tok: 0, out_tok: 0, failed: false, cost: 0.0, has_cost: false };
     var cur_id: u8[>..] = [];
     var cur_name: u8[>..] = [];
     var cur_text: u8[>..] = [];
@@ -86,11 +88,14 @@ fn complete_once(cfg: const jc::Config&, system: const u8[:], tools_json: const 
     flush(p, cur_id, cur_name, cur_text, blocks);
     usage.input_tokens += p.in_tok;
     usage.output_tokens += p.out_tok;
+    usage.last_input_tokens = p.in_tok;
+    // OpenRouter's exact usage.cost when present, else catalog prices.
+    usage.cost_usd += if p.has_cost { p.cost } else { pricing::cost(cfg, p.in_tok, p.out_tok) };
     history.push(jc::Msg { role: jc::ASSISTANT, blocks: copy(blocks) });
     return true;
 }
 
-struct Parser { kind: i64, index: i64, in_tok: i64, out_tok: i64, failed: bool }
+struct Parser { kind: i64, index: i64, in_tok: i64, out_tok: i64, failed: bool, cost: f64, has_cost: bool }
 
 // Finishes the block being accumulated, if any.
 fn flush(p: Parser&, id: u8[>..]&, name: u8[>..]&, text: u8[>..]&, blocks: jc::Block[>..]&) {
@@ -120,7 +125,7 @@ fn anthropic_body(cfg: const jc::Config&, system: const u8[:], tools_json: const
     var first_msg = true;
     for m in history {
         var n = 0;
-        for b in m.blocks { if b.kind == jc::TOOL_USE || b.kind == jc::TOOL_RESULT || (b.kind == jc::TEXT && b.text.len > 0) { n++; } }
+        for b in m.blocks { if b.kind == jc::TOOL_USE || b.kind == jc::TOOL_RESULT || (b.kind == jc::IMAGE && m.role == jc::USER) || (b.kind == jc::TEXT && b.text.len > 0) { n++; } }
         guard n > 0;
         if !first_msg { out.push(','); }
         first_msg = false;
@@ -132,6 +137,10 @@ fn anthropic_body(cfg: const jc::Config&, system: const u8[:], tools_json: const
             if b.kind == jc::TEXT && b.text.len > 0 {
                 if !first { out.push(','); } first = false;
                 out.append("{\"type\":\"text\",\"text\":"); json::format_string(out, b.text); out.push('}');
+            } else if b.kind == jc::IMAGE && m.role == jc::USER {
+                if !first { out.push(','); } first = false;
+                out.append("{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":"); json::format_string(out, b.name);
+                out.append(",\"data\":"); json::format_string(out, b.text); out.append("}}");
             } else if b.kind == jc::TOOL_USE {
                 if !first { out.push(','); } first = false;
                 out.append("{\"type\":\"tool_use\",\"id\":"); json::format_string(out, b.id);
@@ -220,6 +229,7 @@ fn openai_body(cfg: const jc::Config&, system: const u8[:], tools_json: const u8
         out.push(','); json::format_key(out, if cfg.base_url.len == 0 || find(cfg.base_url, "api.openai.com") >= 0 { "max_completion_tokens" } else { "max_tokens" }); json::format_int(out, cfg.max_tokens);
     }
     out.append(",\"stream\":true,\"stream_options\":{\"include_usage\":true}");
+    if find(cfg.base_url, "openrouter.ai") >= 0 { out.append(",\"usage\":{\"include\":true}"); }
     if trim(tools_json).len > 2 {
         out.append(",\"tools\":");
         guard openai_tools(tools_json, out, err) else { return false; }
@@ -268,8 +278,21 @@ fn openai_body(cfg: const jc::Config&, system: const u8[:], tools_json: const u8
                 out.push('}');
             }
             var txt: u8[>..] = [];
-            for b in m.blocks { if b.kind == jc::TEXT { txt.append(b.text); } }
-            if txt.len > 0 {
+            var nimg = 0;
+            for b in m.blocks { if b.kind == jc::TEXT { txt.append(b.text); } else if b.kind == jc::IMAGE { nimg++; } }
+            if nimg > 0 {
+                if !first_msg { out.push(','); } first_msg = false;
+                out.append("{\"role\":\"user\",\"content\":[");
+                var first = true;
+                if txt.len > 0 { out.append("{\"type\":\"text\",\"text\":"); json::format_string(out, txt); out.push('}'); first = false; }
+                for b in m.blocks {
+                    guard b.kind == jc::IMAGE;
+                    if !first { out.push(','); } first = false;
+                    out.append("{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:");
+                    json::format_escaped(out, b.name); out.append(";base64,"); json::format_escaped(out, b.text); out.append("\"}}");
+                }
+                out.append("]}");
+            } else if txt.len > 0 {
                 if !first_msg { out.push(','); } first_msg = false;
                 out.append("{\"role\":\"user\",\"content\":"); json::format_string(out, txt); out.push('}');
             }
@@ -325,6 +348,8 @@ fn openai_event(data: const u8[:], p: Parser&, id: u8[>..]&, name: u8[>..]&, tex
         let a, _ = json::as_i64(json::member(u, "prompt_tokens"));
         let o, _ = json::as_i64(json::member(u, "completion_tokens"));
         p.in_tok += a; p.out_tok += o;
+        let c, has_c = json::as_f64(json::member(u, "cost"));
+        if has_c { p.cost += c; p.has_cost = true; }
     }
     let choices = json::member(root, "choices");
     guard choices else { return; }
@@ -403,8 +428,35 @@ fn retryable(err: const u8[:]) -> bool {
 }
 
 // complete_once with retries on rate limits, overload and transient network errors
-// (4 attempts, 2s/4s/8s backoff; Esc during the wait cancels).
+// (4 attempts, 2s/4s/8s backoff; Esc during the wait cancels). If it still fails with a
+// retryable error and cfg.fallback_model is set ("id" or "id@provider"), retries once with it.
 fn complete(cfg: const jc::Config&, system: const u8[:], tools_json: const u8[:], history: jc::Msg[>..]&, usage: jc::Usage&, err: u8[>..]&) -> bool {
+    var e: u8[>..] = [];
+    if complete_retry(cfg, system, tools_json, history, usage, e) { return true; }
+    guard cfg.fallback_model.len > 0 && retryable(e) else { err.append(e); return false; }
+    var fb = copy(cfg);
+    let spec = cfg.fallback_model[..];
+    let at = find(spec, "@");
+    if at >= 0 {
+        let prov = spec[at + 1..];
+        config::set_provider_defaults(fb, prov);
+        fb.api_key.clear();
+        if prov == "openai" { config::set_key(fb, "OPENAI_API_KEY"); }
+        else if prov == "openrouter" { config::set_key(fb, "OPENROUTER_API_KEY"); }
+        else { config::set_key(fb, "ANTHROPIC_API_KEY"); }
+        fb.model.clear(); fb.model.append(spec[..at]);
+    } else {
+        fb.model.clear(); fb.model.append(spec);
+    }
+    fb.fallback_model.clear();
+    ui::info(str("↪ ", e, " · falling back to ", fb.model));
+    var e2: u8[>..] = [];
+    guard complete_retry(fb, system, tools_json, history, usage, e2) else { format(err, e, "; fallback ", fb.model, ": ", e2); return false; }
+    ui::info(str("↪ answered by ", fb.model));
+    return true;
+}
+
+fn complete_retry(cfg: const jc::Config&, system: const u8[:], tools_json: const u8[:], history: jc::Msg[>..]&, usage: jc::Usage&, err: u8[>..]&) -> bool {
     var attempt = 1;
     loop {
         var e: u8[>..] = [];

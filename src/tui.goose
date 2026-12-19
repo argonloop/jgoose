@@ -4,6 +4,7 @@ namespace tui;
 import std;
 import os;
 import src.types;
+import src.config;
 import src.sys;
 import src.ui;
 import src.agent;
@@ -39,7 +40,7 @@ fn update_status(cfg: const jc::Config&, history: const jc::Msg[:], usage: const
     tv::mode = cfg.mode;
     tv::todo.clear(); tools::todo_lines(tv::todo);
     var cwd: u8[>..] = []; short_cwd(cfg, cwd);
-    tv::set_header(str("jgoose ", VERSION, " · ", cfg.provider, "/", cfg.model, " · ", cfg.session_id,
+    tv::set_header(str("jgoose ", VERSION, " · ", config::provider_label(cfg), " · ", cfg.model, " · ", cfg.session_id,
         " · ↑", usage.input_tokens, " ↓", usage.output_tokens, " tok · ", cwd));
 }
 
@@ -48,7 +49,7 @@ fn banner(cfg: const jc::Config&) {
     let y = "\x1b[38;5;214m"; let d = "\x1b[2m"; let r = "\x1b[0m"; let b = "\x1b[1m";
     var t: u8[>..] = [];
     t.append(str(y, "   __     ", r, b, "jgoose", r, d, " v", VERSION, r, "\n"));
-    t.append(str(y, " >(o )___ ", r, d, "model ", r, cfg.provider, "/", cfg.model, "\n"));
+    t.append(str(y, " >(o )___ ", r, d, "model ", r, config::provider_label(cfg), " · ", cfg.model, "\n"));
     t.append(str(y, "  ( ._> / ", r, d, "cwd   ", r, cwd, "\n"));
     t.append(str(y, "   `---'  ", r, d, "session ", cfg.session_id, r, "\n"));
     t.append("\n");
@@ -210,7 +211,7 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
     tv::enter();
     render_history(history);
     if history.len == 0 { banner(cfg); }
-    else { ui::info(str("jgoose ", VERSION, " · ", cfg.provider, "/", cfg.model, " · resumed ", cfg.session_id)); }
+    else { ui::info(str("jgoose ", VERSION, " · ", config::provider_label(cfg), " · ", cfg.model, " · resumed ", cfg.session_id)); }
     var armed = false;   // Ctrl+C pressed once on an empty composer
     var last_size = 0;
     loop {

@@ -133,3 +133,33 @@ fn usage() {
     print("env: ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY JCODE_PROVIDER JCODE_MODEL JCODE_BASE_URL JCODE_HOME");
     print("config: ~/.jcode-goose/config.json {provider, model, base_url, max_tokens}");
 }
+
+// User-facing provider name: OpenRouter runs on the OpenAI-compatible client, so derive it from the URL.
+fn provider_label(cfg: const jc::Config&) -> const u8[:] {
+    if find(cfg.base_url, "openrouter.ai") >= 0 { return "openrouter"; }
+    if cfg.provider == "anthropic" { return "anthropic"; }
+    return "openai";
+}
+
+// Persists the current provider + model to <home>/config.json so the next jgoose start uses it.
+// Keeps max_tokens from the existing file; writes base_url only when it is not the provider default.
+fn save_default(cfg: const jc::Config&) -> bool {
+    let path = str(cfg.home, "/config.json");
+    var max_tok: i64 = 0;
+    var text: u8[>..] = [];
+    if ::read_file(path, text) {
+        var r = json::reader(text);
+        var scratch: u8[>..] = [];
+        json::each_member(r) { key => if key == "max_tokens" { max_tok = json::read_int(r); } else { json::skip(r); } };
+    }
+    let label = provider_label(cfg);
+    var def = new_config();
+    set_provider_defaults(def, label);
+    var out: u8[>..] = [];
+    out.append("{\n  "); json::format_key(out, "provider"); json::format_string(out, label);
+    out.append(",\n  "); json::format_key(out, "model"); json::format_string(out, cfg.model);
+    if cfg.base_url != def.base_url { out.append(",\n  "); json::format_key(out, "base_url"); json::format_string(out, cfg.base_url); }
+    if max_tok > 0 { out.append(",\n  "); json::format_key(out, "max_tokens"); json::format_int(out, max_tok); }
+    out.append("\n}\n");
+    return ::write_file_atomic(path, out);
+}

@@ -218,7 +218,7 @@ fn fetch_models(cfg: const jc::Config&, ids: u8[>..]&) -> bool {
 }
 
 fn show_models(cfg: const jc::Config&, filter: const u8[:], out: u8[>..]&) {
-    out.append(str("current: ", cfg.model, " (", cfg.provider, " @ ", cfg.base_url, ")\n"));
+    out.append(str("current: ", config::provider_label(cfg), " · ", cfg.model, "\n"));
     var ids: u8[>..] = [];
     if fetch_models(cfg, ids) {
         var shown = 0; var total = 0; var line: u8[>..] = [];
@@ -312,7 +312,8 @@ fn switch_model(cfg: jc::Config&, arg: const u8[:]) {
         guard name.len <= 128 else { ui::error("model name too long"); return; }
         cfg.model.clear(); cfg.model.append(name);
     }
-    ui::info(str("model: ", cfg.model, " (", cfg.provider, " @ ", cfg.base_url, ")"));
+    let saved = config::save_default(cfg);
+    ui::info(str("model: ", config::provider_label(cfg), " · ", cfg.model, if saved { "  (saved as default for new sessions)" } else { "" }));
 }
 
 fn rewind(history: jc::Msg[>..]&, arg: const u8[:]) -> i32 {

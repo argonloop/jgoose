@@ -47,7 +47,7 @@ fn main() {
         session::save(cfg, history);
         return;
     }
-    ui::info(str("jgoose ", VERSION, " | ", cfg.provider, "/", cfg.model, " | session ", cfg.session_id, " | /help, /quit"));
+    ui::info(str("jgoose ", VERSION, " | ", config::provider_label(cfg), " · ", cfg.model, " | session ", cfg.session_id, " | /help, /quit"));
     loop {
         var line: u8[>..] = [];
         guard ui::prompt(line) else { break; }

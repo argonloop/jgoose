@@ -23,6 +23,7 @@ fn run_turn(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) -
         var err: u8[>..] = [];
         guard provider::complete(cfg, system, schema, history, usage, err) else { ui::error(err); return false; }
         var results: jc::Block[>..] = [];
+        var cancelled = false;
         var idx = 0;
         for m in history { idx++; guard idx == history.len; for b in m.blocks {
             guard b.kind == jc::TOOL_USE;
@@ -30,9 +31,11 @@ fn run_turn(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) -
             var out: u8[>..] = [];
             let ok = tools::exec(cfg, b.name, b.text, out);
             ui::tool_end(b.name, out, !ok);
+            if find(out, "[cancelled by user]") >= 0 { cancelled = true; }
             results.push(jc::Block { kind: jc::TOOL_RESULT, is_error: !ok, id: copy(b.id), name: copy(b.name), text: copy(out) });
         } }
         guard results.len > 0 else { return true; }
         history.push(jc::Msg { role: jc::USER, blocks: copy(results) });
+        if cancelled { ui::error("cancelled"); return false; }   // Esc/Ctrl+C stops the whole turn
     }
 }

@@ -41,17 +41,21 @@ fn summarize(out: u8[>..]&, input_json: const u8[:]) {
     oneline(out, input_json, 100);
 }
 
+var in_thinking = false;   // plain mode: break the line when reasoning ends
 fn stream_text(s: const u8[:]) {
     if tv::active { tv::append(tv::K_TEXT, s); tv::draw_soon(); return; }
+    if in_thinking { in_thinking = false; ::write_stdout("\n\n"); }
     ::write_stdout(s); ::flush_stdout(); }   // assistant text delta
 fn stream_thinking(s: const u8[:]) {
     if tv::active { tv::append(tv::K_THINK, s); tv::draw_soon(); return; }
+    if !in_thinking { in_thinking = true; esc(DIM); ::write_stdout("thinking: "); esc(RESET); }
     esc(ITAL); ::write_stdout(s); esc(RESET); ::flush_stdout(); }
 
 fn tool_start(name: const u8[:], input_json: const u8[:]) {
     var l: u8[>..] = [];
     summarize(l, input_json);
     if tv::active { tv::add(tv::K_RUN, str(name, "\t", l)); tv::draw(); return; }
+    in_thinking = false;
     ::write_stdout("\n"); esc(DIM); ::write_stdout(str("> ", name, " ", l)); esc(RESET); ::write_stdout("\n"); ::flush_stdout();
 }
 

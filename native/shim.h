@@ -159,6 +159,10 @@ static void jc_stream_close(int32_t h) {
     memset(s, 0, sizeof *s);
 }
 
+static int jc_raw_on = 0;
+static volatile sig_atomic_t jc_run_sigint = 0;
+static void jc_run_on_sigint(int sig) { (void)sig; jc_run_sigint = 1; }
+
 /* Run `/bin/sh -c cmd` in cwd (empty = current), stdout+stderr merged into out.
    timeout_ms <= 0 means none. Returns exit code, 124 on timeout, -1 on spawn failure. */
 static int32_t jc_run(sl_u8 cmd, sl_u8 cwd, int64_t timeout_ms, gs_rref out) {
@@ -180,8 +184,19 @@ static int32_t jc_run(sl_u8 cmd, sl_u8 cwd, int64_t timeout_ms, gs_rref out) {
     free(c); free(d);
     struct timespec t0; clock_gettime(CLOCK_MONOTONIC, &t0);
     char buf[8192];
-    int timed_out = 0;
+    int timed_out = 0, cancelled = 0;
+    /* Ctrl+C (plain mode, SIGINT) or Esc / Ctrl+C (TUI raw mode, read from stdin) cancels the command, not jgoose. */
+    jc_run_sigint = 0;
+    void (*old_int)(int) = signal(SIGINT, jc_run_on_sigint);
     for (;;) {
+        if (jc_run_sigint) { kill(-pid, SIGKILL); cancelled = 1; break; }
+        if (jc_raw_on) {
+            fd_set ks; FD_ZERO(&ks); FD_SET(0, &ks);
+            struct timeval z = { 0, 0 };
+            if (select(1, &ks, NULL, NULL, &z) > 0) {
+                unsigned char k; if (read(0, &k, 1) == 1 && (k == 27 || k == 3)) { kill(-pid, SIGKILL); cancelled = 1; break; }
+            }
+        }
         fd_set rs; FD_ZERO(&rs); FD_SET(fds[0], &rs);
         struct timeval tv = { 0, 100000 };
         int r = select(fds[0] + 1, &rs, NULL, NULL, &tv);
@@ -197,8 +212,10 @@ static int32_t jc_run(sl_u8 cmd, sl_u8 cwd, int64_t timeout_ms, gs_rref out) {
         }
     }
     close(fds[0]);
+    signal(SIGINT, old_int);
     int status = 0;
     waitpid(pid, &status, 0);
+    if (cancelled) { const char *m = "\n[cancelled by user]"; gs_bld_append(out, m, strlen(m)); return 130; }
     if (timed_out) return 124;
     if (WIFEXITED(status)) return WEXITSTATUS(status);
     return 128 + (WIFSIGNALED(status) ? WTERMSIG(status) : 0);
@@ -215,7 +232,6 @@ static int32_t jc_isatty(int32_t fd) { return isatty(fd); }
 /* ---- Terminal (TUI) ---- */
 #include <sys/ioctl.h>
 static struct termios jc_saved_termios;
-static int jc_raw_on = 0;
 /* enable=1: raw mode (no echo, no canonical, no signals, no flow control); 0: restore. */
 static void jc_term_restore_hard(void) {
     if (!jc_raw_on) return;

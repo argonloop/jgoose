@@ -73,10 +73,12 @@ out=$(printf 'hi plain\n/quit\n' | "$bin" --plain 2>&1); has "$out" "pong: hi pl
 if command -v tmux >/dev/null; then
     s=jgoose-cli-test-$$
     tmux new-session -d -x 120 -y 40 -s "$s" -c "$work/proj" "env JGOOSE_HOME=$JGOOSE_HOME JGOOSE_PROVIDER=openai OPENAI_API_KEY=sk-test JGOOSE_BASE_URL=$JGOOSE_BASE_URL JGOOSE_MODEL=fake-model $bin"
-    sleep 1; tmux send-keys -t "$s" 'hello tui' Enter
+    for _ in $(seq 100); do has "$(tmux capture-pane -p -t "$s")" "jgoose v" && break; sleep 0.1; done
+    tmux send-keys -t "$s" 'hello tui' Enter
     pane=""; for _ in $(seq 50); do pane=$(tmux capture-pane -p -t "$s"); has "$pane" "pong: hello tui" && break; sleep 0.1; done
     has "$pane" "pong: hello tui"; check $? "TUI chat turn renders reply" "$pane"
-    tmux send-keys -t "$s" '/quit' Enter; sleep 0.5
+    tmux send-keys -t "$s" '/quit' Enter
+    for _ in $(seq 50); do tmux has-session -t "$s" 2>/dev/null || break; sleep 0.1; done
     tmux has-session -t "$s" 2>/dev/null; [ $? != 0 ]; check $? "TUI /quit exits"
     tmux kill-session -t "$s" 2>/dev/null
 fi

@@ -23,7 +23,9 @@ fn main() {
     conf.append("\"bad\":{\"command\":\"/nonexistent/server\"},");
     conf.append("\"web\":{\"url\":\"http://127.0.0.1:18765/mcp\",\"headers\":{\"X-Test\":\"1\"}}}}");
     let hs = sys::proc_open(str("exec python3 ", cwd, "/tests/fixtures/mcp_http_server.py 18765"), "", 0);
-    ::sleep_ms(700);
+    // wait until the HTTP fixture accepts connections (slow CI runners need more than a fixed sleep)
+    var wo: u8[>..] = [];
+    sys::run("for i in $(seq 150); do curl -s -o /dev/null http://127.0.0.1:18765/ && exit 0; sleep 0.1; done; exit 1", "", 20000, wo);
     var p: u8[>..] = []; p.append(jd); p.append("/mcp.json"); ::write_file(p, conf);
     var cfg = jc::Config { provider: [], model: [], api_key: [], base_url: [], max_tokens: 1000, cwd: [], home: [], session_id: [], auto_approve: true, mode: 0, verbose: false };
     cfg.cwd.append(dir); cfg.home.append("/nonexistent-home"); cfg.provider.append("anthropic"); cfg.model.append("m1");

@@ -158,7 +158,8 @@ fn main() {
     let log = str(D, "/req.json");
     var cwd0: u8[>..] = []; sys::getcwd(cwd0);
     let srv = sys::proc_open(str("exec python3 ", cwd0, "/tests/fixtures/fake_anthropic_summary.py 18791 ", log), "", 0);
-    ::sleep_ms(800);
+    var wo: u8[>..] = [];   // wait until the fake server accepts connections
+    sys::run("for i in $(seq 150); do curl -s -o /dev/null http://127.0.0.1:18791/ && exit 0; sleep 0.1; done; exit 1", "", 20000, wo);
     var e:     u8[>..]      = [];
     var empty: jc::Msg[>..] = [];
     check(!agent::compact(cfg, empty, us, e) && e == "nothing to compact", "compact empty");

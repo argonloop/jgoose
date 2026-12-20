@@ -63,6 +63,20 @@ static size_t jc_write_bld(char *ptr, size_t sz, size_t n, void *ud) {
     return sz * n;
 }
 
+/* TLS roots. A statically linked Linux build has one compiled-in CA path; distros differ,
+   so use SSL_CERT_FILE or the first bundle that exists. macOS uses the system store. */
+static void jc_tls_setup(CURL *c) {
+#ifndef __APPLE__
+    static const char *cand[] = { "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt",
+        "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem", "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", NULL };
+    const char *env = getenv("SSL_CERT_FILE");
+    if (env && env[0] && access(env, R_OK) == 0) { curl_easy_setopt(c, CURLOPT_CAINFO, env); return; }
+    for (int i = 0; cand[i]; i++) if (access(cand[i], R_OK) == 0) { curl_easy_setopt(c, CURLOPT_CAINFO, cand[i]); return; }
+#else
+    (void)c;
+#endif
+}
+
 /* Blocking request. method "GET"/"POST". Appends body to out.
    Returns HTTP status, or -curlcode on transport error (message in out). */
 static int32_t jc_http(sl_u8 method, sl_u8 url, sl_u8 headers, sl_u8 body, int32_t timeout_s, gs_rref out) {
@@ -78,6 +92,7 @@ static int32_t jc_http(sl_u8 method, sl_u8 url, sl_u8 headers, sl_u8 body, int32
     curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 30L);
+    jc_tls_setup(c);
     if (timeout_s > 0) curl_easy_setopt(c, CURLOPT_TIMEOUT, (long)timeout_s);
     if (body.len > 0 || strcmp(m, "POST") == 0) {
         curl_easy_setopt(c, CURLOPT_POSTFIELDS, (const char *)body.data);
@@ -138,6 +153,7 @@ static int32_t jc_stream_open(sl_u8 url, sl_u8 headers, sl_u8 body) {
     /* A dead connection must not hang a turn forever: 30s to connect, and abort if
        under 1 byte/s arrives for 180s (providers send SSE keepalives while thinking). */
     curl_easy_setopt(s->c, CURLOPT_CONNECTTIMEOUT, 30L);
+    jc_tls_setup(s->c);
     curl_easy_setopt(s->c, CURLOPT_LOW_SPEED_LIMIT, 1L);
     curl_easy_setopt(s->c, CURLOPT_LOW_SPEED_TIME, 180L);
     curl_easy_setopt(s->c, CURLOPT_WRITEFUNCTION, jc_write_mem);
@@ -465,10 +481,18 @@ static void jc_proc_close(int32_t h) {
     memset(p, 0, sizeof *p);
 }
 /* Absolute path of the running executable (for spawning jgoose subagents). */
+#ifdef __APPLE__
 #include <mach-o/dyld.h>
 static void jc_self_exe(gs_rref out) {
     char buf[4096]; uint32_t n = sizeof buf;
     if (_NSGetExecutablePath(buf, &n) == 0) { char real[4096]; if (realpath(buf, real)) gs_bld_append(out, real, strlen(real)); else gs_bld_append(out, buf, strlen(buf)); }
 }
+#else
+static void jc_self_exe(gs_rref out) {
+    char buf[4096];
+    ssize_t n = readlink("/proc/self/exe", buf, sizeof buf - 1);
+    if (n > 0) gs_bld_append(out, buf, (size_t)n);
+}
+#endif
 
 #endif

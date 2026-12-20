@@ -162,7 +162,7 @@ fn load(cfg: jc::Config&, args: Args&, err: u8[>..]&) -> bool {
 }
 
 fn usage() {
-    print("usage: jcode [options] [prompt...]");
+    print("usage: jgoose [options] [prompt...]");
     print("  --provider P   anthropic | openai | openrouter");
     print("  --model M      model name");
     print("  --resume ID    continue a saved session");

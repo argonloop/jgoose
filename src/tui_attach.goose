@@ -53,15 +53,18 @@ fn add_clip(path: const u8[:]) -> u8[>..] {
     return str("[Image #", nclip, "]");
 }
 
-// Ctrl+V: saves the macOS clipboard image (if any) to a temp file. Returns the tag, or "" if none.
+// Ctrl+V: saves the clipboard image (if any) to a temp file. Returns the tag, or "" if none.
+// macOS: pngpaste or osascript. Linux: wl-paste (Wayland) or xclip (X11).
 fn paste_clipboard(cfg: const jc::Config&) -> u8[>..] {
     let path = str("/tmp/jgoose-clip-", ::time_ns(), ".png");
     var o: u8[>..] = [];
     var code = sys::run(str("command -v pngpaste >/dev/null && pngpaste '", path, "'"), cfg.cwd, 10000, o);
     if code != 0 || !::file_exists(path) {
         o.clear();
-        let script = str("osascript -e 'set f to open for access POSIX file \"", path, "\" with write permission' ",
-                         "-e 'write (the clipboard as «class PNGf») to f' -e 'close access f'");
+        let script = str("if command -v osascript >/dev/null; then osascript -e 'set f to open for access POSIX file \"", path, "\" with write permission' ",
+                         "-e 'write (the clipboard as «class PNGf») to f' -e 'close access f'; ",
+                         "elif command -v wl-paste >/dev/null; then wl-paste --type image/png > '", path, "'; ",
+                         "else xclip -selection clipboard -t image/png -o > '", path, "'; fi");
         code = sys::run(script, cfg.cwd, 10000, o);
     }
     var data: u8[>..] = [];

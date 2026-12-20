@@ -1,0 +1,59 @@
+#!/bin/sh
+# Builds release binaries into dist/:
+#   jgoose-<ver>-macos-universal.tar.gz   (arm64 + x86_64, links only system libcurl)
+#   jgoose-<ver>-linux-x86_64.tar.gz      (static, musl, no runtime dependencies)
+#   jgoose-<ver>-linux-arm64.tar.gz       (static, musl, no runtime dependencies)
+# plus SHA256SUMS. Needs: goose, Xcode command line tools (macOS part), docker (Linux part).
+# Usage: scripts/release.sh [macos] [linux]   (default: both)
+set -eu
+cd "$(dirname "$0")/.."
+ROOT=$(pwd)
+VER=$(sed -n 's/^let VERSION: const u8\[:\] = "\([^"]*\)".*/\1/p' src/types.goose)
+[ -n "$VER" ] || { echo "cannot read version from src/types.goose" >&2; exit 1; }
+TARGETS=${*:-macos linux}
+B="$ROOT/build/release"
+D="$ROOT/dist"
+rm -rf "$B"; mkdir -p "$B" "$D"
+
+# 1. One portable C file (program + Goose runtime), next to the native shim.
+echo "== goose -> C (v$VER)"
+goose -o "$B/jgoose.c" jcode.goose --standalone
+sed -i.bak 's|#include ".*native/shim.h"|#include "shim.h"|' "$B/jgoose.c" && rm -f "$B/jgoose.c.bak"
+cp native/shim.h native/anchor.c "$B/"
+
+pack() {  # pack <name> <binary>
+    dir="$B/$1"; mkdir -p "$dir"
+    cp "$2" "$dir/jgoose"; chmod 755 "$dir/jgoose"
+    cp README.md LICENSE "$dir/" 2>/dev/null || cp README.md "$dir/"
+    COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -C "$B" -czf "$D/$1.tar.gz" "$1" 2>/dev/null || tar -C "$B" -czf "$D/$1.tar.gz" "$1"
+    echo "   -> dist/$1.tar.gz"
+}
+
+for t in $TARGETS; do
+case $t in
+macos)
+    echo "== macOS universal"
+    for arch in arm64 x86_64; do
+        cc -O2 -arch $arch -mmacosx-version-min=12.0 -w "$B/jgoose.c" "$B/anchor.c" -o "$B/jgoose-$arch" -lcurl -lm -pthread
+    done
+    lipo -create "$B/jgoose-arm64" "$B/jgoose-x86_64" -output "$B/jgoose-macos"
+    pack "jgoose-$VER-macos-universal" "$B/jgoose-macos"
+    ;;
+linux)
+    for p in amd64:x86_64 arm64:arm64; do
+        plat=${p%%:*}; name=${p##*:}
+        echo "== Linux $name (static, docker --platform linux/$plat)"
+        docker run --rm --platform "linux/$plat" -v "$B:/src" -w /src alpine:3.21 sh -ec '
+            apk add -q build-base pkgconf curl-dev curl-static openssl-libs-static nghttp2-static \
+                zlib-static brotli-static zstd-static c-ares-dev libidn2-static libunistring-static libpsl-static >/dev/null
+            gcc -O2 -static -w jgoose.c anchor.c -o jgoose-linux-'"$name"' $(pkg-config --static --libs libcurl) -lm -pthread
+            strip jgoose-linux-'"$name"''
+        pack "jgoose-$VER-linux-$name" "$B/jgoose-linux-$name"
+    done
+    ;;
+*) echo "unknown target: $t (macos | linux)" >&2; exit 2 ;;
+esac
+done
+
+(cd "$D" && shasum -a 256 jgoose-$VER-*.tar.gz > SHA256SUMS)
+echo "== done"; ls -lh "$D"

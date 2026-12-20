@@ -10,3 +10,12 @@ tests/agent_features_test
 tests/render_test
 tests/provider_test
 tests/proc_test
+/build/
+/dist/
+.DS_Store
+tests/tmp_agent/
+tests/tests/
+tests/agent_tools_test
+tests/mcp_test
+tests/shim_test
+tests/ui_commands_test

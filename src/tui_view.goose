@@ -20,6 +20,7 @@ let KEY_UP:        i32 = 1000; let KEY_DOWN: i32 = 1001; let KEY_LEFT: i32 = 100
 let KEY_HOME:      i32 = 1004; let KEY_END: i32 = 1005; let KEY_DEL: i32 = 1006;
 let KEY_PGUP:      i32 = 1007; let KEY_PGDN: i32 = 1008; let KEY_ESC: i32 = 1009; let KEY_ALT_ENTER: i32 = 1010;
 let KEY_SHIFT_TAB: i32 = 1011; let KEY_PASTED: i32 = 1012;
+let KEY_WHEEL_UP:  i32 = 1013; let KEY_WHEEL_DOWN: i32 = 1014; let KEY_SHIFT_UP: i32 = 1015; let KEY_SHIFT_DOWN: i32 = 1016;
 
 let RESET = "\x1b[0m";
 let PLACEHOLDER = "Ask jgoose anything · / commands · @ files · ! shell · # memory";
@@ -31,8 +32,10 @@ var busy:       bool = false;
 var pasting:    bool = false;
 var full_clear: bool = true;
 var tr:         u8[>..];  // segments: 0x01, kind, text...
-var last_kind:  u8  = 0;
-var scroll:     i64 = 0;  // visual lines scrolled up from the bottom
+var last_kind:  u8   = 0;
+var scroll:     i64  = 0; // visual lines scrolled up from the bottom
+var last_total: i64  = 0; // visual line count at the previous draw (keeps a scrolled view anchored)
+var mouse:      bool = true; // wheel scrolling via SGR mouse reports (JGOOSE_MOUSE=0 turns it off)
 var inp:        u8[>..];  // composer text
 var cur:        i64 = 0;  // byte cursor in inp
 var hdr:        u8[>..];  // header text (kept for callers; the banner replaces the old bar)
@@ -197,8 +200,42 @@ fn render_banner(text: const u8[:], width: i64) {
     emit(" ", "", bot);
 }
 
-fn render_seg(kind: u8, text: const u8[:], width: i64) {
+// Reasoning is shown as a short summary in the flow: at most THINK_SENTENCES sentences, the
+// latest ones while it streams, the first ones once the model has moved on.
+let THINK_SENTENCES: i64 = 3;
+fn sentence_ends(text: const u8[:], ends: i64[>..]&) {
+    var i = 0;
+    while i < text.len {
+        let c = text[i];
+        let at_end = i + 1 >= text.len;
+        if c == '\n' && !at_end && text[i + 1] == '\n' { ends.push(i); i += 2; continue; }
+        if (c == '.' || c == '!' || c == '?') && (at_end || text[i + 1] == ' ' || text[i + 1] == '\n') { ends.push(i + 1); }
+        i++;
+    }
+    if ends.len == 0 || ends[ends.len - 1] < text.len { ends.push(text.len); }
+}
+fn think_summary(text: const u8[:], live: bool, out: u8[>..]&) {
+    var ends: i64[>..] = [];
+    sentence_ends(text, ends);
+    if ends.len <= THINK_SENTENCES { out.append(text); return; }
+    var a: i64 = 0; var b: i64 = 0;
+    if live { a = ends[ends.len - THINK_SENTENCES - 1]; b = text.len; out.append("… "); }
+    else { b = ends[THINK_SENTENCES - 1]; }
+    var sp = false;   // whitespace runs (line breaks, paragraph gaps) become one space
+    for c in trim(text[a..b]) {
+        if c == '\n' || c == ' ' || c == '\r' { if !sp { out.push(' '); } sp = true; } else { out.push(c); sp = false; }
+    }
+    if !live { out.append(" …"); }
+}
+
+fn render_seg(kind: u8, text: const u8[:], width: i64, live: bool) {
     if kind == K_BANNER { render_banner(text, width); return; }
+    if kind == K_THINK {
+        var s: u8[>..] = []; think_summary(text, live, s);
+        var first = true;
+        each_split(s, '\n') { wrap_line(it, width, "\x1b[2m✻\x1b[0m ", "  ", "\x1b[2;3m", first, false); first = false; };
+        return;
+    }
     if kind == K_RUN || kind == K_OK || kind == K_FAIL {
         let mark = if kind == K_OK { "\x1b[32m●\x1b[0m " } else if kind == K_FAIL { "\x1b[31m●\x1b[0m " } else { "\x1b[33m○\x1b[0m " };
         let name, summ, _f = split_once(text, 0x1f);
@@ -267,7 +304,7 @@ fn layout(width: i64) {
         if body.len > 0 || kind == K_USER {
             let sep = prev != 0 && !(kind == K_PREV && is_tool(prev)) && !(kind == K_INFO && prev == K_INFO);
             if sep { emit("", "", ""); }
-            render_seg(kind, body, width);
+            render_seg(kind, body, width, busy && j >= tr.len);
             prev = kind;
         }
         i = j;
@@ -323,6 +360,8 @@ fn edit_key(k: i32) -> bool {
     if k == KEY_DEL { if cur < inp.len { del_range(cur, next_char(cur)); } return true; }
     if k == KEY_LEFT { if cur > 0 { cur = prev_char(cur); } return true; }
     if k == KEY_RIGHT { if cur < inp.len { cur = next_char(cur); } return true; }
+    if k == KEY_HOME && inp.len == 0 { scroll = 1 << 40; return true; }   // empty prompt: top / bottom of the transcript
+    if k == KEY_END && inp.len == 0 { scroll = 0; return true; }
     if k == KEY_HOME || k == 1 { cur = line_start(cur); return true; }
     if k == KEY_END || k == 5 { cur = line_end(cur); return true; }
     if k == 21 { del_range(line_start(cur), cur); return true; }
@@ -334,6 +373,8 @@ fn edit_key(k: i32) -> bool {
         del_range(j, cur); return true;
     }
     if k == KEY_PGUP { scroll += page(); return true; }
+    if k == KEY_WHEEL_UP || k == KEY_SHIFT_UP { scroll += if k == KEY_WHEEL_UP { 3 } else { 1 }; return true; }
+    if k == KEY_WHEEL_DOWN || k == KEY_SHIFT_DOWN { scroll = max(scroll - (if k == KEY_WHEEL_DOWN { 3 } else { 1 }), 0); return true; }
     if k == KEY_PGDN { scroll = max(scroll - page(), 0); return true; }
     if k == 12 { full_clear = true; return true; }
     return false;
@@ -584,7 +625,7 @@ fn draw() {
     if sz != last_size { last_size = sz; full_clear = true; }
     let h = max(sz / 65536, 8); let w = max(sz % 65536, 30);
     var f: u8[>..] = [];
-    f.append("\x1b[?25l");
+    f.append("\x1b[?2026h\x1b[?25l");   // synchronized update: the terminal shows the frame at once
     if full_clear { f.append("\x1b[2J"); full_clear = false; }
 
     // composer rows (inner width cw)
@@ -628,6 +669,9 @@ fn draw() {
     // transcript
     layout(w);
     let total = vo.len;
+    // A scrolled view stays on the same lines while new output arrives below it.
+    if scroll > 0 && total > last_total && last_total > 0 { scroll += total - last_total; }
+    last_total = total;
     scroll = clamp(scroll, 0, max(total - t_rows, 0));
     let first = max(total - t_rows - scroll, 0);
     for r in 0..t_rows {
@@ -650,7 +694,7 @@ fn draw() {
         f.append(str("\x1b[38;5;214m", frames[spin % 6], " ", verb, "…\x1b[0;2m (", secs, "s · ↑ ",
             kfmt(if live.last_input_tokens > 0 { live.last_input_tokens } else { tok_in }), " ↓ ", kfmt(max(live.output_tokens - tok_out, stream_bytes / 4)), " tokens · esc to interrupt)\x1b[0m"));
     } else if scroll > 0 {
-        f.append(str("\x1b[2m  ↑ scrolled ", scroll, " lines · PgDn to return\x1b[0m"));
+        f.append(str("\x1b[2m  ↑ scrolled ", scroll, " lines · PgDn/wheel down, or End on an empty prompt, to return\x1b[0m"));
     }
     f.append("\x1b[K");
 
@@ -662,7 +706,7 @@ fn draw() {
         // clear the composer area, then draw the picker over it
         for r in box_top..h + 1 { goto(f, r, 1); f.append("\x1b[K"); }
         draw_picker(f, h, w);
-        f.append("\x1b[?25l");
+        f.append("\x1b[?25l\x1b[?2026l");
         sys::term_write(f);
         return;
     }
@@ -738,11 +782,12 @@ fn draw() {
     // Show the cursor only when the user can type: hidden while a turn streams or a picker is open,
     // so per-frame redraws do not make it flicker.
     if !busy && !pk_on { f.append("\x1b[?25h"); }
+    f.append("\x1b[?2026l");
     sys::term_write(f);
 }
 
 // Hint text (shortcuts) for /help.
-fn hint() -> const u8[:] { return "Enter send · Alt+Enter/Ctrl+J newline · PgUp/PgDn scroll · / commands · @ files · Ctrl+R history · Shift+Tab mode · Esc cancel · Ctrl+D quit"; }
+fn hint() -> const u8[:] { return "Enter send · Alt+Enter/Ctrl+J newline · PgUp/PgDn, wheel, Shift+↑↓ scroll · / commands · @ files · Ctrl+R history · Shift+Tab mode · Esc cancel · Ctrl+D quit"; }
 
 // Redraw at most ~30 times a second (streaming).
 var last_size: i32 = 0;
@@ -753,11 +798,16 @@ fn draw_soon() { if ::clock() - last_draw >= 0.033 || sys::term_size() != last_s
 fn enter() {
     sys::term_raw(1);
     sys::term_write("\x1b[?1049h\x1b[?2004h\x1b[2J\x1b[6 q");   // 6 q: steady (non-blinking) bar cursor
-    active = true; full_clear = true;
+    // Wheel events (button reports, SGR encoding). Text selection then needs Shift (Option in iTerm2) + drag.
+    var mv: u8[>..] = [];
+    if ::env("JGOOSE_MOUSE", mv) && (mv == "0" || mv == "off") { mouse = false; }
+    if mouse { sys::term_write("\x1b[?1000h\x1b[?1006h"); }
+    active = true; full_clear = true; last_total = 0;
 }
 fn leave() {
     guard active;
     active = false;
+    if mouse { sys::term_write("\x1b[?1006l\x1b[?1000l"); }
     sys::term_write("\x1b[?2004l\x1b[0m\x1b[0 q\x1b[?25h\x1b[?1049l");   // 0 q: terminal default cursor
     sys::term_raw(0);
 }
@@ -778,13 +828,24 @@ fn read_key(timeout_ms: i32) -> i32 {
     }
     guard b2 == '[' else { return KEY_NONE; }
     var param = 0; var p0 = -1; var fin = 0;
-    loop {
+    var sgr = false;   // CSI < btn ; x ; y M|m : SGR mouse report
+    let b3 = sys::read_byte(30);
+    guard b3 >= 0 else { return KEY_NONE; }
+    if b3 == '<' { sgr = true; } else if b3 >= '0' && b3 <= '9' { param = b3 - '0'; } else if b3 == ';' { p0 = 0; } else { fin = b3; }
+    while fin == 0 {
         let c = sys::read_byte(30);
         guard c >= 0 else { return KEY_NONE; }
         if c >= '0' && c <= '9' { param = param * 10 + (c - '0'); continue; }
         if c == ';' { if p0 < 0 { p0 = param; } param = 0; continue; }
-        fin = c; break;
+        fin = c;
     }
+    if sgr {   // p0 is the button; 64/65 wheel up/down (modifier bits 4/8/16 ignored), the rest dropped
+        guard fin == 'M' && p0 >= 64 else { return KEY_NONE; }
+        let btn = p0 & 0x43;
+        if btn == 64 { return KEY_WHEEL_UP; } if btn == 65 { return KEY_WHEEL_DOWN; }
+        return KEY_NONE;
+    }
+    if (fin == 'A' || fin == 'B') && p0 == 1 && param == 2 { return if fin == 'A' { KEY_SHIFT_UP } else { KEY_SHIFT_DOWN }; }
     if fin == 'A' { return KEY_UP; } if fin == 'B' { return KEY_DOWN; }
     if fin == 'C' { return KEY_RIGHT; } if fin == 'D' { return KEY_LEFT; }
     if fin == 'H' { return KEY_HOME; } if fin == 'F' { return KEY_END; }

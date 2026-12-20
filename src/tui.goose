@@ -133,6 +133,7 @@ fn turn(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, msg: const 
     agent::run_turn(cfg, history, tv::live);
     usage = tv::live;
     tv::busy = false;
+    tv::lc_dirty = true;   // segments rendered as "live" (streaming reasoning) get their final form
     cfg.mode = tv::mode;   // Shift+Tab pressed during the turn
     if keep { session::save(cfg, history); return; }
     var kept: jc::Msg[>..] = [];

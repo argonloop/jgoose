@@ -21,14 +21,16 @@ fn init() {
 }
 fn active() -> bool { return !off && !trusted && source.len > 0; }
 
-// True when a real sandbox keeps commands off the network, inside the project and out of .git.
-fn contained() -> bool { return sandbox::mode == sandbox::ON && sandbox::enforced && sandbox::git_safe; }
+// True when a real sandbox keeps commands off the network and local services, inside the project and out of .git.
+fn contained(cfg: const jc::Config&) -> bool {
+    return sandbox::mode == sandbox::ON && sandbox::enforced && sandbox::git_safe && (sandbox::backend() != "bwrap" || !sandbox::host_socket(cfg));
+}
 
 // --yes and remembered tool names do not cover this mutating tool right now. Edits stay inside the project and can be undone.
-fn suspends(name: const u8[:]) -> bool {
+fn suspends(cfg: const jc::Config&, name: const u8[:]) -> bool {
     guard active() else { return false; }
     if name == "write" || name == "edit" || name == "multiedit" { return false; }
-    if (name == "bash" || name == "subagent") && contained() { return false; }
+    if (name == "bash" || name == "subagent") && contained(cfg) { return false; }
     return true;
 }
 
@@ -41,7 +43,7 @@ fn mark(cfg: const jc::Config&, what: const u8[:], tell: bool) {
     sys::setenv("JGOOSE_UNTRUSTED", source);   // subagents and /try children start with it
     harden(cfg);
     if tell && cfg.auto_approve && !cfg.headless {
-        ui::info(str("guard: read untrusted content (", source, "). ", if contained() { "Sandboxed commands keep running; other risky actions ask first." } else { "Risky actions ask first from now on." }, " /guard off disables this."));
+        ui::info(str("guard: read untrusted content (", source, "). ", if contained(cfg) { "Sandboxed commands keep running; other risky actions ask first." } else { "Risky actions ask first from now on." }, " /guard off disables this."));
     }
 }
 
@@ -86,10 +88,10 @@ fn fetches(cmd: const u8[:]) -> bool {
 }
 fn word(c: u8) -> bool { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.'; }
 
-fn status(out: u8[>..]&) {
+fn status(cfg: const jc::Config&, out: u8[>..]&) {
     out.append("injection guard: "); out.append(if off { "off" } else { "on" });
     if source.len == 0 { out.append("\nnothing untrusted read in this session"); return; }
     out.append(str("\nuntrusted content read: ", source));
     if off { return; }
-    out.append(if trusted { "\nyou chose to trust this session" } else if contained() { "\nsandboxed commands run as usual; new sites, MCP tools and outside reads ask first" } else { "\nshell commands, MCP tools, subagents, new sites and outside reads ask first" });
+    out.append(if trusted { "\nyou chose to trust this session" } else if contained(cfg) { "\nsandboxed commands run as usual; new sites, MCP tools and outside reads ask first" } else { "\nshell commands, MCP tools, subagents, new sites and outside reads ask first" });
 }

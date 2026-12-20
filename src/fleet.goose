@@ -15,7 +15,7 @@ import src.cli_cmds;
 
 let MAX_TASKS: i64 = 32;
 struct Task { text: u8[..32768], host: i64, h: i32, state: i32, t0: f64, secs: f64, cost: f64, ok: bool, note: u8[..400] }
-struct Host { name: u8[..256], busy: bool, up: bool }
+struct Host { name: u8[..256], busy: bool, up: bool, keep: bool }
 
 // Splits a job with a local read-only run. Expects a JSON array of strings in the answer.
 fn parse_tasks(text: const u8[:], tasks: Task[>..<]&) -> bool {
@@ -35,7 +35,7 @@ fn add(tasks: Task[>..<]&, s: const u8[:]) -> bool {
 }
 
 fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
-    var hosts: Host[>..] = []; var tasks: Task[>..<] = []; var job: u8[>..] = []; var want: i64 = 0; var fwd = false; var extra: u8[>..] = [];
+    var hosts: Host[>..] = []; var tasks: Task[>..<] = []; var job: u8[>..] = []; var want: i64 = 0; var fwd = false; var extra: u8[>..] = []; var plan_opts: u8[>..] = [];
     var i = 0;
     while i < argv.len {
         let a = argv[i];
@@ -48,13 +48,16 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
             for h in split(v, ',') {
                 let t = trim(h); guard t.len > 0;
                 guard t.len <= 256 && t[0] != '-' else { out.append(str("bad host: ", t, "\n")); return false; }
-                hosts.push(Host { name: t, busy: false, up: false });
+                hosts.push(Host { name: t, busy: false, up: false, keep: false });
             }
         }
         else if a == "--task" { guard add(tasks, v) else { out.append(str("at most ", MAX_TASKS, " tasks of 32 KB\n")); return false; } }
         else if a == "--split" { let n, ok = parse_int(v); guard ok && n >= 2 && n <= MAX_TASKS else { out.append("--split needs 2 to 32\n"); return false; } want = n; }
         else if a == "-p" { job.append(v); }
-        else if a == "--model" || a == "--provider" || a == "--budget" || a == "--until" || a == "--until-max" || a == "--allow" { extra.append(str(" ", a, " ")); mcprpc::shell_quote(extra, v); }
+        else if a == "--model" || a == "--provider" || a == "--budget" || a == "--until" || a == "--until-max" || a == "--allow" {
+            extra.append(str(" ", a, " ")); mcprpc::shell_quote(extra, v);
+            if a == "--model" || a == "--provider" || a == "--budget" { plan_opts.append(str(" ", a, " ")); mcprpc::shell_quote(plan_opts, v); }
+        }
         else { out.append(str("fleet: unknown option: ", a, "\n")); return false; }
     }
     guard hosts.len >= 1 && hosts.len <= 16 && ((tasks.len > 0) != (want > 0 && job.len > 0)) else {
@@ -67,10 +70,11 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
     var head: u8[>..] = [];
     guard brtry::git(top, "rev-parse --verify HEAD", head) == 0 else { out.append("fleet needs at least one commit\n"); return false; }
     let base = trim(head);
+    var run: u8[>..] = []; session::new_id(run);
     if want > 0 {
         ::write_stderr("planning the split...\n");
         var exe: u8[>..] = []; sys::self_exe(exe);
-        var c:   u8[>..] = []; mcprpc::shell_quote(c, exe); c.append(" --json --mode plan -p ");
+        var c:   u8[>..] = []; mcprpc::shell_quote(c, exe); c.append(" --json --mode plan"); c.append(plan_opts); c.append(" -p ");
         mcprpc::shell_quote(c, str("Split the job below into at most ", want, " independent tasks for agents that work at the same time in separate copies of this repository. Tasks must not edit the same files and must not depend on each other. Each task text must be complete on its own. Use fewer tasks if the job does not split well. Look at the repository first. Answer with only a JSON array of strings.\n\nJob: ", job));
         c.append(" </dev/null 2>/dev/null");
         var t: u8[>..] = [];
@@ -78,11 +82,10 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
         guard h >= 0 else { out.append("cannot start the planner\n"); return false; }
         while sys::proc_read(h, 200, t) == 1 {}
         sys::proc_close(h);
-        let tmp = str(cfg.home, "/fleet-plan.json"); ::write_file(tmp, t);
+        let tmp = str(cfg.home, "/fleet-", run, "-plan.json"); ::write_file(tmp, t);
         var r = brtry::Result { ok: false, is_error: false, cost: 0.0, text: [] }; brtry::read_result(tmp, r); ::delete_file(tmp);
         guard r.ok && !r.is_error && parse_tasks(r.text, tasks) && tasks.len <= want else { out.append(str("could not split the job; give the tasks yourself with --task\n", r.text, "\n")); return false; }
     }
-    var run: u8[>..] = []; session::new_id(run);
     let rdir = str(".jgoose-fleet/", run);   // in the remote home; not under ~/.jgoose, which the sandbox protects
     // set up every host
     var up = 0;
@@ -91,10 +94,15 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
         guard clicmd::ensure_remote(h.name);
         var qh: u8[>..] = []; mcprpc::shell_quote(qh, h.name);
         var o:  u8[>..] = [];
+        // another platform keeps the jgoose it has: it must know the injection guard, because tasks run with --yes
+        if sys::run(str("ssh -o BatchMode=yes ", qh, " '$HOME/.jgoose/bin/jgoose --help 2>&1 | grep -q -e --no-guard'"), top, 60000, o) != 0 {
+            ::write_stderr(str(h.name, ": its ~/.jgoose/bin/jgoose is too old (no injection guard); update it there\n")); continue;
+        }
+        o.clear();
         if sys::run(str("ssh -o BatchMode=yes ", qh, " 'mkdir -p ", rdir, " && git init -q ", rdir, "/repo'"), top, 60000, o) != 0 { ::write_stderr(str(h.name, ": ", trim(o), "\n")); continue; }
         var url: u8[>..] = []; mcprpc::shell_quote(url, str(h.name, ":", rdir, "/repo"));
         o.clear();
-        if sys::run(str("GIT_SSH_COMMAND='ssh -o BatchMode=yes' git push -q ", url, " ", base, ":refs/heads/jgoose-base"), top, 600000, o) != 0 { ::write_stderr(str(h.name, ": ", trim(o), "\n")); continue; }
+        if sys::run(str("GIT_SSH_COMMAND='ssh -o BatchMode=yes' ", sys::GIT, " push -q ", url, " ", base, ":refs/heads/jgoose-base"), top, 600000, o) != 0 { ::write_stderr(str(h.name, ": ", trim(o), "\n")); continue; }
         h.up = true; up++;
     }
     guard up > 0 else { out.append("no host could be used\n"); return false; }
@@ -119,7 +127,7 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
                 s.append(str("cd \"$HOME/", rdir, "/repo\" && git worktree add -q -b task-", n, " ../t", n, " jgoose-base && cd ../t", n, " || exit 9\n"));
                 s.append("\"$HOME/.jgoose/bin/jgoose\" --json --yes"); s.append(extra); s.append(" -p "); mcprpc::shell_quote(s, t.text); s.append(" </dev/null 2>../err\n");
                 s.append("rc=$?; [ $rc -gt 1 ] && tail -5 ../err\n");
-                s.append(str("git add -A && git -c user.name=jgoose -c user.email=jgoose@localhost commit -q --allow-empty --no-verify -m 'jgoose fleet task ", n, "' >/dev/null\n"));
+                s.append(str("git add -A && git -c user.name=jgoose -c user.email=jgoose@localhost -c commit.gpgsign=false commit -q --allow-empty --no-verify -m 'jgoose fleet task ", n, "' >/dev/null || exit 8\n"));
                 t.h = sys::proc_open(str("ssh -o BatchMode=yes ", qh, " 'sh -s' > ", out_file(cfg, run, n, true), " 2>&1"), top, 1);
                 if t.h < 0 { t.state = 2; left--; hosts[hi].busy = false; t.note.append("cannot start ssh"); continue; }
                 sys::proc_write(t.h, s); sys::proc_close_stdin(t.h);
@@ -129,14 +137,15 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
                 if sys::proc_read(t.h, 30, junk) != 1 {
                     let code = sys::proc_exit_code(t.h); sys::proc_close(t.h);
                     t.state = 2; left--; t.secs = ::time() - t.t0; hosts[t.host].busy = false;
-                    finish(cfg, t, n, hosts[t.host].name, rdir, run, top, base, code);
+                    if !finish(cfg, t, n, hosts[t.host].name, rdir, run, top, base, code) { hosts[t.host].keep = true; }
                     ::write_stderr(str("task ", n, if t.ok { " done" } else { " failed" }, "\n"));
                 }
             }
         }
         if left > 0 { ::sleep_ms(20); }
     }
-    for h in hosts { if h.up { var qh: u8[>..] = []; mcprpc::shell_quote(qh, h.name); var o: u8[>..] = []; sys::run(str("ssh -o BatchMode=yes ", qh, " 'rm -rf ", rdir, "'"), top, 60000, o); } }
+    for h in hosts { if h.up && h.keep { out.append(str("not everything came back: the work is kept on ", h.name, " in ~/", rdir, "\n")); } }
+    for h in hosts { if h.up && !h.keep { var qh: u8[>..] = []; mcprpc::shell_quote(qh, h.name); var o: u8[>..] = []; sys::run(str("ssh -o BatchMode=yes ", qh, " 'rm -rf ", rdir, "'"), top, 60000, o); } }
     var good = 0; var n = 0; var total = 0.0;
     for t in tasks {
         n++; total += t.cost; if t.ok { good++; }
@@ -157,20 +166,23 @@ fn out_file(cfg: const jc::Config&, run: const u8[:], n: i64, quoted: bool) -> u
 }
 fn note(t: Task&, s: const u8[:]) { var l: u8[>..] = []; ui::oneline(l, s, 250); if l.len <= 400 { t.note.append(l); } }
 
-fn finish(cfg: const jc::Config&, t: Task&, n: i64, host: const u8[:], rdir: const u8[:], run: const u8[:], top: const u8[:], base: const u8[:], code: i32) {
+// Takes in one result. False when work may exist only on the host.
+fn finish(cfg: const jc::Config&, t: Task&, n: i64, host: const u8[:], rdir: const u8[:], run: const u8[:], top: const u8[:], base: const u8[:], code: i32) -> bool {
     var raw:  u8[>..] = []; let tmp = out_file(cfg, run, n, false); ::read_file(tmp, raw);
     var line: u8[>..] = [];
     each_split(raw, '\n') { let l = trim(it); if l.len > 1 && l[0] == '{' { line.clear(); line.append(l); } };
     ::write_file(tmp, line);
     var r = brtry::Result { ok: false, is_error: false, cost: 0.0, text: [] }; brtry::read_result(tmp, r); ::delete_file(tmp);
     t.cost = r.cost;
-    if !r.ok { note(t, str("no result (exit ", code, "): ", trim(raw))); return; }
+    if !r.ok { note(t, str("no result (exit ", code, "): ", trim(raw))); return false; }
+    if code != 0 { note(t, str("its changes could not be committed on ", host, " (exit ", code, ")")); return false; }
     let br = str("jgoose-fleet/", run, "/", n);
     var url: u8[>..] = []; mcprpc::shell_quote(url, str(host, ":", rdir, "/repo"));
     var o:   u8[>..] = [];
-    if sys::run(str("GIT_SSH_COMMAND='ssh -o BatchMode=yes' git fetch -q --no-tags ", url, " task-", n, ":refs/heads/", br), top, 600000, o) != 0 { note(t, str("cannot fetch the result: ", trim(o))); return; }
+    if sys::run(str("GIT_SSH_COMMAND='ssh -o BatchMode=yes' ", sys::GIT, " fetch -q --no-tags ", url, " task-", n, ":refs/heads/", br), top, 600000, o) != 0 { note(t, str("cannot fetch the result: ", trim(o))); return false; }
     o.clear(); brtry::git(top, str("diff --shortstat ", base, " ", br), o);
     t.ok = !r.is_error;
     var why: u8[>..] = []; if r.is_error { why.append(str(" (the run reported an error: ", trim(r.text), ")")); }
     note(t, str(br, ": ", if trim(o).len > 0 { trim(o) } else { "no changes" }, why));
+    return true;
 }

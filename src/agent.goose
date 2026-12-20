@@ -68,7 +68,7 @@ fn gate(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>
         out.append(str("refused: jgoose is in plan mode (read-only), so '", name, "' is not allowed. Research with read-only tools and present a plan instead; the user will switch modes to implement it."));
         return GATE_REFUSE;
     }
-    let held = inj::suspends(name);   // untrusted content was read: --yes and "don't ask again" do not count
+    let held = inj::suspends(cfg, name);   // untrusted content was read: --yes and "don't ask again" do not count
     if !held && (cfg.auto_approve || is_allowed(name)) { return GATE_RUN; }
     var cmd: u8[>..] = []; if name == "bash" { command_of(input, cmd); }
     if !held && rules::has(cfg, cmd) { return GATE_RUN; }
@@ -121,14 +121,17 @@ fn reach_allowed(kind: i32, scope: const u8[:], target: const u8[:]) -> bool {
 fn gate_reach(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>..]&) -> i32 {
     var target: u8[>..] = []; var scope: u8[>..] = [];
     let kind = tools::reach(cfg, name, input, target, scope);
+    // A search asks only once untrusted content was read: from then on its query could be made to carry something away.
+    let search = name == "websearch";
+    if search && (!inj::active() || is_allowed(name)) { return GATE_RUN; }
     if kind == tools::REACH_NONE || (cfg.auto_approve && !inj::active()) || reach_allowed(kind, scope, target) { return GATE_RUN; }
     let site = kind == tools::REACH_SITE;
     if cfg.headless {
-        out.append(str("refused: '", name, "' ", if site { "of a web page" } else { "outside the project" }, " needs approval and this run is non-interactive (", if inj::active() { "untrusted content was read, so --yes does not cover it; " } else { "no --yes, " }, "no --allow ", if site { "webfetch" } else { "read" }, ")."));
+        out.append(str("refused: '", name, "' ", if search { "with a new query" } else if site { "of a web page" } else { "outside the project" }, " needs approval and this run is non-interactive (", if inj::active() { "untrusted content was read, so --yes does not cover it; " } else { "no --yes, " }, "no --allow ", if search { "websearch" } else if site { "webfetch" } else { "read" }, ")."));
         return GATE_REFUSE;
     }
     var t: u8[>..] = []; printable(target, t);
-    let what = if site { str("Allow webfetch from ", scope) } else { str("Allow ", name, " outside the project") };
+    let what = if search { str("Allow a web search") } else if site { str("Allow webfetch from ", scope) } else { str("Allow ", name, " outside the project") };
     var q: u8[>..] = [];
     if what.len + t.len > 70 {   // a question box cuts off long lines
         ui::info(str(name, " wants to open (", t.len, " bytes):\n", t)); q.append(str(what, "?")); }
@@ -140,7 +143,7 @@ fn gate_reach(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out
     opts.append("No, tell jgoose what to do differently");
     let c = ui::choose(q, opts);
     if c == 0 { return GATE_RUN; }
-    if keep && c == 1 { allow(str(if site { "webfetch:" } else { "read:" }, scope)); return GATE_RUN; }
+    if keep && c == 1 { if search { allow(name); return GATE_RUN; } allow(str(if site { "webfetch:" } else { "read:" }, scope)); return GATE_RUN; }
     out.append(str("user denied permission to run ", name, ". Wait for the user's instructions."));
     return GATE_DENY;
 }
@@ -169,7 +172,7 @@ fn mark_untrusted(cfg: const jc::Config&, name: const u8[:], input: const u8[:])
     if name == "subagent" { if subagent::untrusted { inj::mark(cfg, "subagent", true); } return; }
     if name == "bash" {
         var c: u8[>..] = []; command_of(input, c);
-        if inj::fetches(c) && !inj::contained() { inj::mark(cfg, str("bash: ", c), true); }
+        if inj::fetches(c) && !inj::contained(cfg) { inj::mark(cfg, str("bash: ", c), true); }
         return;
     }
     var t: u8[>..] = []; var sc: u8[>..] = [];
@@ -310,17 +313,24 @@ fn steps_loop(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&,
         if results.len == 0 {
             if last_is_empty(history) { ui::error("the model ended its turn with an empty reply; send a message to continue"); }
             if proof::check.len == 0 || cfg.mode == jc::MODE_PLAN { return true; }
+            if inj::suspends(cfg, "bash") {   // the model may have been talked into changing what the check runs
+                var inp: u8[>..] = []; inp.push('{'); json::format_key(inp, "command"); json::format_string(inp, proof::check); inp.push('}');
+                var no:  u8[>..] = [];
+                if gate(cfg, "bash", inp, no) != GATE_RUN { ui::error(str("the check was not run (", proof::check, "): this session has read untrusted content. With --sandbox it runs contained; --no-guard turns this off")); return false; }
+            }
             ui::info(str("checking: ", proof::check));
             var o: u8[>..] = []; var why: u8[>..] = [];
             let code = proof::run(cfg, o, why);
             if sys::run_cancelled() != 0 { ui::error("cancelled"); return false; }
             if code == 0 {
-                proof::write_receipt(cfg, label, o, usage.cost_usd);
+                let bad = proof::write_receipt(cfg, label, o, usage.cost_usd);
                 ui::info(str("check passed (attempt ", proof::tries, ")", if proof::receipt.len > 0 { ", receipt: " } else { "" }, proof::receipt));
+                if bad.len > 0 { ui::error(str("the check passed, but ", bad)); }
                 return true;
             }
             if proof::tries >= proof::max_tries { ui::error(str("check still fails after ", proof::tries, " attempts (exit code ", code, "): ", proof::check)); return false; }
             ui::info(str("check failed (exit code ", code, "), attempt ", proof::tries, " of ", proof::max_tries));
+            if inj::fetches(proof::check) && !inj::contained(cfg) { inj::mark(cfg, str("check: ", proof::check), true); }
             history.push(text_msg(why));
             continue;
         }

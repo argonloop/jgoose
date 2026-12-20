@@ -47,7 +47,7 @@ fn run(cfg: jc::Config&, cmd: const u8[:], arg: const u8[:]) -> i32 {
         else if arg == "on" { inj::off = false; inj::trusted = false; sys::setenv("JGOOSE_GUARD", ""); inj::harden(cfg); }
         else if arg == "trust" { inj::trusted = true; inj::harden(cfg); }
         else if arg.len > 0 { ok = false; out.append("usage: /guard [on|off|trust]"); }
-        if ok { inj::status(out); }
+        if ok { inj::status(cfg, out); }
     } else if cmd == "rules" {
         if arg.len == 0 { rules::list(cfg, out); }
         else {

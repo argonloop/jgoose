@@ -29,7 +29,7 @@ fn sq(s: const u8[:], out: u8[>..]&) {
 }
 
 fn git(cwd: const u8[:], args: const u8[:], out: u8[>..]&) -> i32 {
-    return sys::run(str("git ", args), cwd, 120000, out);
+    return sys::run(str(sys::GIT, " ", args), cwd, 120000, out);
 }
 
 // Repo top level of cwd, false if not a git repo.
@@ -128,8 +128,16 @@ fn tests_line(text: const u8[:], out: u8[>..]&) {
 fn check_result(top: const u8[:], i: i64) -> i64 {
     var t: u8[>..] = [];
     guard ::read_file(str(top, "/", DIR, "/", i, ".check"), t) else { return -1; }
-    let n, ok = parse_int(trim(t));
+    let c, _tip, _s = split_once(trim(t), ' ');
+    let n, ok = parse_int(c);
     return if ok && n >= 0 { n } else { -1 };
+}
+// The check's verdict is about one commit. False when the branch has moved since.
+fn still_checked(top: const u8[:], i: i64) -> bool {
+    var t: u8[>..] = []; ::read_file(str(top, "/", DIR, "/", i, ".check"), t);
+    let _c, tip, _s = split_once(trim(t), ' ');
+    var now: u8[>..] = [];
+    return git(top, str("rev-parse --verify refs/heads/jgoose-try/", i), now) == 0 && tip.len > 0 && trim(now) == tip;
 }
 // The cheapest approach that passed the check, 0 when there is none.
 fn best(top: const u8[:], st: const State&) -> i64 {
@@ -155,7 +163,15 @@ fn run_checks(cfg: const jc::Config&, d: const u8[:], n: i64, check: const u8[:]
         ui::info(str("checking approach ", i, ": ", check));
         var o: u8[>..] = [];
         let code = sys::run(check, wt, proof::CHECK_MS, o);
-        ::write_file(str(wt, ".check"), str(code, "\n"));
+        // what the check changed in tracked files belongs to the version that passed
+        var ch: u8[>..] = []; var tip: u8[>..] = []; var saved = true;
+        git(wt, "status --porcelain --untracked-files=no", ch);
+        if trim(ch).len > 0 {
+            ch.clear();
+            saved = git(wt, str("-c user.name=jgoose -c user.email=jgoose@localhost -c commit.gpgsign=false commit -q -a --no-verify -m 'jgoose try ", i, ": changes made by the check'"), ch) == 0;
+        }
+        git(wt, "rev-parse HEAD", tip);
+        ::write_file(str(wt, ".check"), str(if saved { code } else { 1 }, " ", trim(tip), "\n"));
         ::write_file(str(wt, ".check.out"), o);
     }
     w.clear(); sandbox::apply(cfg, old, w);
@@ -295,6 +311,7 @@ fn run_compare(cfg: const jc::Config&, arg: const u8[:]) {
     if keep && ns == "best" {
         n = best(top, st); ok = n > 0;
         guard ok else { ui::error("no approach passed a check (/try --check \"command\" a | b)"); return; }
+        guard still_checked(top, n) else { ui::error(str("approach ", n, " changed after it passed the check. Look at it with /compare ", n, ", then /compare keep ", n)); return; }
     }
     guard ok && n >= 1 && n <= st.n else { ui::error(str("usage: /compare [n] | keep <n> | drop   (n in 1..", st.n, ")")); return; }
     if !keep {

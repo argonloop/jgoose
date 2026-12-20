@@ -705,6 +705,9 @@ static int32_t jc_lock_file(sl_u8 path) {
     if (flock(fd, LOCK_EX | LOCK_NB) != 0) { close(fd); return -1; }
     return fd;
 }
+static int32_t jc_getpid(void) { return (int32_t)getpid(); }
+/* 1 when this user may write to (for a socket: connect to) path */
+static int32_t jc_can_write(sl_u8 path) { char *p = jc_cstr(path); int r = access(p, W_OK) == 0; free(p); return r; }
 static void jc_fd_close(int32_t fd) { if (fd > 2) close(fd); }
 static void jc_fd_cloexec(int32_t fd) { if (fd > 2) fcntl(fd, F_SETFD, FD_CLOEXEC); }
 static void jc_kill_group(int32_t pid) { if (pid > 1) kill(-(pid_t)pid, SIGTERM); }

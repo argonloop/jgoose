@@ -68,10 +68,16 @@ let REACH_SITE: i32 = 2;   // target = URL, scope = its site (scheme://host[:por
 // Arguments are read exactly as the tool itself reads them. scope is empty when it must not be remembered.
 fn reach(cfg: const jc::Config&, name: const u8[:], input: const u8[:], target: u8[>..]&, scope: u8[>..]&) -> i32 {
     let is_read = name == "read";
-    guard is_read || name == "grep" || name == "glob" || name == "ls" || name == "webfetch" else { return REACH_NONE; }
+    guard is_read || name == "grep" || name == "glob" || name == "ls" || name == "webfetch" || name == "websearch" else { return REACH_NONE; }
     var doc: json::Node[>..] = []; var dec: u8[>..] = [];
     let root, _e = json::parse(if input.len == 0 { "{}" } else { input[..] }, doc, dec);
     guard root else { return REACH_NONE; }   // the tool rejects it as well
+    if name == "websearch" {
+        let query, ok = json::as_string(json::member(root, "query"));
+        guard ok else { return REACH_NONE; }
+        target.append(query); scope.append("duckduckgo.com");
+        return REACH_SITE;
+    }
     if name == "webfetch" {
         let url, ok = json::as_string(json::member(root, "url"));
         guard ok && sys::url_origin(url, scope) != 0 else { return REACH_NONE; }   // t_webfetch refuses these

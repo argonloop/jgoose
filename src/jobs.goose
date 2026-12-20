@@ -35,6 +35,12 @@ fn state_of(cfg: const jc::Config&, id: const u8[:], out: u8[>..]&) {
     out.append(if !r.ok { "interrupted" } else if r.is_error { "failed" } else { "done" });
 }
 
+fn locked(d: const u8[:]) -> bool {
+    let fd = sys::lock_file(str(d, "/lock"));
+    if fd >= 0 { sys::fd_close(fd); }
+    return fd < 0;
+}
+
 fn launch(cfg: const jc::Config&, id: const u8[:]) -> bool {
     let d = dir_of(cfg, id);
     var cwd: u8[>..] = [];
@@ -44,7 +50,6 @@ fn launch(cfg: const jc::Config&, id: const u8[:]) -> bool {
     ::delete_file(str(d, "/state"));
     let pid = sys::spawn_detached(cmd, cwd, str(d, "/log"));
     guard pid > 0 else { return false; }
-    ::write_file_atomic(str(d, "/pid"), str(pid, "\n"));
     return true;
 }
 
@@ -53,6 +58,7 @@ fn runner(cfg: const jc::Config&, id: const u8[:]) -> i32 {
     let d = dir_of(cfg, id);
     let fd = sys::lock_file(str(d, "/lock"));
     guard fd >= 0 else { ::write_stderr("this job is already running\n"); return 1; }
+    ::write_file_atomic(str(d, "/pid"), str(sys::getpid(), "\n"));   // only the runner that got the lock, so stop finds the right one
     sys::setenv("JGOOSE_HOME", cfg.home);
     sys::setenv("JGOOSE_LOCK_FD", str(fd));
     var exe:     u8[>..] = []; sys::self_exe(exe);
@@ -171,10 +177,12 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
         guard ok && pid > 1 else { out.append("no process id recorded\n"); return false; }
         ::write_file_atomic(str(d, "/state"), "stopped\n");
         sys::kill_group(pid as i32);
+        for _i in 0..100 { if !locked(d) { break; } ::sleep_ms(50); }   // stopped means it has let go, so resume can start at once
+        if locked(d) { ::delete_file(str(d, "/state")); out.append(str(id, " did not stop within 5 seconds and is still running\n")); return false; }
         out.append(str("stopped ", id, "\n")); return true;
     }
     if what == "remove" {
-        guard s != "running" else { out.append("stop it first\n"); return false; }
+        guard s != "running" && !locked(d) else { out.append("stop it first\n"); return false; }
         undo::remove_dir(d); out.append(str("removed ", id, " (its session is kept)\n")); return true;
     }
     guard s == "interrupted" || s == "stopped" else { out.append(str(id, " is ", s, ", nothing to resume\n")); return false; }

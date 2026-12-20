@@ -14,6 +14,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - `jgoose fleet` shares a job between machines over ssh and returns each result as a branch.
 
 ### Changed
+- Web searches ask once a session has read untrusted content, because the query could carry private text.
 - `--yes` runs that fetch pages and then commit, or run commands with `--no-sandbox`, are now refused part way. Use `--no-guard` for the old behavior.
 
 ### Fixed

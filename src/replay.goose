@@ -17,7 +17,7 @@ let DIR = ".jgoose-replay";
 let MAX_RUNS: i64 = 12;
 let PARALLEL: i64 = 4;
 
-struct Run { model: u8[..160], h: i32, state: i32, t0: f64, secs: f64, cost: f64, ok: bool, finished: bool, stat: u8[..200] }   // state 0 waiting 1 running 2 over
+struct Run { model: u8[..160], h: i32, state: i32, t0: f64, secs: f64, cost: f64, ok: bool, finished: bool, kept: bool, stat: u8[..200] }   // state 0 waiting 1 running 2 over
 
 // The prompts a person typed: no tool results and none of jgoose's own messages.
 fn prompts(history: const jc::Msg[:], out: const u8[:][>..]&, texts: u8[>..]&) -> i64 {
@@ -79,7 +79,7 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
     for md in split(models, ',') {
         let t = trim(md); guard t.len > 0;
         guard t.len <= 160 else { out.append("model id too long\n"); return false; }
-        for _r in 0..runs { list.push(Run { model: t, h: -1, state: 0, t0: 0.0, secs: 0.0, cost: 0.0, ok: false, finished: false, stat: [] }); }
+        for _r in 0..runs { list.push(Run { model: t, h: -1, state: 0, t0: 0.0, secs: 0.0, cost: 0.0, ok: false, finished: false, kept: false, stat: [] }); }
     }
     guard list.len >= 1 && list.len <= MAX_RUNS else { out.append(str("replay does 1 to ", MAX_RUNS, " runs at a time\n")); return false; }
     var o: u8[>..] = [];
@@ -114,7 +114,8 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
                     mcprpc::shell_quote(c, exe);
                     c.append(" -p - --json --yes --model "); mcprpc::shell_quote(c, r.model);
                     c.append(if j == 1 { " --session " } else { " --resume " }); c.append(str(tag, "-r", n));
-                    if !sandbox::chosen { c.append(" --sandbox"); }
+                    var sm: u8[>..] = [];
+                    if !sandbox::chosen && (!::env("JGOOSE_SANDBOX", sm) || sandbox::parse_mode(sm) < 0) { c.append(" --sandbox"); }
                     if until.len > 0 && j == np { c.append(" --until "); mcprpc::shell_quote(c, until); }
                     c.append(" < "); mcprpc::shell_quote(c, str(d, "/p", j)); c.append(" > "); mcprpc::shell_quote(c, str(d, "/", n, ".", j, ".json"));
                     c.append(" 2>> "); mcprpc::shell_quote(c, str(keep, "/", tag, "-", n, ".log"));
@@ -134,18 +135,25 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
                         if !res.ok || res.is_error { r.ok = false; }
                         if j == np { r.finished = res.ok; ::write_file(str(keep, "/", tag, "-", n, ".txt"), res.text); }
                     }
-                    o.clear(); brtry::git(w, "add -A", o);
+                    o.clear(); var saved = brtry::git(w, "add -A", o) == 0;
                     o.clear(); brtry::git(w, str("diff --cached --shortstat ", base), o);
                     var st: u8[>..] = []; ui::oneline(st, trim(o), 160); r.stat.append(st); if r.stat.len == 0 { r.stat.append("no changes"); }
                     var pq: u8[>..] = []; mcprpc::shell_quote(pq, str(keep, "/", tag, "-", n, ".patch"));
-                    o.clear(); brtry::git(w, str("diff --cached --binary ", base, " > ", pq), o);
+                    o.clear(); if brtry::git(w, str("diff --cached --binary ", base, " > ", pq), o) != 0 || !saved {
+                        r.ok = false; r.kept = true; r.stat.clear(); r.stat.append("patch not saved");
+                    }
                     ::write_stderr(str("run ", n, " (", r.model, ") ", if r.ok { "finished" } else { "failed" }, "\n"));
                 }
             }
         }
         if left > 0 { ::sleep_ms(20); }
     }
-    for n in 1..list.len + 1 { o.clear(); brtry::git(top, str("worktree remove --force ", DIR, "/", n), o); }
+    var k2 = 0;
+    for r in list {
+        k2++;
+        if r.kept { out.append(str("run ", k2, ": its patch could not be saved, so its files are kept in ", d, "/", k2, " (git worktree remove --force it when done)\n")); continue; }
+        o.clear(); brtry::git(top, str("worktree remove --force ", DIR, "/", k2), o);
+    }
     undo_dir(d); o.clear(); brtry::git(top, "worktree prune", o);
 
     // report

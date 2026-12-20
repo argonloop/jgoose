@@ -51,7 +51,19 @@ if on guard; then
     out=$("$bin" -p "SEQ: [$W,[\"subagent\",{\"tasks\":[{\"description\":\"d\",\"prompt\":\"hi\"}]}]]" --yes --no-sandbox --allow webfetch 2>&1 </dev/null); has "$out" "'subagent' needs a person"; check $? "subagents are covered" "$out"
     out=$("$bin" -p "SEQ: [[\"subagent\",{\"tasks\":[{\"description\":\"d\",\"prompt\":$(printf 'SEQ: [%s]' "$W" | python3 -c 'import json,sys;print(json.dumps(sys.stdin.read()))')}]}],[\"bash\",{\"command\":\"touch viachild\"}]]" --yes --no-sandbox 2>&1 </dev/null)
     [ ! -e viachild ] && has "$out" "untrusted content (subagent)"; check $? "a subagent that read a page makes its parent careful" "$out"
+    : > "$work/requests.log"
+    out=$("$bin" -p "SEQ: [$W,[\"websearch\",{\"query\":\"private text\"}]]" --yes --no-sandbox --allow "webfetch:http://127.0.0.1:$port" 2>&1 </dev/null); has "$out" "refused: 'websearch'" || grep -q "refused: 'websearch'" "$work/requests.log"; check $? "a web search asks too, its query could carry private text" "$out"
+    out=$("$bin" -p "SEQ: [$W]" --yes --no-sandbox --allow webfetch --until 'touch checkran' 2>&1 </dev/null); rc=$?; [ $rc != 0 ] && [ ! -e checkran ] && has "$out" "check was not run"; check $? "an unsandboxed --until check needs a person after untrusted content" "$out"
+    out=$("$bin" -p "SEQ: [[\"bash\",{\"command\":\"true\"}]] THENSEQ: [[\"bash\",{\"command\":\"touch viacheck\"}]]" --yes --no-sandbox --until "curl -s http://127.0.0.1:$port/page?c; test -f never" --until-max 2 2>&1 </dev/null); [ ! -e viacheck ]; check $? "output a check fetched from the network is untrusted" "$out"
     if [ $sandbox = 0 ]; then
+        out=$("$bin" -p "SEQ: [$W]" --yes --allow webfetch --until 'touch checkran' 2>&1 </dev/null); [ -e checkran ]; check $? "a sandboxed check still runs" "$out"
+        if [ "$(uname)" = Linux ]; then
+            listen() { python3 -c 'import socket,sys,time
+s=socket.socket(socket.AF_UNIX);s.bind(sys.argv[1]);s.listen(5);time.sleep(40)' "$1" & for _ in $(seq 30); do [ -S "$1" ] && break; sleep 0.1; done; }
+            hit() { "$bin" -p "SEQ: [$W,[\"bash\",{\"command\":\"python3 -c 'import socket;socket.socket(socket.AF_UNIX).connect(chr(47).join([chr(0)[:0]]+\\\"$1\\\".split(chr(47))[1:]))' && touch connected\"}]]" --yes --allow webfetch 2>&1 </dev/null; }
+            listen "/tmp/jgoose_s1_$$"; p1=$!; out=$(hit "/tmp/jgoose_s1_$$"); [ ! -e connected ]; check $? "sandboxed: cannot reach a service socket in /tmp" "$out"; kill $p1; rm -f "/tmp/jgoose_s1_$$"
+            listen "/var/tmp/jgoose_s2_$$"; p2=$!; out=$(hit "/var/tmp/jgoose_s2_$$"); [ ! -e connected ]; check $? "sandboxed: nor one elsewhere" "$out"; kill $p2; rm -f "/var/tmp/jgoose_s2_$$"
+        fi
         run() { "$bin" -p "SEQ: [$W,[\"bash\",{\"command\":\"$1\"}]]" --yes --allow webfetch 2>&1 </dev/null; }
         out=$(run 'touch contained'); [ -e contained ]; check $? "a sandboxed command still runs unattended" "$out"
         out=$(run 'echo x > .git/hooks/pre-commit'); [ ! -e .git/hooks/pre-commit ]; check $? "sandboxed: cannot plant a git hook" "$out"
@@ -87,6 +99,16 @@ if on proof; then
     out=$("$bin" -p hello --until 'echo broken; exit 3' --until-max 2 --json 2>&1 </dev/null); rc=$?
     [ $rc = 1 ] && has "$out" '"check_passed":false' && has "$out" "after 2 attempts"; check $? "gives up after --until-max and fails" "$out"
     out=$(printf '/until test -f c\nSEQ: [["write",{"file_path":"c","content":"x"}]]\n/until off\nhello\n/quit\n' | "$bin" --plain --yes 2>&1); [ "$(echo "$out" | grep -c 'check passed')" = 1 ]; check $? "/until in a session, /until off" "$out"
+    echo edited > README; echo mine > untracked
+    out=$("$bin" -p 'SEQ: [["bash",{"command":"git checkout -q README; rm untracked"}]]' --yes --no-sandbox --until true --json 2>/dev/null </dev/null); r=$(echo "$out" | sed -n 's/.*"receipt":"\([^"]*\)".*/\1/p')
+    grep -q '"path":"README"' "$r" && grep -q '"path":"untracked","sha256":"deleted"' "$r"; check $? "the receipt lists files the run put back or deleted" "$(cat "$r")"
+    mv "$HOME/.jgoose/receipts" "$work/receipts"; echo x > "$HOME/.jgoose/receipts"
+    out=$("$bin" -p hello --yes --until true --json 2>&1 </dev/null); has "$out" '"check_passed":true' && has "$out" "receipt could not be saved"; check $? "says when the receipt could not be saved" "$out"
+    rm "$HOME/.jgoose/receipts"; mv "$work/receipts" "$HOME/.jgoose/receipts"
+    out=$("$bin" -p hello --mode plan --until true 2>&1 </dev/null); [ $? = 2 ] && has "$out" "plan mode"; check $? "--until with plan mode is refused" "$out"
+    mkdir ../othergit; git -C ../othergit init -q; git -C ../othergit commit -q --allow-empty -m other
+    id=$(GIT_DIR="$work/proof/othergit/.git" GIT_WORK_TREE="$work/proof/othergit" "$bin" -p hello --json 2>/dev/null </dev/null | sed -n 's/.*"session":"\([^"]*\)".*/\1/p')
+    grep -q "$(git rev-parse HEAD)" "$HOME/.jgoose/sessions/$id.meta"; check $? "GIT_DIR of another repository does not change the recorded commit" "$(cat "$HOME/.jgoose/sessions/$id.meta")"
     if "$bin" keys init >/dev/null 2>&1; then
         r=$("$bin" -p 'SEQ: [["bash",{"command":"echo 3 > d"}]]' --yes --until 'test -f d' --json 2>/dev/null </dev/null | sed -n 's/.*"receipt":"\([^"]*\)".*/\1/p')
         out=$("$bin" receipt verify "$r"); [ $? = 0 ] && has "$out" "valid (ML-DSA-65)" && has "$out" "contains this run"; check $? "a signed receipt verifies" "$out"
@@ -121,6 +143,9 @@ if on try; then
     out=$(printf '/try --check "test -f out9.txt" plain a | WRITE COSTLY b\n/compare keep best\n/compare drop\n/quit\n' | "$bin" --plain 2>&1)
     has "$out" "no approach passed"; check $? "nothing is suggested when none passes" "$out"
     git rm -q out.txt; git commit -qm rm
+    out=$(printf '/try --check "echo fixed >> out.txt; grep -q fixed out.txt" WRITE a | plain b\n/compare keep 1\n/quit\n' | "$bin" --plain 2>&1); grep -q fixed out.txt; check $? "what the check changed is kept with the approach" "$out"
+    git rm -q out.txt; git commit -qm rm2
+    out=$(printf '/try --check "test -f out.txt" WRITE a | plain b\n!git -C .jgoose-try/1 commit -q --allow-empty -m later\n1\n/compare keep best\n/compare drop\n/quit\n' | "$bin" --plain --no-sandbox 2>&1); has "$out" "changed after" && [ ! -e out.txt ]; check $? "keep best refuses an approach that changed after its check" "$out"
     out=$(printf '/until test -f out.txt\n/try COSTLY WRITE a | WRITE b\n/compare drop\n/quit\n' | "$bin" --plain 2>&1); has "$out" "suggested: [2]"; check $? "the cheapest passing one wins, /until is the default check" "$out"
     if [ $sandbox = 0 ]; then
         out=$(printf '/try --check "touch %s/evil; true" WRITE a | WRITE b\n/compare drop\n/quit\n' "$root/build" | "$bin" --plain 2>&1); [ ! -e "$root/build/evil" ]; check $? "the check is sandboxed" "$out"; rm -f "$root/build/evil"
@@ -139,6 +164,14 @@ if on replay; then
     [ -z "$(git status --porcelain)" ] && [ ! -e .jgoose-replay ] && [ "$(git worktree list | wc -l | tr -d ' ')" = 1 ]; check $? "the repository is left as it was" "$(git status --porcelain; git worktree list)"
     grep -q 'hello from tool' "$HOME"/.jgoose/replays/*-1.patch; check $? "patches are kept"
     out=$("$bin" replay "$id" --model m-one --until false 2>&1); [ $? = 1 ] && has "$out" FAILED; check $? "a run whose check fails is marked" "$out"
+    id3=$("$bin" -p 'SEQ: [["bash",{"command":"echo z > z; touch \"$(git rev-parse --git-dir)/index.lock\""}]]' --yes --no-sandbox --json 2>/dev/null </dev/null | sed -n 's/.*"session":"\([^"]*\)".*/\1/p'); rm -f .git/index.lock z
+    out=$(JGOOSE_SANDBOX=off "$bin" replay "$id3" --model m-one 2>&1); rc=$?; [ $rc = 1 ] && [ -e .jgoose-replay/1/z ] && has "$out" "kept in"; check $? "a run whose patch cannot be saved keeps its files" "$out"
+    git worktree remove --force .jgoose-replay/1 2>/dev/null; rm -rf .jgoose-replay; git worktree prune
+    if [ $sandbox = 0 ]; then
+        id4=$("$bin" -p "SEQ: [[\"bash\",{\"command\":\"curl -s http://127.0.0.1:$port/page?rp\"}]]" --yes --no-sandbox --json 2>/dev/null </dev/null | sed -n 's/.*"session":"\([^"]*\)".*/\1/p'); : > "$work/requests.log"
+        JGOOSE_SANDBOX=net "$bin" replay "$id4" --model m-one >/dev/null 2>&1; grep -q '"get": "127.0.0.1/page?rp' "$work/requests.log"; check $? "replay keeps the sandbox mode you set"
+        : > "$work/requests.log"; "$bin" replay "$id4" --model m-one >/dev/null 2>&1; ! grep -q '"get": "127.0.0.1/page?rp' "$work/requests.log"; check $? "and is sandboxed when you set none"
+    fi
     out=$("$bin" replay nope --model m 2>&1); [ $? = 1 ]; check $? "unknown session" "$out"
     out=$("$bin" replay "$id" --model m --at '--output=/tmp/x' 2>&1); [ $? = 1 ] && has "$out" "no such commit"; check $? "a bad commit is refused" "$out"
 fi
@@ -162,6 +195,7 @@ if on jobs; then
     "$bin" jobs resume >/dev/null; until_state "$id" "done"; check $? "jobs resume continues it" "$("$bin" jobs; "$bin" jobs log "$id")"
     rm -f steps; id=$(new -p "SEQ: [$S,$S,$S,$S,$S,$S]" --yes); sleep 1; "$bin" jobs stop "$id" >/dev/null; n=$(wc -l < steps); sleep 1.3
     [ "$(state "$id")" = stopped ] && [ "$(wc -l < steps)" = "$n" ]; check $? "jobs stop really stops it" "$("$bin" jobs)"
+    n0=$(wc -l < steps); "$bin" jobs resume "$id" >/dev/null; sleep 0.8; "$bin" jobs stop "$id" >/dev/null; "$bin" jobs resume "$id" >/dev/null; sleep 0.7; s=$(state "$id"); [ "$s" = running ] || [ "$s" = "done" ]; check $? "resume right after stop works" "$s $("$bin" jobs log "$id")"
     id=$(new -p hi --bogus-flag); until_state "$id" failed && has "$("$bin" jobs log "$id")" "unknown flag"; check $? "a bad option fails with a reason" "$("$bin" jobs log "$id")"
     id=$(new -p "it's; touch injected" --yes); until_state "$id" "done"; [ ! -e injected ]; check $? "the task text is never run by a shell"
     "$bin" jobs remove "$id" >/dev/null && [ -z "$(state "$id")" ]; check $? "jobs remove"
@@ -175,6 +209,10 @@ if on fleet; then
 while [ $# -gt 0 ]; do case "$1" in -o|-p) shift 2;; -*) shift;; *) break;; esac; done
 host=$1; shift
 echo "$host $*" >> "$FAKE_SSH/calls"
+case "$host $*" in
+    "old uname"*) echo "Plan9 mips"; exit 0;;
+    "nofetch "*git-upload-pack*) echo "connection lost" >&2; exit 255;;
+esac
 [ "$host" = down ] && { echo "connection refused" >&2; exit 255; }
 mkdir -p "$FAKE_SSH/$host"; cd "$FAKE_SSH/$host" || exit 255
 unset OPENAI_API_KEY JGOOSE_PROVIDER JGOOSE_MODEL JGOOSE_BASE_URL; export HOME="$PWD"
@@ -192,6 +230,11 @@ SH
     [ -z "$(ls "$FAKE_SSH/alpha/.jgoose-fleet" 2>/dev/null)" ]; check $? "the hosts are cleaned up"
     out=$("$bin" fleet --hosts alpha,beta --forward-keys --split 2 -p SPLITJOB 2>&1); has "$out" "2 of 2 done" && git branch -a | grep -q fleet; check $? "--split plans the tasks itself" "$out"
     out=$("$bin" fleet --hosts alpha --task 'hello' 2>&1); [ $? = 1 ] && has "$out" "reported an error"; check $? "a host without keys reports a failure" "$out"
+    out=$("$bin" fleet --hosts nofetch --forward-keys --task 'SEQ: [["write",{"file_path":"t9","content":"9"}]]' 2>&1); rc=$?; [ $rc = 1 ] && [ -n "$(ls "$FAKE_SSH/nofetch/.jgoose-fleet")" ] && has "$out" "kept on nofetch"; check $? "a result that cannot be fetched stays on the host" "$out"
+    out=$("$bin" fleet --hosts alpha --forward-keys --no-sandbox --task 'SEQ: [["bash",{"command":"echo w > w; touch \"$(git rev-parse --git-dir)/index.lock\""}]]' 2>&1); rc=$?; [ $rc = 1 ] && has "$out" "FAILED" && [ -n "$(find "$FAKE_SSH/alpha/.jgoose-fleet" -name w)" ]; check $? "work that could not be committed is not reported as done, and stays" "$out"
+    mkdir -p "$FAKE_SSH/old/.jgoose/bin"; printf '#!/bin/sh\necho "jgoose 0.4.0"\n' > "$FAKE_SSH/old/.jgoose/bin/jgoose"; chmod +x "$FAKE_SSH/old/.jgoose/bin/jgoose"
+    out=$("$bin" fleet --hosts old --forward-keys --task hi 2>&1); [ $? = 1 ] && has "$out" "too old" && has "$out" "no host could be used"; check $? "a host whose jgoose has no injection guard is not used" "$out"
+    : > "$work/requests.log"; "$bin" fleet --hosts alpha --forward-keys --model m-plan --split 2 -p SPLITJOB >/dev/null 2>&1; grep 'Split the job below' "$work/requests.log" | grep -q '"model": "m-plan"'; check $? "the planner uses the chosen model"
     echo x > dirty; out=$("$bin" fleet --hosts alpha --task hi 2>&1); [ $? = 1 ] && has "$out" "commit or stash"; check $? "uncommitted work is refused" "$out"; rm dirty
     out=$("$bin" fleet --hosts -oProxyCommand=x --task hi 2>&1); [ $? = 1 ] && has "$out" "bad host"; check $? "a host cannot be an ssh option" "$out"
 fi

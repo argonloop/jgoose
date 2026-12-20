@@ -63,7 +63,7 @@ fn begin(cfg: const jc::Config&, model: const u8[:], until: const u8[:], spent: 
         if !load(cfg, sid, cur) {
             put(cur.cwd, cfg.cwd, 1024);
             var o: u8[>..] = [];
-            if sys::run("git rev-parse HEAD 2>/dev/null && git -c core.fsmonitor=false status --porcelain 2>/dev/null | head -1", cfg.cwd, 5000, o) == 0 {
+            if sys::run(str(sys::GIT, " rev-parse HEAD 2>/dev/null && ", sys::GIT, " -c core.fsmonitor=false status --porcelain 2>/dev/null | head -1"), cfg.cwd, 5000, o) == 0 {
                 let h, rest, _f = split_once(o, '\n');
                 put(cur.head, trim(h), 64);
                 cur.dirty = trim(rest).len > 0;

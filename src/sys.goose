@@ -38,6 +38,10 @@ extern fn is_macos() -> i32 = "jc_is_macos";
 extern fn setenv(name: const u8[:], val: const u8[:]) -> i32 = "jc_setenv";     // "" val unsets
 extern fn spawn_detached(cmd: const u8[:], cwd: const u8[:], log: const u8[:]) -> i32 = "jc_spawn_detached";  // own session, output appended to log; pid or -1
 extern fn lock_file(path: const u8[:]) -> i32 = "jc_lock_file";  // fd holding an exclusive lock, -1 if someone has it
+extern fn getpid() -> i32 = "jc_getpid";
+extern fn can_write(path: const u8[:]) -> i32 = "jc_can_write";   // 1 if this user may write to it (a socket: connect to it)
+// git for the repository of the directory it runs in, whatever repository the environment names (git hooks set these).
+let GIT = "env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR -u GIT_OBJECT_DIRECTORY git";
 extern fn fd_close(fd: i32) = "jc_fd_close";
 extern fn fd_cloexec(fd: i32) = "jc_fd_cloexec";
 extern fn kill_group(pid: i32) = "jc_kill_group";   // SIGTERM to a process group

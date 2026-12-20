@@ -142,6 +142,7 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
         else if a.len > 1 && a[0] == '-' { err.append(str("unknown flag: ", a)); return false; }
         else { if p.len > 0 { p.push(' '); } p.append(a); i++; }
     }
+    if cfg.mode == jc::MODE_PLAN && proof::check.len > 0 { err.append("--until needs a run that can change something; it does not work with plan mode"); return false; }
     if p == "-" { p.clear(); ::read_stdin(p); args.stdin_read = true; }
     args.prompt.append(p);
     if args.print || args.json { cfg.headless = true; }

@@ -70,7 +70,7 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
     var flag_provider: u8[>..] = []; var flag_model: u8[>..] = [];
     var p:             u8[>..] = [];
     var flag_budget:   f64     = -1.0;
-    var sb_flag: i32 = -1;   // --sandbox / --no-sandbox
+    var sb_flag:       i32     = -1; // --sandbox / --no-sandbox
     var i = 1;
     while i < argv.len {
         let a = argv[i];

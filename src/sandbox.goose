@@ -12,7 +12,7 @@ let OFF: i32 = 0;
 let ON:  i32 = 1;
 let NET: i32 = 2;
 
-var mode: i32 = 0;
+var mode:         i32     = 0;
 var backend_name: u8[>..] = [];   // "" = not probed yet
 var warned = false;
 var chosen = false;   // the user picked the mode (flag, env or /sandbox); false = it is only the default
@@ -164,8 +164,8 @@ fn apply(cfg: const jc::Config&, m: i32, warn: u8[>..]&) -> bool {
 
 // Called by config::load: flag is the --sandbox/--no-sandbox choice (-1 none).
 fn init(cfg: const jc::Config&, flag: i32) {
-    var e: u8[>..] = [];
-    var em: i32 = -1;
+    var e:  u8[>..] = [];
+    var em: i32     = -1;
     if ::env("JGOOSE_SANDBOX", e) && e.len > 0 { em = parse_mode(e); }
     let m = default_mode(flag, em, cfg.auto_approve);
     chosen = flag >= 0 || em >= 0;

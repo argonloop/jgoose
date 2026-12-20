@@ -63,7 +63,7 @@ fn main() {
         check(pq::verify(cfg, raw, sig) == 1, "signature verifies");
         var l: jc::Msg[>..] = []; var e: u8[>..] = [];
         check(session::load(cfg, "20260101-000000-00aa", l, e), str("sealed load ", e));
-        var t: u8[>..] = []; first_text(l, t); check(t == "secret prompt 42", "sealed roundtrip");
+        var t:  u8[>..] = []; first_text(l, t); check(t == "secret prompt 42", "sealed roundtrip");
         var ls: u8[>..] = []; session::list(cfg, ls);
         check(find(ls, "20260101-000000-00aa\tsecret prompt 42") >= 0, str("list shows sealed session: ", ls));
     }
@@ -73,7 +73,7 @@ fn main() {
         var raw: u8[>..] = []; ::read_file(str(p, ".pqe"), raw);
         for pos in [raw.len - 20, 8 + 1088 + 3, 10] {
             var bad: u8[>..] = []; bad.append(raw); bad[pos] = bad[pos] ^ 1;
-            var o: u8[>..] = []; var e: u8[>..] = [];
+            var o:   u8[>..] = []; var e: u8[>..] = [];
             check(!pq::open(cfg, bad, o, e) && o.len == 0, str("tampered byte ", pos, " rejected"));
             var sig: u8[>..] = []; ::read_file(str(p, ".pqe.sig"), sig);
             check(pq::verify(cfg, bad, sig) == 0, str("signature rejects tampered byte ", pos));
@@ -86,9 +86,9 @@ fn main() {
     {
         var other = config::new_config();
         let h2 = str(home, "/other"); ::make_dir(h2); other.home.append(h2);
-        var m: u8[>..] = []; pq::init_keys(other, false, m);
+        var m:   u8[>..] = []; pq::init_keys(other, false, m);
         var raw: u8[>..] = []; ::read_file(str(p, ".pqe"), raw);
-        var o: u8[>..] = []; var e: u8[>..] = [];
+        var o:   u8[>..] = []; var e: u8[>..] = [];
         check(!pq::open(other, raw, o, e), str("wrong key rejected: ", e));
         var sig: u8[>..] = []; ::read_file(str(p, ".pqe.sig"), sig);
         check(pq::verify(other, raw, sig) == 0, "signature fails under another key");
@@ -109,13 +109,13 @@ fn main() {
         var text: u8[>..] = []; ::read_file(ap, text);
         // modify a record
         { var bad: u8[>..] = []; bad.append(text); let i = find(bad, "\"tool\":\"read\""); bad[i + 8] = 'R';
-          var r: u8[>..] = []; check(!audit::verify_text(cfg, bad, str(ap, ".head.sig"), r) && find(r, "line 2: hash mismatch") >= 0, str("modified record: ", r)); }
+            var r: u8[>..] = []; check(!audit::verify_text(cfg, bad, str(ap, ".head.sig"), r) && find(r, "line 2: hash mismatch") >= 0, str("modified record: ", r)); }
         // delete the middle record
         { let ls = split(text, '\n'); var bad: u8[>..] = []; bad.append(ls[0]); bad.push('\n'); bad.append(ls[2]); bad.push('\n');
-          var r: u8[>..] = []; check(!audit::verify_text(cfg, bad, str(ap, ".head.sig"), r) && find(r, "line 2: prev") >= 0, str("deleted record: ", r)); }
+            var r: u8[>..] = []; check(!audit::verify_text(cfg, bad, str(ap, ".head.sig"), r) && find(r, "line 2: prev") >= 0, str("deleted record: ", r)); }
         // truncate the last record: chain intact but the signed head no longer matches
         { let ls = split(text, '\n'); var bad: u8[>..] = []; bad.append(ls[0]); bad.push('\n'); bad.append(ls[1]); bad.push('\n');
-          var r: u8[>..] = []; check(!audit::verify_text(cfg, bad, str(ap, ".head.sig"), r) && find(r, "head signature: BAD") >= 0, str("truncated log: ", r)); }
+            var r: u8[>..] = []; check(!audit::verify_text(cfg, bad, str(ap, ".head.sig"), r) && find(r, "head signature: BAD") >= 0, str("truncated log: ", r)); }
     }
     exit(fails);
 }

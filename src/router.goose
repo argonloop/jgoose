@@ -61,8 +61,8 @@ fn has_word_ci(s: const u8[:], w: const u8[:]) -> bool {
 //  - the context is long
 // Otherwise cheap (a short prompt and its tool follow-ups without errors).
 fn wants_strong(history: jc::Msg[>..]&) -> bool {
-    var prompt:   u8[>..] = [];
-    var ctx:      i64     = 0;
+    var prompt: u8[>..] = [];
+    var ctx:    i64     = 0;
     var tool_err = false;
     for m in history {
         var text: u8[>..] = [];

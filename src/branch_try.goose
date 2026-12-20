@@ -160,8 +160,8 @@ fn run_try(cfg: const jc::Config&, history: const jc::Msg[:], arg: const u8[:]) 
     let base = trim(head);
     let d = str(top, "/", DIR);
     ::make_dir(d);
-    var g: u8[>..] = []; goal(history, g);
-    var exe: u8[>..] = []; sys::self_exe(exe);
+    var g:       u8[>..]  = []; goal(history, g);
+    var exe:     u8[>..]  = []; sys::self_exe(exe);
     var handles: i32[>..] = [];
     var i = 0;
     for a in aps {

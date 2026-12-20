@@ -24,9 +24,9 @@ fn branch(cfg: jc::Config&, history: jc::Msg[>..]&, arg: const u8[:]) -> i32 {
         n = v;
     }
     guard session::save(cfg, history) else { ui::error("cannot save the current session"); return 0; }
-    var old: u8[>..] = []; old.append(cfg.session_id);
+    var old:  u8[>..]      = []; old.append(cfg.session_id);
     var kept: jc::Msg[>..] = []; brtree::cut(history, n, kept);
-    var id: u8[>..] = []; session::new_id(id);
+    var id:   u8[>..]      = []; session::new_id(id);
     cfg.session_id.clear(); cfg.session_id.append(id);
     if !session::save(cfg, kept) || !brtree::write_link(cfg, id, old, n) {
         cfg.session_id.clear(); cfg.session_id.append(old);

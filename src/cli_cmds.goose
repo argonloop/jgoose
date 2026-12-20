@@ -36,8 +36,8 @@ fn self_path(out: u8[>..]&) { sys::self_exe(out); if out.len == 0 { out.append("
 
 // ---- watch ----
 fn watch<A>(argv: const A&) -> i32 {
-    var globs: u8[>..] = []; var task: u8[>..] = []; var extra: u8[>..] = [];
-    var debounce: i64 = 300;
+    var globs:    u8[>..] = []; var task: u8[>..] = []; var extra: u8[>..] = [];
+    var debounce: i64     = 300;
     var i = 2;
     while i < argv.len {
         let x = argv[i];
@@ -61,7 +61,7 @@ fn watch<A>(argv: const A&) -> i32 {
     stamp.append(trim_end(tmp)); if stamp[stamp.len - 1] != '/' { stamp.push('/'); }
     stamp.append(str("jgoose-watch-", ::time_ns()));
     var qs: u8[>..] = []; sq(qs, stamp);
-    var o: u8[>..] = [];
+    var o:  u8[>..] = [];
     capture(str("touch ", qs), o);
     var exe: u8[>..] = []; self_path(exe);
     var run: u8[>..] = []; sq(run, exe); run.append(" -p "); sq(run, task); run.append(extra); run.append(" </dev/null");
@@ -118,7 +118,7 @@ fn hook<A>(argv: const A&) -> i32 {
     var dir: u8[>..] = [];
     guard capture("git rev-parse --git-path hooks 2>/dev/null", dir) == 0 else { err("not inside a git repository"); return 1; }
     var path: u8[>..] = []; path.append(trim(dir)); path.append("/pre-commit");
-    var old: u8[>..] = [];
+    var old:  u8[>..] = [];
     let exists = ::read_file(path, old);
     let ours = exists && find(old, HOOK_MARK) >= 0;
     if action == "uninstall" {
@@ -132,7 +132,7 @@ fn hook<A>(argv: const A&) -> i32 {
     var o: u8[>..] = []; var qd: u8[>..] = []; sq(qd, trim(dir));
     capture(str("mkdir -p ", qd), o);
     var exe: u8[>..] = []; self_path(exe);
-    var s: u8[>..] = [];
+    var s:   u8[>..] = [];
     hook_script(s, exe, if task.len > 0 { task } else { DEFAULT_HOOK_TASK });
     guard ::write_file(path, s) else { err(str("cannot write ", path)); return 1; }
     var qp: u8[>..] = []; sq(qp, path);
@@ -195,9 +195,9 @@ fn ssh<A>(argv: const A&) -> i32 {
     var lu: u8[>..] = []; capture("uname -sm", lu);
     if same_platform(lu, ru) {
         var exe: u8[>..] = []; self_path(exe);
-        var qe: u8[>..] = []; sq(qe, exe);
-        var ls: u8[>..] = []; capture(sha_cmd(qe), ls);
-        var rs: u8[>..] = []; var rq: u8[>..] = []; sq(rq, sha_cmd("$HOME/.jgoose/bin/jgoose"));
+        var qe:  u8[>..] = []; sq(qe, exe);
+        var ls:  u8[>..] = []; capture(sha_cmd(qe), ls);
+        var rs:  u8[>..] = []; var rq: u8[>..] = []; sq(rq, sha_cmd("$HOME/.jgoose/bin/jgoose"));
         capture(str(pre, rq), rs);
         if trim(ls).len == 0 || trim(ls) != trim(rs) {
             ::write_stderr(str("jgoose: copying ", exe, " to ", host, ":~/.jgoose/bin/jgoose\n"));

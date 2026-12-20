@@ -126,7 +126,7 @@ fn long_help(name: const u8[:], out: u8[>..]&) -> bool {
     else if name == "permissions" { out.append("/permissions\nShow the permission mode, --yes state and the tools allowed for this session.\n\n/permissions reset\nClear the session allow-list."); }
     else if name == "plan-mode" { out.append("/plan-mode\nToggle plan mode: read-only research and planning, write/edit/bash are refused."); }
     else if name == "fast" { out.append("/fast\nToggle fast mode. Not supported by this provider yet."); }
-    else if cmdsb::help(name, out) || cmdau::help(name, out) || cmdmd::help(name, out) || cmdbr::help(name, out) { }
+    else if cmdsb::help(name, out) || cmdau::help(name, out) || cmdmd::help(name, out) || cmdbr::help(name, out) {}
     else {
         for u in UNAVAILABLE { if u == name { out.append(str("/", name, "\nNot available in jgoose.")); return true; } }
         return false;

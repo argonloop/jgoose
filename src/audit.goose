@@ -41,10 +41,10 @@ fn record(cfg: const jc::Config&, tool: const u8[:], input: const u8[:], output:
     guard cfg.session_id.len > 0 && pq::available() else { return; }
     var d: u8[>..] = []; dir_of(cfg, d);
     ::make_dir(cfg.home); ::make_dir(d);
-    var p: u8[>..] = []; path_of(cfg, cfg.session_id, p);
+    var p:    u8[>..] = []; path_of(cfg, cfg.session_id, p);
     var text: u8[>..] = []; ::read_file(p, text);
     var prev: u8[>..] = []; last_hash(text, prev);
-    var ih: u8[>..] = []; var oh: u8[>..] = [];
+    var ih:   u8[>..] = []; var oh: u8[>..] = [];
     guard pq::sha256_hex(input, ih) && pq::sha256_hex(output, oh) else { return; }
     var line: u8[>..] = [];
     canonical(::time_ns() / 1000000, tool, ih, oh, is_error, prev, line);
@@ -88,7 +88,7 @@ fn verify_text(cfg: const jc::Config&, text: const u8[:], sig_path: const u8[:],
 
 fn verify(cfg: const jc::Config&, session: const u8[:], out: u8[>..]&) -> bool {
     guard pq::available() else { out.append("audit verify needs SHA-256 from OpenSSL >= 3.5\n"); return false; }
-    var p: u8[>..] = []; path_of(cfg, session, p);
+    var p:    u8[>..] = []; path_of(cfg, session, p);
     var text: u8[>..] = [];
     guard ::read_file(p, text) else { out.append(str("no audit log for session ", session, " (", p, ")\n")); return false; }
     return verify_text(cfg, text, str(p, ".head.sig"), out);
@@ -96,7 +96,7 @@ fn verify(cfg: const jc::Config&, session: const u8[:], out: u8[>..]&) -> bool {
 
 // Last n records, one short line each.
 fn tail(cfg: const jc::Config&, session: const u8[:], n: i64, out: u8[>..]&) {
-    var p: u8[>..] = []; path_of(cfg, session, p);
+    var p:    u8[>..] = []; path_of(cfg, session, p);
     var text: u8[>..] = [];
     guard ::read_file(p, text) else { out.append(str("no audit log yet for session ", session, "\n")); return; }
     let lines = split(text, '\n');

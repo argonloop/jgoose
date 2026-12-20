@@ -26,7 +26,7 @@ fn main() {
     var b: const u8[:][>..] = []; check(brtry::parse_approaches("only one", b).len > 0, "one approach rejected");
     var c: const u8[:][>..] = []; check(brtry::parse_approaches("a|b|c|d|e", c).len > 0, "five rejected");
     var d: const u8[:][>..] = []; check(brtry::parse_approaches("a| |b", d).len == 0 && d.len == 2, "empty parts skipped");
-    var q: u8[>..] = []; brtry::sq("it's", q); check(q == "'it'\\''s'", "shell quote");
+    var q: u8[>..]          = []; brtry::sq("it's", q); check(q == "'it'\\''s'", "shell quote");
 
     // sidecar parse
     var p: u8[>..] = []; var at: i64 = 0;

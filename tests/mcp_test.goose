@@ -31,7 +31,7 @@ fn main() {
     cfg.cwd.append(dir); cfg.home.append(dir); cfg.home.append("/home"); cfg.provider.append("anthropic"); cfg.model.append("m1");
     var rmo: u8[>..] = []; sys::run(str("rm -f ", dir, "/home/trusted_hooks"), "", 5000, rmo);
     mcp::start(cfg);
-    var un0: u8[>..] = []; mcp::untrusted_notice(cfg, un0);
+    var un0:  u8[>..] = []; mcp::untrusted_notice(cfg, un0);
     var sch0: u8[>..] = []; mcp::schema_json(sch0);
     check("untrusted project config starts nothing", sch0.len == 0 && find(un0, "/mcp trust") >= 0, un0);
     var tr: u8[>..] = [];

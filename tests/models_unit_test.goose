@@ -52,12 +52,12 @@ fn main() {
     d.push(msg(jc::USER, jc::TEXT, "help me DEBUG the crash", false));
     check(pick(d, "openrouter") == "strong-m", "debug keyword -> strong");
     // long prompt
-    var lp: u8[>..] = []; var i = 0; while i < 500 { lp.push('x'); i++; }
-    var l: jc::Msg[>..] = []; l.push(msg(jc::USER, jc::TEXT, lp, false));
+    var lp: u8[>..]      = []; var i = 0; while i < 500 { lp.push('x'); i++; }
+    var l:  jc::Msg[>..] = []; l.push(msg(jc::USER, jc::TEXT, lp, false));
     check(pick(l, "openrouter") == "strong-m", "long prompt -> strong");
     // long context
-    var big: u8[>..] = []; i = 0; while i < 30000 { big.push('y'); i++; }
-    var c: jc::Msg[>..] = [];
+    var big: u8[>..]      = []; i = 0; while i < 30000 { big.push('y'); i++; }
+    var c:   jc::Msg[>..] = [];
     c.push(msg(jc::USER, jc::TEXT, "earlier", false));
     c.push(msg(jc::ASSISTANT, jc::TEXT, big, false));
     c.push(msg(jc::USER, jc::TEXT, "short", false));

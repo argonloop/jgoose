@@ -112,7 +112,7 @@ git diff | jgoose -p - --model anthropic/claude-sonnet-5.5@openrouter
 
 **Tools.** `bash`, `read`, `write`, `edit`, `multiedit`, `grep`, `glob`, `ls`, `todo`, `webfetch`, `websearch`, `subagent` (up to 6 parallel child agents) and any tools from your MCP servers.
 
-**Input.** `@file` attaches files and images, Ctrl+V pastes a clipboard image, `!cmd` runs a shell command and keeps its output as context, `#note` saves a memory to `JGOOSE.md`. Large pastes collapse to a single tag. Ctrl+R searches prompt history. The transcript scrolls with the mouse wheel, PgUp/PgDn and Shift+↑↓. Home and End on an empty prompt jump to the top and bottom, and a scrolled view stays put while new output streams in. Mouse capture means text selection needs Shift+drag (Option+drag in iTerm2), or set `JGOOSE_MOUSE=0`. Model reasoning is shown as a 3-sentence summary.
+**Input.** `@file` attaches files and images, Ctrl+V pastes a clipboard image, `!cmd` runs a shell command and keeps its output as context, `#note` saves a memory to `JGOOSE.md`. Large pastes collapse to a single tag. Ctrl+R searches prompt history. The transcript scrolls with the mouse wheel, PgUp/PgDn and Shift+↑↓. Home and End on an empty prompt jump to the top and bottom, and a scrolled view stays put while new output streams in. Drag over any text with the mouse to copy it (it goes to the clipboard when you let go), or use `/copy` for the last answer. Shift+drag (Option+drag in iTerm2) still uses the terminal's own selection, and `JGOOSE_MOUSE=0` turns mouse capture off. Messages, reasoning, tool calls, notes and errors sit on their own pastel backgrounds, and model reasoning is shown as a fixed-height 3-sentence summary so the text above it stays still.
 
 **Safety.**
 - Three modes, cycled with Shift+Tab: *normal* asks before shell commands and edits, *accept edits* allows file edits, *plan* is read-only.
@@ -142,7 +142,7 @@ Type `/help` for the full list, or `/help <command>` for details.
 
 | | |
 |---|---|
-| Session | `/clear` `/resume` `/sessions` `/rewind` `/save` `/rename` `/export` `/compact` `/info` `/cost` `/usage` |
+| Session | `/clear` `/resume` `/sessions` `/rewind` `/save` `/rename` `/export` `/copy` `/compact` `/info` `/cost` `/usage` |
 | Model | `/model` `/fallback` `/effort` `/fast` `/auth` `/config` |
 | Work | `/plan` `/plan-mode` `/review` `/commit` `/commit-push` `/fix` `/improve` `/refactor` `/orchestrate` `/btw` `/todos` `/git` |
 | Safety | `/undo` `/permissions` `/hooks` `/hooks trust` |

@@ -10,6 +10,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Homebrew tap: `brew install argonloop/tap/jgoose`.
 - Speed benchmark against jcode, pi and Claude Code (`bench/`).
 - Post-quantum TLS: every HTTPS connection requires hybrid ML-KEM key exchange (X25519MLKEM768), with no classical fallback. `JGOOSE_PQ_TLS=require|prefer|off` and `jgoose --tls-info`. Plain `http://` is refused except to localhost.
+- TUI: drag to copy text, `/copy` for the last answer, pastel backgrounds per message kind, reasoning rows no longer make the transcript jump.
 - `/orchestrate <task>`: split a task across parallel subagents, then integrate and verify the result.
 - TUI: mouse wheel and Shift+arrow scrolling, a scrolled view stays put while output streams, reasoning shown as a 3-sentence summary.
 - Community files: contributing guide, code of conduct, security policy, issue and PR templates.

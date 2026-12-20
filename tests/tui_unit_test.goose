@@ -19,7 +19,7 @@ fn strip(s: const u8[:]) -> u8[>..] {
     return out;
 }
 fn vline(i: i64, out: u8[>..]&) { let e = if i + 1 < tv::vo.len { tv::vo[i + 1] } else { tv::vl.len }; out.append(tv::vl[tv::vo[i]..e]); }
-fn all_lines() -> u8[>..] { var o: u8[>..] = []; for i in 0..tv::vo.len { vline(i, o); o.push('\n'); } return strip(o); }
+fn all_lines() -> u8[>..] { var o: u8[>..] = []; for i in 0..tv::vo.len { var l: u8[>..] = []; vline(i, l); o.append(trim_end(strip(l))); o.push('\n'); } return o; }
 
 fn main() {
     let T = "/tmp/jgoose-text-tui-test";
@@ -59,7 +59,9 @@ fn main() {
     tv::vl.clear(); tv::vo.clear();
     tv::emit("p", "", "x"); check(tv::vo.len == 1 && tv::vl[..] == "px\x1b[0m", "emit");
     tv::vl.clear(); tv::vo.clear();
-    tv::emit_shaded("p", "", "ab", 10); check(tv::cols(tv::vl) == 1 + 2 + 6, "emit_shaded pads to width");
+    tv::pw = 10; tv::set_paint(tv::K_USER); tv::emit("p", "", "ab\x1b[0mc"); tv::pbg.clear(); tv::pfg.clear();
+    check(tv::cols(tv::vl) == 10 && find(tv::vl, "\x1b[0m\x1b[48;5;189m") >= 0, "painted row: padded, background survives resets");
+    check(tv::vg.len >= 1 && tv::vg[tv::vg.len - 1] == 1, "gutter width recorded");
     tv::vl.clear(); tv::vo.clear();
     tv::wrap_line("aaaa bbbb cccc dddd", 13, "> ", "  ", "", true, false);
     check(all_lines()[..] == "> aaaa bbbb\n  cccc dddd\n", "wrap_line word wrap");
@@ -123,6 +125,19 @@ fn main() {
     var pd2: u8[>..] = []; tv::pond(1.5, pd2);
     check(find(strip(pd2), "(o>") > find(strip(pd), "(o>"), "goose moves right");
     var pd3: u8[>..] = []; tv::pond(0.0, pd3); check(find(strip(pd3), "(o>") < 0 && md::vis_width(pd3) == tv::POND_W, "goose offstage at the start of a lap");
+    // drag selection -> copied text without gutters or padding
+    tv::vl.clear(); tv::vo.clear(); tv::vg.clear();
+    tv::emit("● ", "", "hello world"); tv::emit("  ", "", "second line");
+    tv::sel_al = 0; tv::sel_ac = 8; tv::sel_bl = 1; tv::sel_bc = 7;
+    var st: u8[>..] = []; tv::sel_text(st); check(st == "world\nsecond", str("sel_text (", st, ")"));
+    tv::sel_al = 1; tv::sel_ac = 3; tv::sel_bl = 0; tv::sel_bc = 0;
+    st.clear(); tv::sel_text(st); check(st == "hello world\nse", str("sel_text reversed drag, gutter skipped (", st, ")"));
+    // streaming reasoning keeps a fixed height so the transcript does not jump
+    tv::vl.clear(); tv::vo.clear(); tv::vg.clear();
+    tv::render_seg(tv::K_THINK, "Short.", 40, true); check(tv::vo.len == tv::THINK_ROWS, "live reasoning padded to 3 rows");
+    tv::vl.clear(); tv::vo.clear(); tv::vg.clear();
+    tv::render_seg(tv::K_THINK, "One two three four five six seven. Eight nine ten eleven twelve thirteen. Fourteen fifteen sixteen seventeen eighteen. Nineteen twenty twenty-one twenty-two.", 30, true);
+    check(tv::vo.len == tv::THINK_ROWS, "live reasoning capped to 3 rows");
     // reasoning summaries: at most 3 sentences in the flow
     var ts: u8[>..] = [];
     tv::think_summary("One. Two! Three? Four. Five.", false, ts); check(ts == "One. Two! Three? …", str("think final: first 3 sentences (", ts, ")"));

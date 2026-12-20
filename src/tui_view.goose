@@ -8,6 +8,7 @@ import src.types;
 import src.markdown;
 import src.diff;
 import src.tui_files;
+import src.clipboard;
 
 // Transcript segment kinds.
 let K_USER: u8 = 1; let K_TEXT: u8 = 2; let K_THINK: u8 = 3;
@@ -21,6 +22,7 @@ let KEY_HOME:      i32 = 1004; let KEY_END: i32 = 1005; let KEY_DEL: i32 = 1006;
 let KEY_PGUP:      i32 = 1007; let KEY_PGDN: i32 = 1008; let KEY_ESC: i32 = 1009; let KEY_ALT_ENTER: i32 = 1010;
 let KEY_SHIFT_TAB: i32 = 1011; let KEY_PASTED: i32 = 1012;
 let KEY_WHEEL_UP:  i32 = 1013; let KEY_WHEEL_DOWN: i32 = 1014; let KEY_SHIFT_UP: i32 = 1015; let KEY_SHIFT_DOWN: i32 = 1016;
+let KEY_MOUSE:     i32 = 1017;   // a click/drag report: see mouse_btn, mouse_x, mouse_y, mouse_up
 
 let RESET = "\x1b[0m";
 let PLACEHOLDER = "Ask jgoose anything · / commands · @ files · ! shell · # memory";
@@ -45,6 +47,22 @@ var last_draw:  f64 = 0.0;
 var note:       u8[>..];  // one-shot hint override
 var vl:         u8[>..];  // rendered visual lines
 var vo:         i64[>..]; // start offset of each visual line in vl
+var vg:         i64[>..]; // gutter columns of each visual line (the prefix a copy leaves out)
+
+// pastel row backgrounds (set per segment while rendering; empty = terminal default)
+var pbg: u8[>..];
+var pfg: u8[>..];
+var pw:  i64 = 0;         // row width painted rows are padded to
+
+// mouse: last report, and the drag selection in visual-line coordinates
+var mouse_btn: i64  = 0;
+var mouse_x:   i64  = 0;
+var mouse_y:   i64  = 0;
+var mouse_up:  bool = false;
+var sel_on:    bool = false;
+var sel_al:    i64  = 0; var sel_ac: i64 = 0; var sel_bl: i64 = 0; var sel_bc: i64 = 0;
+var d_first:   i64  = 0;  // transcript geometry of the last frame
+var d_rows:    i64  = 0;
 
 // status shown in the footer / spinner
 var mode:       u8  = 0;  // jc::MODE_* mirror (0 normal, 1 accept edits, 2 plan)
@@ -152,20 +170,49 @@ fn finish_tool(ok: bool) {
 fn is_tool(k: u8) -> bool { return k == K_RUN || k == K_OK || k == K_FAIL || k == K_PREV; }
 
 fn emit(prefix: const u8[:], style: const u8[:], body: const u8[:]) {
-    vo.push(vl.len); vl.append(prefix); vl.append(style); vl.append(body); vl.append(RESET);
+    vo.push(vl.len); vg.push(cols(prefix));
+    if pbg.len == 0 { vl.append(prefix); vl.append(style); vl.append(body); vl.append(RESET); return; }
+    var line: u8[>..] = []; line.append(prefix); line.append(style); line.append(body);
+    paint(line, vl);
 }
-// A full-width shaded row.
-fn emit_shaded(prefix: const u8[:], style: const u8[:], body: const u8[:], width: i64) {
-    let bg = "\x1b[48;5;236m";
-    vo.push(vl.len); vl.append(bg); vl.append(prefix); vl.append(bg); vl.append(style); vl.append(body);
-    spaces(vl, width - 2 - cols(body)); vl.append(RESET);
+
+// Pastel cards: each kind of row gets its own soft background with dark text.
+fn set_paint(kind: u8) {
+    pbg.clear(); pfg.clear();
+    if kind == K_USER { pbg.append("\x1b[48;5;189m"); pfg.append("\x1b[38;5;236m"); }        // lavender
+    else if kind == K_THINK { pbg.append("\x1b[48;5;153m"); pfg.append("\x1b[38;5;239m"); }  // sky
+    else if is_tool(kind) { pbg.append("\x1b[48;5;194m"); pfg.append("\x1b[38;5;236m"); }   // mint
+    else if kind == K_INFO { pbg.append("\x1b[48;5;230m"); pfg.append("\x1b[38;5;238m"); }   // cream
+    else if kind == K_ERR { pbg.append("\x1b[48;5;224m"); pfg.append("\x1b[38;5;124m"); }    // blush
+}
+// Copies line onto the current pastel background, padded to pw columns. Resets re-apply the
+// background, and bright terminal colours are swapped for darker ones that read on pastel.
+fn paint(line: const u8[:], out: u8[>..]&) {
+    var on: u8[>..] = []; on.append(pbg); on.append(pfg);
+    out.append(on);
+    var i = 0;
+    while i < line.len {
+        if line[i] != 27 { out.push(line[i]); i++; continue; }
+        let e = md::esc_len(line, i);
+        let q = line[i..i + e];
+        if q == "\x1b[0m" || q == "\x1b[m" { out.append("\x1b[0m"); out.append(on); }
+        else if starts_with(q, "\x1b[0;") { out.append("\x1b[0m"); out.append(on); out.append("\x1b["); out.append(q[4..]); }
+        else if q == "\x1b[32m" { out.append("\x1b[38;5;28m"); }
+        else if q == "\x1b[31m" { out.append("\x1b[38;5;124m"); }
+        else if q == "\x1b[33m" { out.append("\x1b[38;5;130m"); }
+        else if q == "\x1b[36m" { out.append("\x1b[38;5;30m"); }
+        else if q == "\x1b[37m" || q == "\x1b[39m" { out.append(pfg); }
+        else if q == "\x1b[49m" { out.append(pbg); }
+        else { out.append(q); }
+        i += e;
+    }
+    spaces(out, pw - cols(line));
+    out.append(RESET);
 }
 
 // Word-wraps one logical line into visual lines of `width` columns after a 2-column prefix.
-fn wrap_line(ln: const u8[:], width: i64, p1: const u8[:], p2: const u8[:], style: const u8[:], first: bool, shaded: bool) {
-    let avail = max(width - 3, 10);
-    var first_row = first;
-    if ln.len == 0 { if shaded { emit_shaded(if first_row { p1 } else { p2 }, style, "", width); } else { emit(if first_row { p1 } else { p2 }, style, ""); } return; }
+// Word-wrap spans [a, b) of ln for rows of `avail` columns.
+fn wrap_spans(ln: const u8[:], avail: i64, a: i64[>..]&, b: i64[>..]&) {
     var pos = 0;
     while pos < ln.len {
         var i = pos; var c = 0; var sp = -1;
@@ -176,11 +223,16 @@ fn wrap_line(ln: const u8[:], width: i64, p1: const u8[:], p2: const u8[:], styl
         }
         var end = i; var next = i;
         if i < ln.len && sp > pos { end = sp; next = sp + 1; }
-        if shaded { emit_shaded(if first_row { p1 } else { p2 }, style, ln[pos..end], width); }
-        else { emit(if first_row { p1 } else { p2 }, style, ln[pos..end]); }
-        first_row = false;
+        if end == pos && next == pos { end = min(pos + 1, ln.len); next = end; }
+        a.push(pos); b.push(end);
         pos = next;
     }
+}
+fn wrap_line(ln: const u8[:], width: i64, p1: const u8[:], p2: const u8[:], style: const u8[:], first: bool, _shaded: bool) {
+    if ln.len == 0 { emit(if first { p1 } else { p2 }, style, ""); return; }
+    var a: i64[>..] = []; var b: i64[>..] = [];
+    wrap_spans(ln, max(width - 3, 10), a, b);
+    for k in 0..a.len { emit(if first && k == 0 { p1 } else { p2 }, style, ln[a[k]..b[k]]); }
 }
 
 var model_label: u8[>..];   // live "provider · model", substituted for the banner's \x02 placeholder
@@ -216,23 +268,35 @@ fn sentence_ends(text: const u8[:], ends: i64[>..]&) {
 fn think_summary(text: const u8[:], live: bool, out: u8[>..]&) {
     var ends: i64[>..] = [];
     sentence_ends(text, ends);
-    if ends.len <= THINK_SENTENCES { out.append(text); return; }
-    var a: i64 = 0; var b: i64 = 0;
-    if live { a = ends[ends.len - THINK_SENTENCES - 1]; b = text.len; out.append("… "); }
-    else { b = ends[THINK_SENTENCES - 1]; }
+    let cut = ends.len > THINK_SENTENCES;
+    var a: i64 = 0; var b: i64 = text.len;
+    if cut && live { a = ends[ends.len - THINK_SENTENCES - 1]; out.append("… "); }
+    else if cut { b = ends[THINK_SENTENCES - 1]; }
     var sp = false;   // whitespace runs (line breaks, paragraph gaps) become one space
     for c in trim(text[a..b]) {
         if c == '\n' || c == ' ' || c == '\r' { if !sp { out.push(' '); } sp = true; } else { out.push(c); sp = false; }
     }
-    if !live { out.append(" …"); }
+    if cut && !live { out.append(" …"); }
 }
 
+// Rows a streaming reasoning summary always takes, so the transcript above it does not jump.
+let THINK_ROWS: i64 = 3;
 fn render_seg(kind: u8, text: const u8[:], width: i64, live: bool) {
+    pw = width; set_paint(kind);
+    render_body(kind, text, width, live);
+    pbg.clear(); pfg.clear();
+}
+fn render_body(kind: u8, text: const u8[:], width: i64, live: bool) {
     if kind == K_BANNER { render_banner(text, width); return; }
     if kind == K_THINK {
-        var s: u8[>..] = []; think_summary(text, live, s);
-        var first = true;
-        each_split(s, '\n') { wrap_line(it, width, "\x1b[2m✻\x1b[0m ", "  ", "\x1b[2;3m", first, false); first = false; };
+        var s: u8[>..]  = []; think_summary(text, live, s);
+        var a: i64[>..] = []; var b: i64[>..] = [];
+        wrap_spans(s, max(width - 3, 10), a, b);
+        let k0 = if live { max(a.len - THINK_ROWS, 0) } else { 0 };
+        var n = 0;
+        for k in k0..a.len { emit(if n == 0 { "\x1b[2m✻\x1b[0m " } else { "  " }, "\x1b[2;3m", s[a[k]..b[k]]); n++; }
+        if n == 0 { emit("\x1b[2m✻\x1b[0m ", "", ""); n++; }
+        if live { while n < THINK_ROWS { emit("  ", "", ""); n++; } }
         return;
     }
     if kind == K_RUN || kind == K_OK || kind == K_FAIL {
@@ -259,7 +323,7 @@ fn render_seg(kind: u8, text: const u8[:], width: i64, live: bool) {
         return;
     }
     var p1 = "  "; var style = ""; var shaded = false;
-    if kind == K_USER { p1 = "\x1b[2m❯\x1b[0m "; style = "\x1b[38;5;252m"; shaded = true; }
+    if kind == K_USER { p1 = "\x1b[2m❯\x1b[0m "; shaded = true; }
     else if kind == K_THINK { p1 = "\x1b[2m✻\x1b[0m "; style = "\x1b[2;3m"; }
     else if kind == K_INFO { style = "\x1b[36m"; }
     else if kind == K_ERR { p1 = "\x1b[31m!\x1b[0m "; style = "\x1b[31m"; }
@@ -285,9 +349,9 @@ fn layout(width: i64) {
     var prev: u8 = 0;
     var i = 0;
     if lc_dirty || lc_at > tr.len {
-        vl.clear(); vo.clear();
+        vl.clear(); vo.clear(); vg.clear();
     } else {
-        vl.resize(lc_vl); vo.resize(lc_vo); prev = lc_prev; i = lc_at;
+        vl.resize(lc_vl); vo.resize(lc_vo); vg.resize(lc_vo); prev = lc_prev; i = lc_at;
     }
     lc_dirty = false; lc_w = width;
     var clean: u8[>..] = [];
@@ -302,7 +366,7 @@ fn layout(width: i64) {
         if kind == K_TEXT || kind == K_THINK { body = trim(body); }
         if body.len > 0 || kind == K_USER {
             let sep = prev != 0 && !(kind == K_PREV && is_tool(prev)) && !(kind == K_INFO && prev == K_INFO);
-            if sep { emit("", "", ""); }
+            if sep { pbg.clear(); emit("", "", ""); }
             render_seg(kind, body, width, busy && j >= tr.len);
             prev = kind;
         }
@@ -372,6 +436,7 @@ fn edit_key(k: i32) -> bool {
         del_range(j, cur); return true;
     }
     if k == KEY_PGUP { scroll += page(); return true; }
+    if k == KEY_MOUSE { mouse_event(); return true; }
     if k == KEY_WHEEL_UP || k == KEY_SHIFT_UP { scroll += if k == KEY_WHEEL_UP { 3 } else { 1 }; return true; }
     if k == KEY_WHEEL_DOWN || k == KEY_SHIFT_DOWN { scroll = max(scroll - (if k == KEY_WHEEL_DOWN { 3 } else { 1 }), 0); return true; }
     if k == KEY_PGDN { scroll = max(scroll - page(), 0); return true; }
@@ -643,6 +708,87 @@ fn pond(t: f64, out: u8[>..]&) {
     out.append("\x1b[0m");
 }
 
+// ---------- mouse: wheel scrolling and drag-to-copy ----------
+
+fn line_plain(li: i64, out: u8[>..]&) {
+    let e = if li + 1 < vo.len { vo[li + 1] } else { vl.len };
+    let l = vl[vo[li]..e];
+    var i = 0;
+    while i < l.len { if l[i] == 27 { i += md::esc_len(l, i); } else { out.push(l[i]); i++; } }
+}
+// Byte offset in plain text where column col starts (plain.len past the end).
+fn col_byte(plain: const u8[:], col: i64) -> i64 {
+    var c = 0; var i = 0;
+    while i < plain.len {
+        let n, w = md::char_at(plain, i);
+        guard c + w <= col else { return i; }
+        c += w; i += max(n, 1);
+    }
+    return plain.len;
+}
+// Ordered selection: (line, col) from start to end, end column inclusive.
+fn sel_range() -> i64, i64, i64, i64 {
+    if sel_al < sel_bl || (sel_al == sel_bl && sel_ac <= sel_bc) { return sel_al, sel_ac, sel_bl, sel_bc; }
+    return sel_bl, sel_bc, sel_al, sel_ac;
+}
+fn in_sel(li: i64) -> bool { let a, _ac, b, _bc = sel_range(); return li >= a && li <= b; }
+// Column span [c0, c1) of line li that the selection covers.
+fn sel_cols(li: i64) -> i64, i64 {
+    let a, ac, b, bc = sel_range();
+    let c0 = if li == a { ac } else { 0 };
+    let c1 = if li == b { bc + 1 } else { 1 << 30 };
+    return c0, c1;
+}
+// A selected row: plain text with the covered columns in reverse video.
+fn sel_row(li: i64, f: u8[>..]&) {
+    var p: u8[>..] = []; line_plain(li, p);
+    let c0, c1 = sel_cols(li);
+    let x0 = col_byte(p, c0); let x1 = max(col_byte(p, c1), x0);
+    f.append(p[..x0]); f.append("\x1b[7m"); f.append(p[x0..x1]); f.append("\x1b[0m"); f.append(p[x1..]);
+}
+// The selected text: gutters (markers, indents) left out, trailing padding trimmed.
+fn sel_text(out: u8[>..]&) {
+    let a, _ac, b, _bc = sel_range();
+    for li in a..min(b + 1, vo.len) {
+        var p: u8[>..] = []; line_plain(li, p);
+        let c0, c1 = sel_cols(li);
+        let g = if li < vg.len { vg[li] } else { 0 };
+        let x0 = col_byte(p, max(c0, g)); let x1 = max(col_byte(p, c1), x0);
+        if li > a { out.push('\n'); }
+        out.append(trim_end(p[x0..x1]));
+    }
+}
+fn mouse_event() {
+    let b = mouse_btn;
+    if (b & 64) != 0 {   // wheel
+        if (b & 3) == 0 { scroll += 3; } else if (b & 3) == 1 { scroll = max(scroll - 3, 0); }
+        return;
+    }
+    let row = mouse_y - 1; let col = max(mouse_x - 1, 0);
+    let li = d_first + clamp(row, 0, max(d_rows - 1, 0));
+    if (b & 32) != 0 {   // drag: extend; at the top or bottom edge, scroll along
+        guard sel_on;
+        if row <= 0 { scroll += 1; } else if row >= d_rows - 1 && scroll > 0 { scroll -= 1; }
+        sel_bl = li; sel_bc = col; return;
+    }
+    guard (b & 3) == 0;  // left button only
+    if !mouse_up {
+        sel_on = row < d_rows && row >= 0;
+        sel_al = li; sel_ac = col; sel_bl = li; sel_bc = col;
+        return;
+    }
+    guard sel_on;
+    sel_bl = li; sel_bc = col;
+    sel_on = false;
+    guard sel_al != sel_bl || sel_ac != sel_bc;   // a plain click copies nothing
+    sel_on = true;
+    var t: u8[>..] = []; sel_text(t);
+    sel_on = false;
+    guard t.len > 0;
+    note.clear();
+    if clip::copy(t) { note.append(str("copied ", t.len, " characters")); } else { note.append("no clipboard available"); }
+}
+
 fn draw() {
     guard active;
     last_draw = ::clock();
@@ -699,10 +845,14 @@ fn draw() {
     last_total = total;
     scroll = clamp(scroll, 0, max(total - t_rows, 0));
     let first = max(total - t_rows - scroll, 0);
+    d_first = first; d_rows = t_rows;
     for r in 0..t_rows {
         goto(f, 1 + r, 1);
         let li = first + r;
-        if li < total { let e = if li + 1 < total { vo[li + 1] } else { vl.len }; f.append(vl[vo[li]..e]); }
+        if li < total {
+            if sel_on && in_sel(li) { sel_row(li, f); }
+            else { let e = if li + 1 < total { vo[li + 1] } else { vl.len }; f.append(vl[vo[li]..e]); }
+        }
         f.append("\x1b[K");
     }
 
@@ -822,16 +972,17 @@ fn draw_soon() { if ::clock() - last_draw >= 0.033 || sys::term_size() != last_s
 fn enter() {
     sys::term_raw(1);
     sys::term_write("\x1b[?1049h\x1b[?2004h\x1b[2J\x1b[6 q");   // 6 q: steady (non-blinking) bar cursor
-    // Wheel events (button reports, SGR encoding). Text selection then needs Shift (Option in iTerm2) + drag.
+    // Wheel and drag reports (SGR encoding): the wheel scrolls, a drag selects and copies.
+    // The terminal's own selection still works with Shift (Option in iTerm2) + drag.
     var mv: u8[>..] = [];
     if ::env("JGOOSE_MOUSE", mv) && (mv == "0" || mv == "off") { mouse = false; }
-    if mouse { sys::term_write("\x1b[?1000h\x1b[?1006h"); }
+    if mouse { sys::term_write("\x1b[?1002h\x1b[?1006h"); }
     active = true; full_clear = true; last_total = 0;
 }
 fn leave() {
     guard active;
     active = false;
-    if mouse { sys::term_write("\x1b[?1006l\x1b[?1000l"); }
+    if mouse { sys::term_write("\x1b[?1006l\x1b[?1002l"); }
     sys::term_write("\x1b[?2004l\x1b[0m\x1b[0 q\x1b[?25h\x1b[?1049l");   // 0 q: terminal default cursor
     sys::term_raw(0);
 }
@@ -852,22 +1003,32 @@ fn read_key(timeout_ms: i32) -> i32 {
     }
     guard b2 == '[' else { return KEY_NONE; }
     var param = 0; var p0 = -1; var fin = 0;
-    var sgr = false;   // CSI < btn ; x ; y M|m : SGR mouse report
     let b3 = sys::read_byte(30);
     guard b3 >= 0 else { return KEY_NONE; }
-    if b3 == '<' { sgr = true; } else if b3 >= '0' && b3 <= '9' { param = b3 - '0'; } else if b3 == ';' { p0 = 0; } else { fin = b3; }
+    if b3 == '<' {   // CSI < btn ; x ; y (M press/drag | m release)
+        var nums: i64[>..] = []; var n: i64 = 0;
+        loop {
+            let c = sys::read_byte(30);
+            guard c >= 0 else { return KEY_NONE; }
+            if c >= '0' && c <= '9' { n = n * 10 + (c - '0'); continue; }
+            nums.push(n); n = 0;
+            if c == ';' { continue; }
+            guard (c == 'M' || c == 'm') && nums.len == 3 else { return KEY_NONE; }
+            mouse_btn = nums[0]; mouse_x = nums[1]; mouse_y = nums[2]; mouse_up = c == 'm';
+            if (mouse_btn & 64) != 0 && !mouse_up {
+                let w = mouse_btn & 3;
+                if w == 0 { return KEY_WHEEL_UP; } if w == 1 { return KEY_WHEEL_DOWN; }
+                return KEY_NONE;
+            }
+            return KEY_MOUSE;
+        }
+    } else if b3 >= '0' && b3 <= '9' { param = b3 - '0'; } else if b3 == ';' { p0 = 0; } else { fin = b3; }
     while fin == 0 {
         let c = sys::read_byte(30);
         guard c >= 0 else { return KEY_NONE; }
         if c >= '0' && c <= '9' { param = param * 10 + (c - '0'); continue; }
         if c == ';' { if p0 < 0 { p0 = param; } param = 0; continue; }
         fin = c;
-    }
-    if sgr {   // p0 is the button; 64/65 wheel up/down (modifier bits 4/8/16 ignored), the rest dropped
-        guard fin == 'M' && p0 >= 64 else { return KEY_NONE; }
-        let btn = p0 & 0x43;
-        if btn == 64 { return KEY_WHEEL_UP; } if btn == 65 { return KEY_WHEEL_DOWN; }
-        return KEY_NONE;
     }
     if (fin == 'A' || fin == 'B') && p0 == 1 && param == 2 { return if fin == 'A' { KEY_SHIFT_UP } else { KEY_SHIFT_DOWN }; }
     if fin == 'A' { return KEY_UP; } if fin == 'B' { return KEY_DOWN; }

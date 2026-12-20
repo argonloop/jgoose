@@ -12,10 +12,6 @@ It is one small native binary with a full-screen chat, file and shell tools, MCP
 
 ![jgoose demo: a turn that writes a file after a permission prompt](docs/demo.gif)
 
-[![Watch the 2-minute jgoose video](docs/jgoose-thumb.jpg)](docs/jgoose.mp4)
-
-▶ [Watch the 2-minute video](docs/jgoose.mp4)
-
 ```
  ╭──────────────────────────────────────────────────────────────────────╮
  │    __     jgoose v0.3.1                                              │

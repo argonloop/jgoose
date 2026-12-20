@@ -123,6 +123,8 @@ jgoose ssh --forward-keys devbox                    # also sends your API key en
 
 **Models.** `/model` opens a searchable picker over every OpenRouter model (context size and price per model) plus direct Anthropic and OpenAI models. Your choice is saved. Failed requests retry with backoff, and `/fallback` names a second model to switch to when the first keeps failing.
 
+**Themes.** `/themes` changes the colors (`gold`, `lavender`, `sky`, `mint`, `peach`, `mist`) and the moving shape (`square`, `breathing`, `arc`, `moon`, `filling`, `pulse`, `ring`) of the status line, with a live preview. `/themes lavender breathing` sets both by name. The choice is saved in `config.json` as `theme` and `spinner`.
+
 **Tools.** `bash`, `read`, `write`, `edit`, `multiedit`, `grep`, `glob`, `ls`, `todo`, `webfetch`, `websearch`, `subagent` (up to 6 parallel child agents) and any tools from your MCP servers.
 
 **Input.** `@file` attaches files and images, Ctrl+V pastes a clipboard image, `!cmd` runs a shell command and keeps its output as context, `#note` saves a memory to `JGOOSE.md`. Large pastes collapse to a single tag. Ctrl+R searches prompt history. The transcript scrolls with the mouse wheel, PgUp/PgDn and Shift+↑↓. Home and End on an empty prompt jump to the top and bottom, and a scrolled view stays put while new output streams in. Drag over any text with the mouse to copy it (it goes to the clipboard when you let go), or use `/copy` for the last answer. Shift+drag (Option+drag in iTerm2) still uses the terminal's own selection, and `JGOOSE_MOUSE=0` turns mouse capture off. Messages, reasoning, tool calls, notes and errors sit on their own pastel backgrounds, and model reasoning is shown as a fixed-height 3-sentence summary so the text above it stays still.
@@ -158,6 +160,7 @@ Type `/help` for the full list, or `/help <command>` for details.
 |---|---|
 | Session | `/clear` `/resume` `/sessions` `/rewind` `/save` `/rename` `/export` `/copy` `/compact` `/info` `/cost` `/usage` |
 | Model | `/model` `/fallback` `/effort` `/fast` `/auth` `/config` |
+| Look | `/themes` |
 | Work | `/plan` `/plan-mode` `/review` `/commit` `/commit-push` `/fix` `/improve` `/refactor` `/orchestrate` `/btw` `/todos` `/git` |
 | Safety | `/undo` `/permissions` `/guard` `/rules` `/hooks` `/hooks trust` |
 | Unattended | `/until` `/receipt` `/jobs` |

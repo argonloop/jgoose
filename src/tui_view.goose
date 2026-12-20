@@ -10,6 +10,7 @@ import src.diff;
 import src.tui_files;
 import src.clipboard;
 import src.tui_lanes;
+import src.theme;
 
 // Transcript segment kinds.
 let K_USER: u8 = 1; let K_TEXT: u8 = 2; let K_THINK: u8 = 3;
@@ -27,8 +28,6 @@ let KEY_MOUSE:     i32 = 1017;   // a click/drag report: see mouse_btn, mouse_x,
 
 let RESET = "\x1b[0m";
 let PLACEHOLDER = "Ask jgoose anything · / commands · @ files · ! shell · # memory";
-let VERBS = ["Thinking", "Honking", "Waddling", "Preening", "Pondering", "Flapping", "Foraging", "Migrating",
-             "Gliding", "Paddling", "Noodling", "Hatching"];
 
 var active:     bool = false;
 var busy:       bool = false;
@@ -84,13 +83,14 @@ var pastes:   u8[>..];    // collapsed pastes, each followed by 0x00
 var npastes:  i64 = 0;
 
 // modal picker (ui::choose, /resume, Ctrl+R)
-var pk_on:     bool = false;
-var pk_title:  u8[>..];
-var pk_items:  u8[>..];
-var pk_sep:    u8   = '\n';
-var pk_filter: bool = false;
-var pk_q:      u8[>..];
-var pk_sel:    i64 = 0;
+var pk_on:      bool = false;
+var pk_title:   u8[>..];
+var pk_items:   u8[>..];
+var pk_sep:     u8   = '\n';
+var pk_filter:  bool = false;
+var pk_q:       u8[>..];
+var pk_sel:     i64 = 0;
+var pk_preview: i32 = 0;   // the list is /themes colours (1) or shapes (2): the status line shows the highlighted one
 
 fn is_cont(c: u8) -> bool { return (c & 0xC0) == 0x80; }
 // Display columns (CJK/emoji 2, combining 0), skipping ANSI escapes.
@@ -606,11 +606,12 @@ let SETTLE_MS: i32 = 350;
 // numbered: 1-9 pick directly. filter: typed text narrows the list (substring match).
 fn pick(title: const u8[:], items: const u8[:], sep: u8, filter: bool, numbered: bool) -> i64 {
     pk_on = true; pk_title.clear(); pk_title.append(title);
-    pk_items.clear(); pk_items.append(items); pk_sep = sep; pk_filter = filter; pk_q.clear(); pk_sel = 0;
+    pk_items.clear(); pk_items.append(items); pk_sep = sep; pk_filter = filter; pk_q.clear();
+    pk_sel = if pk_preview == 1 { theme::color } else if pk_preview == 2 { theme::shape } else { 0 };
     var result = -1;
     // A question can open while the user is typing their next message. Keys already on their way must not answer it
     // (a typed '1' would approve a command), so they go to the composer until the keyboard is quiet for a moment.
-    if numbered {
+    if numbered && pk_preview == 0 {
         draw();
         loop {
             let k = read_key(SETTLE_MS);
@@ -621,9 +622,10 @@ fn pick(title: const u8[:], items: const u8[:], sep: u8, filter: bool, numbered:
         }
     }
     loop {
+        if pk_preview == 1 { theme::color = pk_sel; } else if pk_preview == 2 { theme::shape = pk_sel; }
         draw();
         var k = KEY_NONE;
-        while k == KEY_NONE { k = read_key(200); if k == KEY_NONE { draw(); } }
+        while k == KEY_NONE { k = read_key(if pk_preview > 0 { 60 } else { 200 }); if k == KEY_NONE { draw(); } }
         var idx: i64[>..] = []; var o: i64[>..] = []; var e: i64[>..] = [];
         pk_visible(idx, o, e);
         if k == KEY_EOF || k == KEY_ESC || k == 3 { break; }
@@ -654,7 +656,8 @@ fn kfmt(n: i64) -> u8[>..] {
 fn mode_badge(out: u8[>..]&) {
     if mode == 1 { out.append("\x1b[1;35m⏵⏵ accept edits on\x1b[0m"); }
     else if mode == 2 { out.append("\x1b[1;36m⏸ plan mode on\x1b[0m"); }
-    else { out.append("\x1b[2m● normal\x1b[0m"); }
+    else if theme::color == 0 { out.append("\x1b[2m● normal\x1b[0m"); }
+    else { theme::paint(theme::SPINNER, out); out.append("●\x1b[0;2m normal\x1b[0m"); }
 }
 
 // Inner rows of the picker box (list rows plus the search row).
@@ -675,7 +678,7 @@ fn draw_picker(f: u8[>..]&, h: i64, w: i64) -> i64 {
     goto(f, top_row, 1);
     var t: u8[>..] = []; t.append("╭─ "); t.append("\x1b[1m"); trunc(t, pk_title, w - 8); t.append("\x1b[0;36m ");
     let tl = min(4 + cols(pk_title), w - 4);
-    f.append("\x1b[36m"); f.append(t); rep(f, "─", w - tl - 3); f.append("╮\x1b[0m\x1b[K");
+    f.append("\x1b[36m"); f.append(t); rep(f, "─", w - tl - 1); f.append("╮\x1b[0m\x1b[K");
     var r = top_row + 1;
     if pk_filter {
         goto(f, r, 1);
@@ -709,30 +712,45 @@ fn draw_picker(f: u8[>..]&, h: i64, w: i64) -> i64 {
     return top_row;
 }
 
-// Busy indicator: a little goose swimming right across a strip of water, bobbing as it goes,
-// with a wake behind it. It leaves on the right and comes back in on the left.
-let POND_W: i64 = 14;
-fn pond(t: f64, out: u8[>..]&) {
-    let gx = ((t * 4.0) as i64) % (POND_W + 4) - 4;      // goose's left edge, 1 column per 0.25s
-    let bob = ((t * 2.5) as i64) % 2 == 0;
-    let flow = (t * 3.0) as i64;                          // water drifts the other way
-    var x: i64 = 0;
-    while x < POND_W {
-        let k = x - gx;
-        if k >= 0 && k < 4 {
-            // sprite "_(o>" : green body, head and eye, orange beak
-            if k == 0 { out.append(if bob { "\x1b[38;5;77m_" } else { "\x1b[38;5;77m‿" }); }
-            else if k == 1 { out.append("\x1b[38;5;77m("); }
-            else if k == 2 { out.append("\x1b[38;5;77mo"); }
-            else { out.append("\x1b[38;5;214m>"); }
-        } else if k == -1 || k == -2 {
-            out.append("\x1b[38;5;117m≈");                 // wake
-        } else {
-            out.append(if (x + flow) % 4 == 0 { "\x1b[38;5;31m~" } else { "\x1b[38;5;24m·" });
-        }
-        x++;
+// The running turn in n rows from row: the square loader with the step, the numbers and the last result beside it.
+// With another shape, or when n is 1, all of it is one line behind a one-column spinner.
+fn draw_step(f: u8[>..]&, row: i64, n: i64, w: i64) {
+    let t = ::clock();
+    var step: u8[>..] = [];
+    theme::paint(theme::STEP, step); step.append("\x1b[1m"); if !tlane::todo_old { tlane::progress(todo, step); }
+    step.append(if tlane::verb.len > 0 { tlane::verb[..] } else if tlane::answering { "Answering" } else { "Thinking" }); step.append(RESET);
+    if tlane::what.len > 0 {
+        step.append(" "); if theme::color > 0 { theme::paint(theme::FILE, step); }
+        sanitize(tlane::what, step); step.append(RESET);
     }
-    out.append("\x1b[0m");
+    let nums = str((t - turn_t0) as i64, "s · ↑ ", kfmt(if live.last_input_tokens > 0 { live.last_input_tokens } else { tok_in }),
+                   " ↓ ", kfmt(max(live.output_tokens - tok_out, stream_bytes / 4)), " tokens");
+    var last: u8[>..] = [];
+    if pk_preview > 0 {
+        theme::paint(theme::DONE, last); last.append("✓ done  "); theme::paint(theme::FAILED, last); last.append("✗ failed  ");
+        theme::paint(theme::ASKS, last); last.append("? asks"); last.append(RESET);
+    } else if tlane::has_event(t) {
+        if tlane::event_ok { theme::paint(theme::DONE, last); last.append("✓ "); } else { theme::paint(theme::FAILED, last); last.append("✗ "); }
+        sanitize(tlane::event, last); last.append(RESET);
+    } else { last.append("\x1b[2mesc to stop\x1b[0m"); }
+    if n == 1 || theme::shape > 0 {
+        var tail: u8[>..] = []; tail.append("\x1b[2m · ");
+        if pk_preview > 0 || tlane::has_event(t) { tail.append(RESET); tail.append(last); } else { tail.append(nums); tail.append(" · esc to stop\x1b[0m"); }
+        for r in 0..n { goto(f, row + r, 1); f.append("\x1b[K"); }
+        goto(f, row + n / 2, 1); f.append("  "); theme::spin(t, f); f.append("\x1b[0m ");
+        trunc(f, step, max(w - 5 - vcols(tail), 10)); f.append(RESET); trunc(f, tail, max(w - 5 - vcols(step), 0)); f.append(RESET);
+        return;
+    }
+    var g: u8[>..] = []; theme::paint(theme::SPINNER, g);
+    var b: u8[>..] = []; theme::paint(theme::FILE, b);
+    let pos = tlane::loader_pos(t - turn_t0);
+    for r in 0..n {
+        goto(f, row + r, 1); f.append("  ");
+        tlane::loader_row(pos, r, g, b, f);
+        f.append("  ");
+        if r == 0 { trunc(f, step, w - 10); } else if r == 1 { f.append("\x1b[2m"); trunc(f, nums, w - 10); } else { trunc(f, last, w - 10); }
+        f.append(RESET); f.append("\x1b[K");
+    }
 }
 
 // ---------- mouse: wheel scrolling and drag-to-copy ----------
@@ -843,29 +861,30 @@ fn draw() {
     let nrows = rs.len;
     let shown = max(min(nrows, h / 3), 1);
     let top = clamp(crow - shown + 1, 0, nrows - shown);
-    let box_bot = h - 1;
-    let box_top = box_bot - (if pk_on { pk_height(h) } else { shown }) - 1;
-
-    // todo strip
-    var tl: u8[>..] = [];
-    var ntodo = 0;
-    if todo.len > 0 && !starts_with(todo[..], "(no todos)") {
+    // Open tasks of the running turn, between the box and the footer. Finished ones leave the list.
+    var tl: u8[>..] = []; var ntodo = 0; var open = 0;
+    if busy && !pk_on && !tlane::todo_old {
+        let room = min(6, h / 5);
+        each_split(todo, '\n') { if it.len > 4 && it[0..3] != "[x]" { open++; } };
+        let show = if open > room { room - 1 } else { open };
         each_split(todo, '\n') {
-            if it.len > 4 && ntodo < 6 {
-                let st = it[0..3]; let body = it[4..];
-                if st == "[x]" { tl.append("\x1b[2;32m  ☒ \x1b[9m"); }
-                else if st == "[~]" { tl.append("\x1b[1;33m  ◐ "); }
-                else { tl.append("\x1b[0m  ☐ "); }
-                trunc(tl, body, w - 6); tl.append("\x1b[0m\n"); ntodo++;
+            if it.len > 4 && it[0..3] != "[x]" && ntodo < show {
+                tl.append(if it[0..3] == "[~]" { "\x1b[1;33m  ◐ " } else { "\x1b[0m  ☐ " });
+                trunc(tl, it[4..], w - 6); tl.append("\x1b[0m\n"); ntodo++;
             }
         };
+        if show < open { tl.append(str("\x1b[2m  + ", open - show, " more\x1b[0m\n")); ntodo++; }
     }
-    // subagent dashboard rows sit above the todo strip, under the status line
+    let box_bot = h - 1 - ntodo;
+    let box_top = box_bot - (if pk_on { pk_height(h) } else { shown }) - 1;
+    // subagent dashboard rows sit above the box, under the status line
     var dl: u8[>..] = [];
     let ndash = if lanes.len > 0 { min(tlane::dash(lanes, w, ::clock(), dl), max(h - 12, 0)) } else { 0 };
-    let strip_top = box_top - ntodo;
-    let dash_top = strip_top - ndash;
-    let status_row = dash_top - 1;
+    let dash_top = box_top - ndash;
+    // The square loader takes three rows, or one in a small window. The /themes preview keeps three, so the rows stay put.
+    let preview = pk_on && pk_preview > 0;
+    let nstatus = if h >= 20 && (preview || (busy && !pk_on && theme::shape == 0)) { tlane::LOAD_H } else { 1 };
+    let status_row = dash_top - nstatus;
     let t_rows = max(status_row - 1, 1);   // transcript rows 1..status_row-1
 
     // transcript
@@ -890,19 +909,15 @@ fn draw() {
     // status / spinner line
     goto(f, status_row, 1);
     if busy && pk_on {
-        f.append("\x1b[33m? \x1b[0;2mwaiting for your answer\x1b[0m");
-    } else if busy {
-        let t = ::clock();
-        let secs = (t - turn_t0) as i64;
-        let verb = VERBS[((turn_t0 * 7.0) as i64 + secs / 4) % VERBS.len];
-        let lr, _lo, _le, _lw = tlane::counts(lanes);
-        let md0 = tlane::mood(t, true, lr);
-        var swim: u8[>..] = [];
-        if md0 == tlane::M_SWIM { pond(t, swim); } else { tlane::frame(md0, t, swim); }
-        f.append(str(swim, " \x1b[38;5;214m", verb, "…\x1b[0;2m (", secs, "s · ↑ ",
-            kfmt(if live.last_input_tokens > 0 { live.last_input_tokens } else { tok_in }), " ↓ ", kfmt(max(live.output_tokens - tok_out, stream_bytes / 4)), " tokens · esc to interrupt)\x1b[0m"));
+        theme::paint(theme::ASKS, f); f.append("  ? Waiting for your answer\x1b[0m");
+    } else if busy || preview {
+        draw_step(f, status_row, nstatus, w);
     } else if scroll > 0 {
         f.append(str("\x1b[2m  ↑ scrolled ", scroll, " lines · PgDn/wheel down, or End on an empty prompt, to return\x1b[0m"));
+    } else if tlane::done.len > 0 {
+        f.append("  ");
+        if tlane::event_ok { theme::paint(theme::DONE, f); f.append("✓ "); } else { f.append("\x1b[2m■ "); }
+        f.append(tlane::done); f.append(RESET);
     }
     f.append("\x1b[K");
 
@@ -910,9 +925,9 @@ fn draw() {
     var di = 0;
     each_split(dl, '\n') { if di < ndash { goto(f, dash_top + di, 1); f.append(it); f.append("\x1b[K"); di++; } };
 
-    // todo strip rows
+    // task rows
     var ti = 0;
-    each_split(tl, '\n') { if ti < ntodo { goto(f, strip_top + ti, 1); f.append(it); f.append("\x1b[K"); ti++; } };
+    each_split(tl, '\n') { if ti < ntodo { goto(f, box_bot + 1 + ti, 1); f.append(it); f.append("\x1b[K"); ti++; } };
 
     if pk_on {
         // clear the composer area, then draw the picker over it
@@ -973,16 +988,12 @@ fn draw() {
     goto(f, h, 1);
     var ft: u8[>..] = [];
     ft.append("  ");
-    if !busy {   // idle goose: a short honk/cheer after the turn, then asleep after a minute
-        let im = tlane::mood(::clock(), false, 0);
-        if im != tlane::M_NONE { tlane::frame(im, ::clock(), ft); ft.append("  "); }
-    }
     mode_badge(ft);
     if model_label.len > 0 {   // the model in use, without the provider and vendor prefixes
         var m = model_label[..];
         let ms = rfind(m, " · "); if ms >= 0 { m = m[ms + 4..]; }
         let sl = rfind(m, "/"); if sl >= 0 { m = m[sl + 1..]; }
-        ft.append("\x1b[2m · \x1b[0m"); tc(ft, true, 170, 200, 255, 153); trunc(ft, m, max(w / 2 - 12, 12)); ft.append(RESET);
+        ft.append("\x1b[2m · \x1b[0m"); theme::paint(theme::FILE, ft); trunc(ft, m, max(w / 2 - 12, 12)); ft.append(RESET);
     }
     else { ft.append("\x1b[2m (shift+tab to cycle)\x1b[0m"); }
     let win = if ctx_win > 0 { ctx_win } else { 200000 };
@@ -1030,6 +1041,7 @@ fn enter() {
     if mouse { sys::term_write("\x1b[?1002h\x1b[?1006h"); }
     var ct: u8[>..] = [];
     truecolor = ::env("COLORTERM", ct) && (ct == "truecolor" || ct == "24bit");
+    theme::truecolor = truecolor;
     active = true; full_clear = true; last_total = 0;
 }
 fn leave() {

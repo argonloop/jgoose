@@ -1,9 +1,9 @@
-// Subagent dashboard rows and the status-line goose's moods. Pure helpers, used by src/tui_view.goose.
+// Subagent dashboard rows, the loader and the current step of the status line. Pure helpers, used by src/tui_view.goose.
 namespace tlane;
 import std;
+import src.theme;
 
 let MAX_ROWS: i64 = 8;
-let SPIN = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 // Counts lanes in tv::lanes text ("state\tdesc\tseconds\tcost_usd\n" per lane) by state.
 fn counts(text: const u8[:]) -> i64, i64, i64, i64 {
@@ -20,7 +20,7 @@ fn row(out: u8[>..]&, line: const u8[:], w: i64, t: f64) {
     let desc, r2, _b = split_once(r1, '\t');
     let secs, cost, _c = split_once(r2, '\t');
     out.append("  ");
-    if st == "run" { out.append("\x1b[38;5;214m"); out.append(SPIN[((t * 10.0) as i64) % SPIN.len]); }
+    if st == "run" { theme::spin(t, out); }
     else if st == "ok" { out.append("\x1b[32m✓"); }
     else if st == "err" { out.append("\x1b[31m✗"); }
     else { out.append("\x1b[2m·"); }
@@ -53,7 +53,8 @@ fn dash(text: const u8[:], w: i64, t: f64, out: u8[>..]&) -> i64 {
         return n;
     }
     let run, ok, err, wait = counts(text);
-    out.append(str("  \x1b[38;5;214m", run, " running\x1b[0;2m · ", ok + err, " done"));
+    out.append("  "); theme::paint(theme::SPINNER, out);
+    out.append(str(run, " running\x1b[0;2m · ", ok + err, " done"));
     if err > 0 { out.append(str(" (\x1b[0;31m", err, " failed\x1b[0;2m)")); }
     out.append(str(" · ", wait, " queued\x1b[0m\n"));
     var rows = 1;
@@ -62,21 +63,55 @@ fn dash(text: const u8[:], w: i64, t: f64, out: u8[>..]&) -> i64 {
     return MAX_ROWS;
 }
 
-// ---------- goose moods ----------
-let M_SWIM:  i64 = 0;   // busy: the swimming goose
-let M_NONE:  i64 = 1;   // idle, nothing to show
-let M_CHEER: i64 = 2;   // a test run just passed
-let M_HONK:  i64 = 3;   // a tool just failed
-let M_SLEEP: i64 = 4;   // idle for a minute
-let M_FLY:   i64 = 5;   // several subagents running: V-formation
+// ---------- loader ----------
+// A small square with a bar sliding clockwise around it, in braille dots: 5 columns by LOAD_H rows, so 10 x 12 dots.
+// The bar is a 2 x 2 block stretched over BAR of the LAP places along the edge of a 10 x 10 square. Square and bar never
+// share a cell, so each keeps its own colour.
+let LOAD_H: i64 = 3;
+let LAP:    i64 = 32;
+let BAR:    i64 = 7;
+let LAP_S:  f64 = 2.0;
 
-let EVENT_S: f64 = 2.0;
-let SLEEP_S: f64 = 60.0;
+fn loader_pos(t: f64) -> i64 { return ((t / LAP_S * LAP) as i64) % LAP; }
 
-var ev:       i64 = 1;     // M_NONE, M_CHEER or M_HONK
-var ev_t:     f64 = -100.0;
-var idle_t0:  f64 = 0.0;   // when the last turn ended
-var last_cmd: u8[>..];     // bash command of the running tool
+fn in_bar(pos: i64, x: i64, y: i64) -> bool {
+    for i in 0..BAR {
+        let q = (pos + i) % LAP;
+        let bx = if q < 8 { q } else if q < 16 { 8 } else if q < 24 { 24 - q } else { 0 };
+        let by = if q < 8 { 0 } else if q < 16 { q - 8 } else if q < 24 { 8 } else { 32 - q };
+        if x >= bx && x < bx + 2 && y >= by && y < by + 2 { return true; }
+    }
+    return false;
+}
+
+// Row r (0..LOAD_H) of the loader, always 5 columns wide.
+fn loader_row(pos: i64, r: i64, bar_colour: const u8[:], square_colour: const u8[:], out: u8[>..]&) {
+    let DOT = [0x01, 0x08, 0x02, 0x10, 0x04, 0x20, 0x40, 0x80];   // braille bit of each dot, row by row
+    for c in 0..5 {
+        var bits: i64 = 0; var square = false;
+        for k in 0..8 {
+            let x = c * 2 + k % 2; let y = r * 4 + k / 2 - 1;
+            let mid = x >= 4 && x < 6 && y >= 4 && y < 6;
+            if mid { square = true; }
+            if mid || in_bar(pos, x, y) { bits += DOT[k]; }
+        }
+        if bits == 0 { out.push(' '); continue; }
+        out.append(if square { square_colour } else { bar_colour });
+        out.push(0xE2); out.push((0xA0 + bits / 64) as u8); out.push((0x80 + bits % 64) as u8);
+    }
+    out.append("\x1b[0m");
+}
+
+// ---------- current step ----------
+let EVENT_S: f64 = 3.0;
+
+var verb:      u8[>..];       // what the turn is doing now; empty = thinking
+var answering: bool = false;  // with no tool running: the reply is streaming
+var what:      u8[>..];       // the file, command or pattern it is doing it to
+var event:     u8[>..];       // result of the last tool worth a mention
+var event_ok:  bool = false;
+var event_t:   f64  = -100.0;
+var done:      u8[>..];       // how the last turn ended, shown until the next one
 
 fn is_test_cmd(cmd: const u8[:]) -> bool {
     for k in ["scripts/test.sh", "pytest", "cargo test", "go test", "npm test", "npm run test", "yarn test",
@@ -86,39 +121,52 @@ fn is_test_cmd(cmd: const u8[:]) -> bool {
     return false;
 }
 
-fn tool_start(name: const u8[:], command: const u8[:]) { last_cmd.clear(); if name == "bash" { last_cmd.append(command); } }
+fn verb_for(tool: const u8[:]) -> const u8[:] {
+    if tool == "bash" { return "Running"; }
+    if tool == "read" { return "Reading"; }
+    if tool == "write" { return "Writing"; }
+    if tool == "edit" { return "Editing"; }
+    if tool == "ls" { return "Listing"; }
+    if tool == "grep" || tool == "glob" || tool == "websearch" { return "Searching"; }
+    if tool == "webfetch" { return "Fetching"; }
+    if tool == "todo" { return "Planning"; }
+    if tool == "subagent" { return "Delegating"; }
+    return "Using";
+}
+
+fn set_step(v: const u8[:], w: const u8[:]) { answering = false; verb.clear(); verb.append(v); what.clear(); what.append(w); }
+
+fn tool_start(name: const u8[:], about: const u8[:]) {
+    let v = verb_for(name);
+    set_step(v, if v == "Using" { name } else if name == "todo" { "" } else { about });
+}
+
 // A bash run counts as failed when the tool reports a non-zero exit ("[exit code N]" suffix) or a timeout.
 fn tool_end(name: const u8[:], output: const u8[:], is_error: bool, now: f64) {
     let failed = is_error || (name == "bash" && (find(output, "\n[exit code ") >= 0 || find(output, "\n[timed out after ") >= 0));
-    if failed { ev = M_HONK; ev_t = now; }
-    else if name == "bash" && is_test_cmd(last_cmd) { ev = M_CHEER; ev_t = now; }
-    last_cmd.clear();
-}
-fn turn_end(now: f64) { idle_t0 = now; }
-
-// The mood to show at time now.
-fn mood(now: f64, busy: bool, lanes_running: i64) -> i64 {
-    if ev != M_NONE && now - ev_t < EVENT_S { return ev; }
-    if busy { return if lanes_running > 1 { M_FLY } else { M_SWIM }; }
-    if idle_t0 > 0.0 && now - idle_t0 >= SLEEP_S { return M_SLEEP; }
-    return M_NONE;
-}
-
-// A non-swimming frame for the mood (the swim animation lives in tv::pond).
-fn frame(m: i64, t: f64, out: u8[>..]&) {
-    if m == M_CHEER {
-        out.append(if ((t * 4.0) as i64) % 2 == 0 { "\x1b[38;5;77m\\(o>/ \x1b[1;32mtests pass!\x1b[0m" } else { "\x1b[38;5;77m _(^>  \x1b[1;32mtests pass!\x1b[0m" });
-    } else if m == M_HONK {
-        out.append("\x1b[38;5;77m_(O\x1b[38;5;214m>\x1b[1;31m! HONK\x1b[0m");
-    } else if m == M_SLEEP {
-        out.append("\x1b[2;38;5;77m_(-> \x1b[0;2mz");
-        out.append(if ((t / 1.5) as i64) % 2 == 0 { "Z" } else { "z" });
-        out.append("\x1b[0m");
-    } else if m == M_FLY {
-        // a V of geese seen from below, wings flapping (14 columns, like the pond)
-        let up = ((t * 3.0) as i64) % 2 == 0;
-        let g = if up { "\\v/" } else { "-v-" };
-        out.append("\x1b[38;5;77m"); out.append(g); out.append(" "); out.append(g);
-        out.append("\x1b[38;5;214m>\x1b[38;5;77m"); out.append(g); out.append(" "); out.append(g); out.append("\x1b[0m");
+    if failed || (name == "bash" && is_test_cmd(what)) {
+        event.clear(); event.append(if name == "bash" { what[..] } else { name }); event.append(if failed { " failed" } else { " passed" });
+        event_ok = !failed; event_t = now;
     }
+    if name == "todo" { todo_old = false; }
+    set_step("", "");
+}
+
+var todo_old: bool = true;   // the list is from a finished turn (models often leave the last tasks unticked)
+fn turn_start() { set_step("", ""); event_t = -100.0; done.clear(); }
+fn turn_end(secs: i64, stopped: bool) {
+    done.clear();
+    done.append(if stopped { "Stopped after " } else { "Done in " });
+    if secs >= 60 { done.append(str(secs / 60, "m ")); }
+    done.append(str(secs % 60, "s"));
+    event_ok = !stopped;
+    if !stopped { todo_old = true; }
+}
+fn has_event(now: f64) -> bool { return now - event_t < EVENT_S; }
+
+// "[2/5] " from the todo list ("[x] ...", "[~] ...", "[ ] ..." lines) while some of it is open.
+fn progress(todo: const u8[:], out: u8[>..]&) {
+    var n = 0; var d = 0;
+    each_split(todo, '\n') { if it.len > 4 && it[0] == '[' && it[2] == ']' { n++; if it[1] == 'x' { d++; } } };
+    if d < n { out.append(str("[", d + 1, "/", n, "] ")); }
 }

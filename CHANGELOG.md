@@ -18,6 +18,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - `--yes` runs that fetch pages and then commit, or run commands with `--no-sandbox`, are now refused part way. Use `--no-guard` for the old behavior.
 
 ### Fixed
+- The status line and its clock stood still while a shell command ran.
 - A reply cut off at the output token limit ended the turn, often with no answer at all, and `-p` runs reported success. jgoose now raises the limit and retries, continues half-written answers, and never runs a half-written tool call.
 - The pre-commit hook allowed a commit when the review said BLOCK and then ended with an error. Run `jgoose hook install pre-commit` again to update a hook you already have.
 - `-p` printed no answer when the session was summarized on the way.

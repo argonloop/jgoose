@@ -136,6 +136,14 @@ class H(BaseHTTPRequestHandler):
         usage = {"choices": [], "usage": {"prompt_tokens": 100, "completion_tokens": 7}}
         if "COSTLY" in text:  # OpenRouter-style exact cost, for budget tests
             usage["usage"]["cost"] = 0.5
+        if text.startswith("Summarize this conversation") and "SUMFAIL" in text:
+            data = b'{"error":{"message":"upstream request cancelled"}}'
+            self.send_response(400)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if "CUTOFF" in text:
             # CUTOFF:<think|text|tool>:<limit the model needs>[:<limit above which the API says 400>[:bad]] (bad: the 400 is about something else)
             kind, need, top, why = (text.split("CUTOFF:", 1)[1].split()[0].split(":") + ["0", ""])[:4]

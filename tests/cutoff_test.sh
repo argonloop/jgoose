@@ -29,8 +29,12 @@ JGOOSE_ROUTER=1 run "debug CUTOFF:text:999999"; has "$out" "second half" && ! gr
 run "CUTOFF:think:20000:9000:bad"; [ $rc != 0 ] && [ "$n" = 2 ] && has "$out" "unsupported message content" && ! has "$out" "refused a higher one"; check $? "an unrelated API error is reported at once, not as a refused limit" "rc=$rc n=$n $out"
 id=$("$bin" -p hello --yes --json 2>/dev/null </dev/null | sed 's/.*"session":"\([^"]*\)".*/\1/')
 out=$(printf 'CUTOFF:think:20000\n/clear\nCUTOFF:think:20000\n/resume %s\nCUTOFF:think:20000\n/quit\n' "$id" | "$bin" --plain --yes --resume "$id" 2>&1); [ "$(echo "$out" | grep -c 'complete answer')" -ge 3 ] && [ "$(echo "$out" | grep -c 'retrying')" = 2 ]; check $? "a session keeps its raised limit when you come back to it" "$out"
+: > "$work/requests.log"
+out=$(printf 'CUTOFF:think:20000\n/clear\nhello\n/resume %s\nCUTOFF:think:5000:9000\n/clear\nhello\n/resume %s\nCUTOFF:think:5000:9000\n/quit\n' "$id" "$id" | "$bin" --plain --yes --resume "$id" 2>&1); n=$(grep -c '"path"' "$work/requests.log"); [ "$n" = 8 ]; check $? "a limit that was lowered again is not brought back by /resume" "requests=$n $out"
 # a long session is summarized first; the answer that follows must still reach the caller
 for i in 1 2 3 4; do "$bin" -p "hello number $i, some more words to fill the window" --yes --resume "$id" >/dev/null 2>&1 </dev/null; done
 echo "{\"fetched_at\":$(date +%s),\"models\":[[\"openai/fake-model\",100,0,0]]}" > "$HOME/.jgoose/models_cache.json"
 out=$("$bin" -p "last question" --yes --json --resume "$id" 2>&1 </dev/null); has "$out" "compacting" && has "$out" '"result":"pong: last question' ; check $? "-p prints the answer after the session was summarized" "$out"
+id=$("$bin" -p "$(printf 'SUMFAIL words to fill the window %.0s' $(seq 30))" --yes --json 2>/dev/null </dev/null | sed 's/.*"session":"\([^"]*\)".*/\1/')
+out=$("$bin" -p "last question" --yes --json --resume "$id" 2>&1 </dev/null); has "$out" "auto-compact failed" && has "$out" '"result":"pong: last question'; check $? "a provider error that ends in 'cancelled' is not taken for Esc" "$out"
 [ $fails = 0 ]

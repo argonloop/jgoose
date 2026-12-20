@@ -115,7 +115,7 @@ fn maybe_compact(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usag
     var err: u8[>..] = [];
     compact_stopped = false;
     guard compact(cfg, history, usage, err) else {
-        if ends_with(err, "cancelled") { compact_stopped = true; return false; }
+        if provider::stopped { compact_stopped = true; return false; }
         compact_backoff = 10;
         ui::error(str("auto-compact failed: ", err, " (will retry in 10 steps)"));
         return false;

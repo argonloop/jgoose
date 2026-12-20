@@ -53,7 +53,7 @@ fn complete_once(cfg: const jc::Config&, system: const u8[:], tools_json: const 
     while rc == 1 {
         var chunk: u8[>..] = [];
         rc = sys::stream_poll(h, 50, chunk);
-        if ui::poll_cancel() { sys::stream_close(h); err.append("cancelled"); return false; }
+        if ui::poll_cancel() { stopped = true; sys::stream_close(h); err.append("cancelled"); return false; }
         guard rc >= 0 else { sys::stream_close(h); format(err, "provider: transport error: ", chunk); return false; }
         let status = sys::stream_status(h);
         if raw.len < 65536 { raw.append(chunk); }
@@ -509,8 +509,9 @@ let CUT_TRIES:   i64 = 6;
 var raised:    i64     = 0; // limit in use when above cfg.max_tokens; 0 = not raised
 var raised_in: u8[>..] = [];   // the session it was raised in
 struct Kept { id: u8[..64], n: i64 }
-var kept: Kept[>..] = [];   // limits raised in the other sessions of this process, for /resume
-var cut:  bool      = false; // the last reply hit the limit
+var kept:    Kept[>..] = []; // limits raised in the other sessions of this process, for /resume
+var cut:     bool      = false; // the last reply hit the limit
+var stopped: bool      = false; // the user cancelled the last complete() (an API error can say "cancelled" too)
 
 fn base_limit(cfg: const jc::Config&) -> i64 { return if cfg.max_tokens > 0 { cfg.max_tokens } else { 8192 }; }
 fn out_limit(cfg: const jc::Config&) -> i64 { let b = base_limit(cfg); return if raised > b { raised } else { b }; }
@@ -525,7 +526,7 @@ fn limit_refused(e: const u8[:]) -> bool {
 // Puts the limit of the previous session aside and takes up the one id had, if any.
 fn enter_session(id: const u8[:]) {
     guard raised_in != id else { return; }
-    if raised > 0 { kept.push(Kept { id: raised_in, n: raised }); }
+    if raised_in.len > 0 { kept.push(Kept { id: raised_in, n: raised }); }   // 0 too: it may have been lowered since
     raised = 0;
     for k in kept { if k.id == id { raised = k.n; } }   // the latest entry wins
     raised_in.clear(); raised_in.append(id);
@@ -549,6 +550,7 @@ fn complete(cfg: const jc::Config&, system: const u8[:], tools_json: const u8[:]
     var cut_at:  i64     = 0;    // largest limit a reply without text was cut at
     var refused: i64     = 0;    // smallest raised limit the provider refused
     var tries:   i64     = 0;
+    stopped = false;
     enter_session(cfg.session_id);
     var rc = copy(cfg);
     route(rc, history);          // once: a request to continue says nothing about how hard the task is
@@ -665,7 +667,7 @@ fn complete_retry(cfg: const jc::Config&, system: const u8[:], tools_json: const
         var waited = 0;
         while waited < wait_s * 1000 {
             ::sleep_ms(100); waited += 100;
-            if ui::poll_cancel() { err.append("cancelled"); return false; }
+            if ui::poll_cancel() { stopped = true; err.append("cancelled"); return false; }
         }
         attempt++;
     }

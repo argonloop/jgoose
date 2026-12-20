@@ -133,11 +133,12 @@ class H(BaseHTTPRequestHandler):
         if "COSTLY" in text:  # OpenRouter-style exact cost, for budget tests
             usage["usage"]["cost"] = 0.5
         if "CUTOFF" in text:
-            # CUTOFF:<think|text|tool>:<limit the model needs>[:<limit above which the API says 400>]
-            kind, need, top = (text.split("CUTOFF:", 1)[1].split()[0].split(":") + ["0"])[:3]
+            # CUTOFF:<think|text|tool>:<limit the model needs>[:<limit above which the API says 400>[:bad]] (bad: the 400 is about something else)
+            kind, need, top, why = (text.split("CUTOFF:", 1)[1].split()[0].split(":") + ["0", ""])[:4]
             limit = body.get("max_tokens") or body.get("max_completion_tokens") or 0
             if int(top) and limit > int(top):
-                data = json.dumps({"error": {"message": "max_tokens: %d > %s, the maximum allowed" % (limit, top)}}).encode()
+                msg = "unsupported message content" if why == "bad" else "max_tokens: %d > %s, the maximum allowed" % (limit, top)
+                data = json.dumps({"error": {"message": msg}}).encode()
                 self.send_response(400)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))

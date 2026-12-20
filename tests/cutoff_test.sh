@@ -24,4 +24,7 @@ run "CUTOFF:text:999999"; has "$out" "second half" && grep -q 'first half' "$wor
 run "CUTOFF:text:999999"; has "$out" "first half, second half"; check $? "the result has both halves" "$out"
 run "CUTOFF:think:20000:9000"; [ $rc != 0 ] && has "$out" "output token limit" && [ "$n" -le 5 ]; check $? "a limit the API refuses does not loop, and the message names the cause" "rc=$rc n=$n $out"
 out=$(printf 'CUTOFF:think:20000\nCUTOFF:think:20000\n/quit\n' | "$bin" --plain --yes 2>&1); [ "$(echo "$out" | grep -c 'complete answer')" = 2 ] && [ "$(echo "$out" | grep -c 'retrying')" = 1 ]; check $? "the higher limit is kept for the session" "$out"
+out=$(printf 'CUTOFF:think:20000\n/clear\nCUTOFF:think:20000\n/quit\n' | "$bin" --plain --yes 2>&1); [ "$(echo "$out" | grep -c 'retrying')" = 2 ]; check $? "a new session starts at the configured limit again" "$out"
+JGOOSE_ROUTER=1 run "debug CUTOFF:text:999999"; has "$out" "second half" && ! grep -q 'gpt-5.4-nano' "$work/requests.log"; check $? "the router keeps the model of the task while continuing" "$(grep -o '"model": "[^"]*"' "$work/requests.log")"
+run "CUTOFF:think:20000:9000:bad"; [ $rc != 0 ] && [ "$n" = 2 ] && has "$out" "unsupported message content" && ! has "$out" "refused a higher one"; check $? "an unrelated API error is reported at once, not as a refused limit" "rc=$rc n=$n $out"
 [ $fails = 0 ]

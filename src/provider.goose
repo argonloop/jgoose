@@ -506,11 +506,19 @@ fn retryable(err: const u8[:]) -> bool {
 let LIMIT_FIRST: i64 = 32768;
 let LIMIT_TOP:   i64 = 65536;
 let CUT_TRIES:   i64 = 6;
-var raised: i64  = 0;       // limit in use when above cfg.max_tokens; 0 = not raised
-var cut:    bool = false;   // the last reply hit the limit
+var raised:    i64     = 0; // limit in use when above cfg.max_tokens; 0 = not raised
+var raised_in: u8[>..] = [];   // the session it was raised in
+var cut:       bool    = false; // the last reply hit the limit
 
 fn base_limit(cfg: const jc::Config&) -> i64 { return if cfg.max_tokens > 0 { cfg.max_tokens } else { 8192 }; }
 fn out_limit(cfg: const jc::Config&) -> i64 { let b = base_limit(cfg); return if raised > b { raised } else { b }; }
+
+// The API refused the request because of its output limit, not for another reason.
+fn limit_refused(e: const u8[:]) -> bool {
+    guard find(e, "HTTP 400") >= 0 || find(e, "HTTP 402") >= 0 || find(e, "HTTP 422") >= 0 else { return false; }
+    for w in ["max_tokens", "max_completion_tokens", "max_output_tokens", "output tokens", "completion tokens", "context length"] { if find(e, w) >= 0 { return true; } }
+    return false;
+}
 
 fn truncate(history: jc::Msg[>..]&, n: i64) {
     var tmp: jc::Msg[>..] = []; var i: i64 = 0;
@@ -530,6 +538,9 @@ fn complete(cfg: const jc::Config&, system: const u8[:], tools_json: const u8[:]
     var cut_at:  i64     = 0;    // largest limit a reply without text was cut at
     var refused: i64     = 0;    // smallest raised limit the provider refused
     var tries:   i64     = 0;
+    if raised_in != cfg.session_id { raised = 0; raised_in.clear(); raised_in.append(cfg.session_id); }
+    var rc = copy(cfg);
+    route(rc, history);          // once: a request to continue says nothing about how hard the task is
     loop {
         tries++;
         let lim = out_limit(cfg);
@@ -539,10 +550,9 @@ fn complete(cfg: const jc::Config&, system: const u8[:], tools_json: const u8[:]
         }
         cut = false;
         var e: u8[>..] = [];
-        if !complete_routed(cfg, system, tools_json, history, usage, e) {
+        if !router::budget_ok(usage.cost_usd, e) || !complete_model(rc, system, tools_json, history, usage, e) {
             truncate(history, n0);
-            let too_high = lim > base_limit(cfg) && (find(e, "HTTP 400") >= 0 || find(e, "HTTP 402") >= 0 || find(e, "HTTP 422") >= 0);
-            if too_high {   // the provider may not allow the raised limit: step down, at the end to the configured one
+            if lim > base_limit(cfg) && limit_refused(e) {   // the provider may not allow the raised limit: step down, at the end to the configured one
                 refused = lim;
                 raised = if lim / 2 > base_limit(cfg) { lim / 2 } else { 0 };
                 if out_limit(cfg) > cut_at && tries < CUT_TRIES { continue; }
@@ -592,20 +602,16 @@ fn join(history: jc::Msg[>..]&, n: i64, head: const u8[:]) {
 // complete_once with retries on rate limits, overload and transient network errors
 // (4 attempts, 2s/4s/8s backoff; Esc during the wait cancels). If it still fails with a
 // retryable error and cfg.fallback_model is set ("id" or "id@provider"), retries once with it.
-// Before sending: refuses once the session cost reached router::budget_usd (no request is made),
-// and with the router on swaps cfg.model for the cheap or strong model (announced via ui::info on change).
-fn complete_routed(cfg: const jc::Config&, system: const u8[:], tools_json: const u8[:], history: jc::Msg[>..]&, usage: jc::Usage&, err: u8[>..]&) -> bool {
-    guard router::budget_ok(usage.cost_usd, err) else { return false; }
+// complete() refuses to send once the session cost reached router::budget_usd.
+
+// With the router on, swaps cfg.model for the cheap or strong model (announced via ui::info on change).
+fn route(cfg: jc::Config&, history: jc::Msg[>..]&) {
     var pick: u8[>..] = [];
     router::choose(cfg.model, config::provider_label(cfg), history, pick);
     if pick.len > 0 && pick.len <= 128 && pick != cfg.model {
-        var rc = copy(cfg);
-        rc.model.clear(); rc.model.append(pick);
+        cfg.model.clear(); cfg.model.append(pick);
         announce(pick, "cheap");
-        return complete_model(rc, system, tools_json, history, usage, err);
-    }
-    if pick.len > 0 { announce(cfg.model, "strong"); }
-    return complete_model(cfg, system, tools_json, history, usage, err);
+    } else if pick.len > 0 { announce(cfg.model, "strong"); }
 }
 
 fn announce(model: const u8[:], tier: const u8[:]) {

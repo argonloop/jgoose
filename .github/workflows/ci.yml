@@ -20,7 +20,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: System dependencies (Linux)
         if: runner.os == 'Linux'
@@ -34,7 +34,7 @@ jobs:
         run: scripts/install-goose.sh "$GOOSE_VERSION"
 
       - name: Cache Goose build intermediates
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.goose
           key: goose-${{ runner.os }}-${{ env.GOOSE_VERSION }}-${{ hashFiles('src/**', 'native/**', 'jgoose.goose') }}
@@ -51,7 +51,7 @@ jobs:
 
       - name: Upload test logs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-logs-${{ matrix.os }}
           path: build/test-logs/

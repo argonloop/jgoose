@@ -22,7 +22,7 @@ jobs:
   version:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ env.TAG }}
       - name: Tag matches src/types.goose VERSION
@@ -39,7 +39,7 @@ jobs:
     needs: test
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ env.TAG }}
       - run: scripts/install-goose.sh "$GOOSE_VERSION"
@@ -47,7 +47,7 @@ jobs:
         run: scripts/release.sh macos
       - name: Smoke test
         run: tar -xzf dist/jgoose-*-macos-universal.tar.gz -C "$RUNNER_TEMP" && "$RUNNER_TEMP"/jgoose-*/jgoose --version
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist-macos
           path: dist/*.tar.gz
@@ -56,10 +56,10 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ env.TAG }}
-      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-qemu-action@v4
         with:
           platforms: arm64
       - run: scripts/install-goose.sh "$GOOSE_VERSION"
@@ -67,7 +67,7 @@ jobs:
         run: scripts/release.sh linux
       - name: Smoke test (x86_64, no runtime dependencies)
         run: tar -xzf dist/jgoose-*-linux-x86_64.tar.gz -C "$RUNNER_TEMP" && "$RUNNER_TEMP"/jgoose-*/jgoose --version
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist-linux
           path: dist/*.tar.gz
@@ -76,10 +76,10 @@ jobs:
     needs: [build-macos, build-linux]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ env.TAG }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: dist-*
           path: dist

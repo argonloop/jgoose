@@ -686,12 +686,12 @@ fn draw() {
     if busy && pk_on {
         f.append("\x1b[33m? \x1b[0;2mwaiting for your answer\x1b[0m");
     } else if busy {
-        let frames = ["✶", "✸", "✹", "✺", "✹", "✷"];
+        let frames = ["⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷"];   // a gap circling a ring of dots
         let t = ::clock();
-        spin = (t * 8.0) as i64;
+        spin = (t * 10.0) as i64;
         let secs = (t - turn_t0) as i64;
         let verb = VERBS[((turn_t0 * 7.0) as i64 + secs / 4) % VERBS.len];
-        f.append(str("\x1b[38;5;214m", frames[spin % 6], " ", verb, "…\x1b[0;2m (", secs, "s · ↑ ",
+        f.append(str("\x1b[38;5;214m", frames[spin % frames.len], " ", verb, "…\x1b[0;2m (", secs, "s · ↑ ",
             kfmt(if live.last_input_tokens > 0 { live.last_input_tokens } else { tok_in }), " ↓ ", kfmt(max(live.output_tokens - tok_out, stream_bytes / 4)), " tokens · esc to interrupt)\x1b[0m"));
     } else if scroll > 0 {
         f.append(str("\x1b[2m  ↑ scrolled ", scroll, " lines · PgDn/wheel down, or End on an empty prompt, to return\x1b[0m"));

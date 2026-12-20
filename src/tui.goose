@@ -16,6 +16,7 @@ import src.tui_lanes;
 import src.tui_attach;
 import src.pricing;
 import src.hooks;
+import src.mcp;
 
 var hist:      u8[>..];   // sent inputs, each followed by 0x00
 var hist_idx:  i64 = -1;  // entry being shown while browsing, -1 = draft
@@ -191,6 +192,8 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
     else { ui::info(str("jgoose ", jc::VERSION, " · ", config::provider_label(cfg), " · ", cfg.model, " · resumed ", cfg.session_id)); }
     var hn: u8[>..] = []; hooks::untrusted_notice(cfg, hn);
     if hn.len > 0 { ui::info(trim_end(hn)); }
+    var mn: u8[>..] = []; mcp::untrusted_notice(cfg, mn);
+    if mn.len > 0 { ui::info(mn); }
     var armed = false;   // Ctrl+C pressed once on an empty composer
     var last_size = 0;
     var last_mood = tlane::M_NONE;

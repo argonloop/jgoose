@@ -7,6 +7,7 @@ import src.types;
 import src.sys;
 import src.ui;
 import src.mcp_rpc;
+import src.hooks;
 
 let TIMEOUT_S: f64 = 60.0;
 
@@ -41,7 +42,54 @@ fn set_fixed(dst: u8[..1024]&, s: const u8[:]) { dst.clear(); dst.append(if s.le
 // ---- config ----
 fn load_file(path: const u8[:]) {
     var text: u8[>..] = [];
-    if !::read_file(path, text) { return; }
+    if ::read_file(path, text) { load_text(path, text); }
+}
+
+// The project's own config files. They come with a cloned repo and name commands to run, so like project hooks they
+// are used only after the user trusted their exact content for this directory (/mcp trust).
+fn project_files(cfg: const jc::Config&, out: u8[>..]&) {
+    out.append(str(cfg.cwd, "/.mcp.json\n"));
+    let p = str(cfg.cwd, "/.jgoose/mcp.json");
+    if p != str(cfg.home, "/mcp.json") { out.append(p); out.push('\n'); }   // cwd is the home directory: the user's own file
+}
+// What is trusted: the tag keeps MCP trust and hook trust apart in the shared store.
+fn trust_key(text: const u8[:]) -> u8[>..] { return str("mcp.json\n", text); }
+
+// Appends a notice naming the project config files that are skipped because they are not trusted.
+fn untrusted_notice(cfg: const jc::Config&, out: u8[>..]&) {
+    var fl: u8[>..] = []; project_files(cfg, fl);
+    each_split(fl, '\n') { path =>
+        guard path.len > 0;
+        var text: u8[>..] = [];
+        guard ::read_file(path, text) && !hooks::text_trusted(cfg, trust_key(text));
+        if out.len > 0 { out.push('\n'); }
+        out.append(str("MCP servers in ", path, " are not trusted and were not started. Review the file, then run /mcp trust to start them (re-trust after any change)."));
+    };
+}
+
+// /mcp trust: trusts the project config files as they are now and starts their servers.
+fn trust_project(cfg: const jc::Config&, out: u8[>..]&) -> bool {
+    var fl: u8[>..] = []; project_files(cfg, fl);
+    var n = 0; var failed = false;
+    let first = servers.len;
+    each_split(fl, '\n') { path =>
+        guard path.len > 0;
+        var text: u8[>..] = [];
+        guard ::read_file(path, text);
+        n++;
+        guard !hooks::text_trusted(cfg, trust_key(text));
+        if !hooks::trust_text(cfg, trust_key(text)) { failed = true; }
+        else { load_text(path, text); out.append(str("trusted ", path, "\n")); }
+    };
+    if failed { out.append("cannot write trust store"); return false; }
+    if n == 0 { out.append(str("no project MCP config in ", cfg.cwd, " (.mcp.json or .jgoose/mcp.json)")); return false; }
+    if out.len == 0 { out.append("already trusted\n"); }
+    if started { for i in first..servers.len { connect(cfg, i); } }
+    status(out);
+    return true;
+}
+
+fn load_text(path: const u8[:], text: const u8[:]) {
     var doc: json::Node[>..] = []; var dec: u8[>..] = [];
     let root, perr = json::parse(text, doc, dec);
     guard root else { ui::error(str("mcp: ", path, ": ", perr)); return; }
@@ -138,7 +186,7 @@ fn rpc(si: i64, method: const u8[:], params: const u8[:], notify: bool, resp: u8
             }
             if mid == id { resp.append(line); return true; }
         }
-        if ui::poll_cancel() { err.append("cancelled"); return false; }
+        if ui::poll_cancel() { sys::tool_cancelled = true; err.append("cancelled"); return false; }
         if ::time() - t0 > TIMEOUT_S { err.append("timed out after 60s waiting for "); err.append(method); return false; }
         let rc = sys::proc_read(s.h, 100, buf);
         if rc != 1 && find(buf, "\n") < 0 {
@@ -167,7 +215,7 @@ fn http_rpc(si: i64, msg: const u8[:], id: i64, resp: u8[>..]&, err: u8[>..]&) -
     loop {
         let rc = sys::proc_read(h, 100, raw);
         if rc != 1 { break; }
-        if ui::poll_cancel() { sys::proc_kill(h); sys::proc_close(h); err.append("cancelled"); return false; }
+        if ui::poll_cancel() { sys::tool_cancelled = true; sys::proc_kill(h); sys::proc_close(h); err.append("cancelled"); return false; }
         if ::time() - t0 > TIMEOUT_S + 5.0 { sys::proc_kill(h); sys::proc_close(h); err.append("timed out after 60s"); return false; }
     }
     let code = sys::proc_exit_code(h); sys::proc_close(h);
@@ -317,9 +365,14 @@ fn start(cfg: const jc::Config&) {
     if started { return; }
     started = true;
     var p1: u8[>..] = []; p1.append(cfg.home); p1.append("/mcp.json");
-    var p2: u8[>..] = []; p2.append(cfg.cwd); p2.append("/.mcp.json");
-    var p3: u8[>..] = []; p3.append(cfg.cwd); p3.append("/.jgoose/mcp.json");
-    load_file(p1); load_file(p2); load_file(p3);
+    load_file(p1);
+    var fl: u8[>..] = []; project_files(cfg, fl);
+    each_split(fl, '\n') { path =>
+        guard path.len > 0;
+        var text: u8[>..] = [];
+        guard ::read_file(path, text) && hooks::text_trusted(cfg, trust_key(text));
+        load_text(path, text);
+    };
     for i in 0..servers.len {
         connect(cfg, i);
         if !servers[i].ok { ui::error(str("mcp: server '", servers[i].name, "' failed: ", servers[i].err)); }

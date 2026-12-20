@@ -100,6 +100,7 @@ fn complete_once(cfg: const jc::Config&, system: const u8[:], tools_json: const 
     // Local models are free whatever the server reports.
     usage.cost_usd += if config::provider_label(cfg) == "local" { 0.0 } else if p.has_cost { p.cost } else { pricing::cost(cfg, p.in_tok, p.out_tok) };
     history.push(jc::Msg { role: jc::ASSISTANT, blocks: copy(blocks) });
+    if p.cut { ui::info("the reply was cut off at the output token limit (raise max_tokens in config.json, or ask jgoose to continue)"); }
     return true;
 }
 
@@ -109,7 +110,7 @@ fn sse_dispatch(anthropic: bool, data: const u8[:], p: Parser&, id: u8[>..]&, na
     else { openai_event(data, p, id, name, text, blocks, perr); }
 }
 
-struct Parser { kind: i64, index: i64, in_tok: i64, out_tok: i64, failed: bool, cost: f64, has_cost: bool }
+struct Parser { kind: i64, index: i64, in_tok: i64, out_tok: i64, failed: bool, cost: f64, has_cost: bool, cut: bool = false }   // cut: the reply hit the output token limit
 
 // Finishes the block being accumulated, if any.
 fn flush(p: Parser&, id: u8[>..]&, name: u8[>..]&, text: u8[>..]&, blocks: jc::Block[>..]&) {
@@ -227,6 +228,8 @@ fn anthropic_event(data: const u8[:], p: Parser&, id: u8[>..]&, name: u8[>..]&, 
     } else if t == "message_delta" {
         let o, _ = json::as_i64(json::member(json::member(root, "usage"), "output_tokens"));
         p.out_tok += o;
+        let sr, _ = json::as_string(json::member(json::member(root, "delta"), "stop_reason"));
+        if sr == "max_tokens" { p.cut = true; }
     } else if t == "error" {
         p.failed = true;
         perr.append(data);
@@ -367,6 +370,8 @@ fn openai_event(data: const u8[:], p: Parser&, id: u8[>..]&, name: u8[>..]&, tex
     }
     let choices = json::member(root, "choices");
     guard choices else { return; }
+    let fr, _ = json::as_string(json::member(choices.first, "finish_reason"));
+    if fr == "length" { p.cut = true; }
     let d = json::member(choices.first, "delta");
     {
         var rs: u8[>..] = [];

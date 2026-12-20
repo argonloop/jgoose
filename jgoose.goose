@@ -49,6 +49,8 @@ fn main() {
     ui::headless = cfg.headless;
     mcp::start(cfg);
     if cfg.headless || args.prompt.len > 0 {
+        var mn: u8[>..] = []; mcp::untrusted_notice(cfg, mn);
+        if mn.len > 0 { ui::error(mn); }
         guard args.prompt.len > 0 else { ui::error("no prompt (use -p \"task\" or -p - to read stdin)"); mcp::stop(); exit(2); }
         if args.print && !args.stdin_read {
             var piped: u8[>..] = [];
@@ -96,6 +98,8 @@ fn main() {
     ui::info(str("jgoose ", jc::VERSION, " | ", config::provider_label(cfg), " · ", cfg.model, " | session ", cfg.session_id, " | /help, /quit"));
     var hn: u8[>..] = []; hooks::untrusted_notice(cfg, hn);
     if hn.len > 0 { ui::info(hn); }
+    var mn: u8[>..] = []; mcp::untrusted_notice(cfg, mn);
+    if mn.len > 0 { ui::info(mn); }
     loop {
         var line: u8[>..] = [];
         guard ui::prompt(line) else { break; }

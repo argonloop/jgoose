@@ -28,8 +28,16 @@ fn main() {
     sys::run("for i in $(seq 150); do curl -s -o /dev/null http://127.0.0.1:18765/ && exit 0; sleep 0.1; done; exit 1", "", 20000, wo);
     var p: u8[>..] = []; p.append(jd); p.append("/mcp.json"); ::write_file(p, conf);
     var cfg = jc::Config { provider: [], model: [], api_key: [], base_url: [], max_tokens: 1000, cwd: [], home: [], session_id: [], auto_approve: true, mode: 0, verbose: false };
-    cfg.cwd.append(dir); cfg.home.append("/nonexistent-home"); cfg.provider.append("anthropic"); cfg.model.append("m1");
+    cfg.cwd.append(dir); cfg.home.append(dir); cfg.home.append("/home"); cfg.provider.append("anthropic"); cfg.model.append("m1");
+    var rmo: u8[>..] = []; sys::run(str("rm -f ", dir, "/home/trusted_hooks"), "", 5000, rmo);
     mcp::start(cfg);
+    var un0: u8[>..] = []; mcp::untrusted_notice(cfg, un0);
+    var sch0: u8[>..] = []; mcp::schema_json(sch0);
+    check("untrusted project config starts nothing", sch0.len == 0 && find(un0, "/mcp trust") >= 0, un0);
+    var tr: u8[>..] = [];
+    check("trust starts the servers", mcp::trust_project(cfg, tr), tr);
+    un0.clear(); mcp::untrusted_notice(cfg, un0);
+    check("no notice once trusted", un0.len == 0, un0);
     var sch: u8[>..] = []; mcp::schema_json(sch);
     check("schema echo", find(sch, ",{\"name\":\"mcp__fx__echo\",\"description\":\"Echo text back\",\"input_schema\":{\"type\": \"object\"") == 0, sch);
     check("schema add (page 2)", find(sch, "\"name\":\"mcp__fx__add\"") > 0, sch);

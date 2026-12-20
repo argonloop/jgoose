@@ -280,7 +280,7 @@ fn main() {
     var st: u8[>..] = []; hooks::status(cfg, st);
     check(find(st, str(D, "/home/hooks.json:\n  PreToolUse [bash] echo blocked-by-test; exit 2\n")) >= 0 && find(st, "PostToolUse [*] true") >= 0 && find(st, "(UNTRUSTED") >= 0 && find(st, "  PreToolUse [ls] exit 2") >= 0, str("status: ", st));
     var tline: u8[>..] = []; hooks::trust_line(cfg, "abc", tline);
-    check(tline.len == 16 + 1 + cfg.cwd.len && find(tline, str("\t", D, "/w")) == 16, "trust_line shape");
+    check(tline == str("616263\t", D, "/w"), "trust_line holds the whole content");
     var tm: u8[>..] = [];
     check(hooks::trust_project(cfg, tm) && starts_with(tm, "trusted project hooks"), "trust_project");
     tm.clear();

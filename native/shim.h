@@ -118,7 +118,10 @@ static int jc_url_loopback(const char *u) {
     const char *at = strpbrk(h, "@/");
     if (at && *at == '@') h = at + 1;
     if (strncasecmp(h, "localhost", 9) == 0 && (h[9] == 0 || h[9] == ':' || h[9] == '/')) return 1;
-    if (strncmp(h, "127.", 4) == 0) return 1;
+    if (strncmp(h, "127.", 4) == 0) {   /* an IPv4 literal, not a name such as 127.example.com */
+        size_t n = strspn(h, "0123456789.");
+        return h[n] == 0 || h[n] == ':' || h[n] == '/';
+    }
     if (strncmp(h, "[::1]", 5) == 0) return 1;
     return 0;
 }
@@ -360,6 +363,60 @@ static void jc_kill_children(void);
 static void jc_install_cleanup(void);
 static volatile sig_atomic_t jc_run_sigint = 0;
 static void jc_run_on_sigint(int sig) { (void)sig; jc_run_sigint = 1; }
+static int jc_run_cancel = 0;            /* 1 if the user cancelled the last jc_run command */
+static int32_t jc_run_cancelled(void) { return jc_run_cancel; }
+
+/* An Esc byte also starts every arrow, wheel, mouse, Alt+key and paste sequence. It counts as the Esc key
+   only when nothing follows it for this long (same wait as tv::read_key). */
+#define JC_ESC_WAIT_MS 100
+static int64_t jc_now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
+/* Looks for Ctrl+C or a lone Esc in n pending input bytes. Returns the offset just after it, 0 if there is none,
+   or -1 if the input ends in an Esc that may still turn out to be the start of a sequence. */
+static int jc_find_cancel(const unsigned char *b, int n) {
+    int i = 0;
+    while (i < n) {
+        if (b[i] == 3) return i + 1;
+        if (b[i] != 27) { i++; continue; }
+        if (i + 1 >= n) return -1;
+        if (b[i + 1] == 27) {                     /* Esc Esc, unless it is Alt+arrow (Esc Esc [ A) */
+            if (i + 2 >= n) return -1;
+            if (b[i + 2] != '[' && b[i + 2] != 'O') return i + 1;
+            i++; continue;
+        }
+        if (b[i + 1] != '[') { i += b[i + 1] == 'O' ? 3 : 2; continue; }
+        if (n - i >= 6 && !memcmp(b + i, "\x1b[200~", 6)) {   /* bracketed paste: nothing inside it is a key */
+            int j = i + 6;
+            while (j + 6 <= n && memcmp(b + j, "\x1b[201~", 6)) j++;
+            if (j + 6 > n) return 0;
+            i = j + 6; continue;
+        }
+        i += 2;
+        while (i < n && b[i] >= 0x20 && b[i] < 0x40) i++;     /* CSI parameters, then the final byte */
+        if (i < n && b[i] != 27 && b[i] != 3) i++;
+    }
+    return 0;
+}
+/* True when the user pressed Esc or Ctrl+C in the raw-mode terminal. Every other key stays buffered for the TUI. */
+static int jc_input_cancel(void) {
+    static int64_t esc_at = 0;   /* when the trailing Esc was first seen, 0 = none */
+    if (jc_wait_fd(0, 0) > 0) {
+        if (jc_inpos > 0) { memmove(jc_inbuf, jc_inbuf + jc_inpos, (size_t)(jc_inlen - jc_inpos)); jc_inlen -= jc_inpos; jc_inpos = 0; }
+        if (jc_inlen == (int)sizeof jc_inbuf) jc_inlen = 0;   /* 64 KB of unread keys: drop them, keep Esc working */
+        ssize_t n = read(0, jc_inbuf + jc_inlen, sizeof jc_inbuf - (size_t)jc_inlen);
+        if (n > 0) { jc_inlen += (int)n; esc_at = 0; }
+    }
+    int k = jc_find_cancel(jc_inbuf + jc_inpos, jc_inlen - jc_inpos);
+    if (k < 0) {
+        int64_t now = jc_now_ms();
+        if (!esc_at) esc_at = now;
+        if (now - esc_at < JC_ESC_WAIT_MS) return 0;
+        k = jc_inlen - jc_inpos;
+    }
+    esc_at = 0;
+    if (k <= 0) return 0;
+    jc_inpos += k;
+    return 1;
+}
 
 /* Sandbox (O5): while jc_sb_argv is set, jc_run execs  <prefix...> /bin/sh -c cmd  instead of /bin/sh -c cmd.
    spec = NUL-separated prefix args (empty disables); hint is appended to the output of a failed command
@@ -435,14 +492,11 @@ static int32_t jc_run(sl_u8 cmd, sl_u8 cwd, int64_t timeout_ms, gs_rref out) {
     int64_t idle_after_exit = 0;
     struct timespec t_exit = t0;
     /* Ctrl+C (plain mode, SIGINT) or Esc / Ctrl+C (TUI raw mode, read from stdin) cancels the command, not jgoose. */
-    jc_run_sigint = 0;
+    jc_run_sigint = 0; jc_run_cancel = 0;
     void (*old_int)(int) = signal(SIGINT, jc_run_on_sigint);
     for (;;) {
         if (jc_run_sigint) { kill(-pid, SIGKILL); cancelled = 1; break; }
-        if (jc_raw_on && (jc_inpos < jc_inlen || jc_wait_fd(0, 0) > 0)) {
-            int k = jc_read_byte(0);
-            if (k == 27 || k == 3) { kill(-pid, SIGKILL); cancelled = 1; break; }
-        }
+        if (jc_raw_on && jc_input_cancel()) { kill(-pid, SIGKILL); cancelled = 1; break; }
         int r = jc_wait_fd(fds[0], 100);
         if (r > 0) {
             ssize_t n = read(fds[0], buf, sizeof buf);
@@ -470,6 +524,7 @@ static int32_t jc_run(sl_u8 cmd, sl_u8 cwd, int64_t timeout_ms, gs_rref out) {
     signal(SIGINT, old_int);
     if (!reaped) waitpid(pid, &status, 0);
     jc_run_pgid = 0;
+    jc_run_cancel = cancelled;
     if (cancelled) { const char *m = "\n[cancelled by user]"; gs_bld_append(out, m, strlen(m)); return 130; }
     if (timed_out) return 124;
     if (jc_sb_argv && jc_sb_hint && jc_sb_hint[0] && !(WIFEXITED(status) && WEXITSTATUS(status) == 0)

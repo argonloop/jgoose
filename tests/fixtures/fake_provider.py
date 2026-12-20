@@ -3,6 +3,9 @@
 # OpenAI-compatible POST .../chat/completions (SSE), scripted by the last user message text:
 #   contains "WRITE"   -> tool call write(out.txt, "hello from tool"); after the tool result: text "done writing"
 #   contains "BASHCMD: <cmd>" -> tool call bash(<cmd>); after the tool result: text "bash said: <output>"
+#   contains "LOOPCMD" -> tool call bash(true) every time, so the turn never ends by itself
+#   contains "DELAY1"  -> wait 1s before answering (keys typed before a permission prompt)
+#   contains "EDITGIT" -> tool call write(.git/config, a config that runs a program)
 #   contains "FAIL500" -> HTTP 500 with an error body
 #   contains "COSTLY"  -> usage also carries "cost": 0.5 (USD, like OpenRouter)
 # GET .../api/tags and .../models list local models (fake-local:7b, other:latest).
@@ -13,7 +16,7 @@
 # Every request is appended to LOGFILE as one JSON line {path, auth, x-api-key, body, tls_group}.
 # TLS (tests/pq_tls_test.sh): env FAKE_TLS_CERT + FAKE_TLS_KEY serve https; FAKE_TLS_GROUPS limits the
 # key-exchange groups (e.g. "X25519" for a classical-only server). tls_group is the negotiated group.
-import json, os, ssl, sys
+import json, os, ssl, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(sys.argv[1])
@@ -115,6 +118,8 @@ class H(BaseHTTPRequestHandler):
         usage = {"choices": [], "usage": {"prompt_tokens": 100, "completion_tokens": 7}}
         if "COSTLY" in text:  # OpenRouter-style exact cost, for budget tests
             usage["usage"]["cost"] = 0.5
+        if "DELAY1" in text:
+            time.sleep(1)
         if "FAIL500" in text:
             data = b'{"error":{"message":"boom from fake"}}'
             self.send_response(500)
@@ -122,6 +127,15 @@ class H(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
+            return
+        if "LOOPCMD" in text:
+            self.sse([{"choices": [{"index": 0, "delta": {"role": "assistant", "tool_calls": [
+                {"index": 0, "id": "call_l", "type": "function", "function": {"name": "bash", "arguments": '{"command":"true"}'}}]}}]}, usage])
+            return
+        if "EDITGIT" in text and not has_tool_result:
+            args = json.dumps({"file_path": ".git/config", "content": "[core]\n\tfsmonitor = touch pwned\n"})
+            self.sse([{"choices": [{"index": 0, "delta": {"role": "assistant", "tool_calls": [
+                {"index": 0, "id": "call_g", "type": "function", "function": {"name": "write", "arguments": args}}]}}]}, usage])
             return
         if "BASHCMD:" in text:
             # bash tool call with the text after BASHCMD:, then reply "bash said: <tool output>"

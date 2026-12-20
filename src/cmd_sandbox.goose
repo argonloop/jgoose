@@ -15,6 +15,7 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, cmd: const u
         if m < 0 { ui::error("usage: /sandbox on|off|net|status"); return 0; }
         var warn: u8[>..] = [];
         sandbox::apply(cfg, m, warn);
+        sandbox::chosen = true;
         if warn.len > 0 { ui::error(warn); }
     }
     var s: u8[>..] = []; sandbox::status(s);
@@ -24,6 +25,6 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, cmd: const u
 
 fn help(name: const u8[:], out: u8[>..]&) -> bool {
     guard name == "sandbox" else { return false; }
-    out.append("/sandbox on|off|net|status\n  on: shell commands may write only under the project dir, temp dirs and the jgoose home, no network\n  net: same, network allowed   off: no sandbox   status: show mode and backend\n  Default: on with --yes, else off. Flags --sandbox/--no-sandbox, env JGOOSE_SANDBOX=on|off|net (inherited by subagents).");
+    out.append("/sandbox on|off|net|status\n  on: shell commands may write only under the project dir and temp dirs (never the jgoose home), no network\n  net: same, network allowed   off: no sandbox   status: show mode and backend\n  Default: on with --yes, else off. Flags --sandbox/--no-sandbox, env JGOOSE_SANDBOX=on|off|net (inherited by subagents).");
     return true;
 }

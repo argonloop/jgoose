@@ -601,12 +601,25 @@ fn pk_visible(idx: i64[>..]&, offs: i64[>..]&, ends: i64[>..]&) {
     }
 }
 
+let SETTLE_MS: i32 = 350;
 // Runs a blocking picker in place of the composer. Returns the chosen item index, -1 on Esc.
 // numbered: 1-9 pick directly. filter: typed text narrows the list (substring match).
 fn pick(title: const u8[:], items: const u8[:], sep: u8, filter: bool, numbered: bool) -> i64 {
     pk_on = true; pk_title.clear(); pk_title.append(title);
     pk_items.clear(); pk_items.append(items); pk_sep = sep; pk_filter = filter; pk_q.clear(); pk_sel = 0;
     var result = -1;
+    // A question can open while the user is typing their next message. Keys already on their way must not answer it
+    // (a typed '1' would approve a command), so they go to the composer until the keyboard is quiet for a moment.
+    if numbered {
+        draw();
+        loop {
+            let k = read_key(SETTLE_MS);
+            guard k != KEY_NONE && k != KEY_EOF else { break; }
+            if k == KEY_ESC || k == 3 { pk_on = false; draw(); return -1; }
+            if k != 13 { edit_key(k); }
+            draw_soon();
+        }
+    }
     loop {
         draw();
         var k = KEY_NONE;
@@ -1027,13 +1040,17 @@ fn leave() {
     sys::term_raw(0);
 }
 
+// How long a byte may follow Esc and still belong to the same key: over ssh or tmux an arrow or wheel sequence can
+// arrive in two pieces, and a too short wait reads its first byte as Esc, which cancels the turn.
+let ESC_WAIT: i32 = 100;
+
 // Decodes one key, waiting up to timeout_ms.
 fn read_key(timeout_ms: i32) -> i32 {
     let b = sys::read_byte(timeout_ms);
     if b == -2 { return KEY_EOF; }
     guard b >= 0 else { return KEY_NONE; }
     guard b == 27 else { return b; }
-    let b2 = sys::read_byte(30);
+    let b2 = sys::read_byte(ESC_WAIT);
     if b2 < 0 { return KEY_ESC; }
     if b2 == 13 || b2 == 10 { return KEY_ALT_ENTER; }
     if b2 == 'O' {

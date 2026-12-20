@@ -136,7 +136,7 @@ jgoose ssh --forward-keys devbox                    # also sends your API key en
 **Long sessions.** Sessions are saved automatically, with `/resume`, `/rewind`, `/export` to markdown, and `/cost`. The conversation is compacted automatically at 80% of the context window.
 
 **Extending it.**
-- MCP servers over stdio or HTTP: `.mcp.json` in the project, or `~/.jgoose/mcp.json`.
+- MCP servers over stdio or HTTP: `.mcp.json` or `.jgoose/mcp.json` in the project, or `~/.jgoose/mcp.json`. Project files start only after you review them and run `/mcp trust` (again after any change).
 - Custom slash commands: `.jgoose/commands/<name>.md`, using `$ARGUMENTS`, `$1`, `$2`, ...
 - Hooks in Claude Code format: `.jgoose/hooks.json` or `~/.jgoose/hooks.json`, with `PreToolUse` and `PostToolUse` events.
 - Project instructions from `AGENTS.md`, `CLAUDE.md` and `JGOOSE.md`. `/init` writes one for you.
@@ -157,7 +157,7 @@ Type `/help` for the full list, or `/help <command>` for details.
 | Model | `/model` `/fallback` `/effort` `/fast` `/auth` `/config` |
 | Work | `/plan` `/plan-mode` `/review` `/commit` `/commit-push` `/fix` `/improve` `/refactor` `/orchestrate` `/btw` `/todos` `/git` |
 | Safety | `/undo` `/permissions` `/hooks` `/hooks trust` |
-| Project | `/init` `/memory` `/mcp` `/context` |
+| Project | `/init` `/memory` `/mcp` `/mcp trust` `/context` |
 
 `/orchestrate <task>` makes the agent a coordinator: it splits the task into independent parts with disjoint files, runs them in parallel subagents (up to 6 at once), then checks every report and verifies the combined result with your builds and tests.
 
@@ -173,9 +173,9 @@ Shell commands run by the bash tool can be sandboxed. It is on by default with `
 
 - `--sandbox` / `--no-sandbox`, or `JGOOSE_SANDBOX=on|off|net` (`net` = sandbox with network allowed). Flag beats env beats the default.
 - `/sandbox on|off|net|status` changes the mode for the session and shows the backend.
-- When on, commands may write only under the project dir, the temp dirs and the jgoose home (`~/.jgoose`), and IP networking is blocked. Reads are allowed everywhere.
+- When on, commands may write only under the project dir and the temp dirs, never the jgoose home (`~/.jgoose`), and IP networking is blocked. Reads are allowed everywhere.
 - Backends: macOS `sandbox-exec` (generated SBPL profile), Linux `bwrap` (read-only `/`, writable binds, `--unshare-net`), else `unshare -rn` (network only), else a warning and no sandbox.
-- Subagents inherit the mode through `JGOOSE_SANDBOX`. A blocked command's output ends with a `[sandbox]` note saying how to allow it.
+- Subagents inherit the mode through `JGOOSE_SANDBOX`. `/try` approaches run without asking, so they are sandboxed unless you chose a mode yourself. A blocked command's output ends with a `[sandbox]` note saying how to allow it.
 
 Not covered: reads (secrets in `~/.ssh` etc. are readable), MCP servers, hooks and subagent processes themselves (only bash-tool style `jc_run` commands are wrapped), the built-in write/edit tools (they run in-process), unix-socket access (e.g. a Docker socket), and data sent through allowed writable dirs. With the `unshare` fallback file writes are not restricted.
 

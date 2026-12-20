@@ -1,5 +1,5 @@
 // Sandbox policy for shell commands (O5). OWNER: sandbox lane.
-// Mode: OFF 0, ON 1 (writes only under cwd, temp dirs and the jgoose home, no network), NET 2 (same, network allowed).
+// Mode: OFF 0, ON 1 (writes only under cwd and temp dirs, never the jgoose home, no network), NET 2 (same, network allowed).
 // apply() installs a jc_run prefix in the shim (sandbox-exec on macOS, bwrap or `unshare -rn` on Linux) and
 // exports JGOOSE_SANDBOX so subagent children inherit the mode. jc_proc_open (MCP, hooks, subagents) is not wrapped.
 namespace sandbox;
@@ -15,6 +15,7 @@ let NET: i32 = 2;
 var mode: i32 = 0;
 var backend_name: u8[>..] = [];   // "" = not probed yet
 var warned = false;
+var chosen = false;   // the user picked the mode (flag, env or /sandbox); false = it is only the default
 
 // "on" | "off" | "net" (plus 1/0/true/false/yes/no) -> mode, -1 if unknown.
 fn parse_mode(s: const u8[:]) -> i32 {
@@ -69,22 +70,40 @@ fn bwrap_spec(dirs: const u8[:], allow_net: bool, out: u8[>..]&) {
     arg(out, "--die-with-parent");
 }
 
+// jgoose's own configuration. Hooks, MCP servers and the trust store there decide what runs outside the sandbox,
+// so a sandboxed command that could write it would escape. Denied also when the project dir contains it.
+fn protected_dirs(cfg: const jc::Config&, out: u8[>..]&) {
+    add_dir(out, cfg.home);
+    var h: u8[>..] = [];
+    if ::env("HOME", h) && h.len > 0 { add_dir(out, str(h, "/.jgoose")); }
+}
+// Both go after the writable dirs: the last matching SBPL rule, and the last bwrap mount, wins.
+fn profile_protect(dirs: const u8[:], out: u8[>..]&) {
+    each_split(dirs, '\n') { d =>
+        if d.len > 0 { out.append("(deny file-write* (subpath "); sbpl_str(out, d); out.append("))\n"); }
+    };
+}
+fn bwrap_protect(dirs: const u8[:], out: u8[>..]&) {
+    each_split(dirs, '\n') { d =>
+        if d.len > 0 { arg(out, "--ro-bind-try"); arg(out, d); arg(out, d); }
+    };
+}
+
 fn add_dir(out: u8[>..]&, p: const u8[:]) {
     guard p.len > 0 else { return; }
     var r: u8[>..] = [];
-    if sys::realpath_raw(p, r) != 0 || r.len == 0 { r.clear(); r.append(p); }
+    if sys::realpath_raw(p, r) == 0 || r.len == 0 { r.clear(); r.append(p); }
     while r.len > 1 && r[r.len - 1] == '/' { r.pop(); }
     out.append(r); out.push('\n');
 }
 
-// Writable dirs: cwd, temp dirs, jgoose home.
+// Writable dirs: cwd, temp dirs.
 fn writable_dirs(cfg: const jc::Config&, out: u8[>..]&) {
     add_dir(out, cfg.cwd);
     add_dir(out, "/tmp");
     var t: u8[>..] = [];
     if ::env("TMPDIR", t) && t.len > 0 { add_dir(out, t); }
     if sys::is_macos() != 0 { add_dir(out, "/private/var/folders"); }
-    add_dir(out, cfg.home);
 }
 
 fn ok_run(cmd: const u8[:]) -> bool {
@@ -108,7 +127,7 @@ fn backend() -> const u8[:] {
 fn hint(cfg: const jc::Config&, m: i32, out: u8[>..]&) {
     out.append("\n[sandbox] this may have been blocked by the jgoose sandbox (mode ");
     out.append(mode_name(m));
-    out.append(": writes only under the project dir, temp dirs and ");
+    out.append(": writes only under the project dir and temp dirs, never ");
     out.append(cfg.home);
     if m == ON { out.append(", no network"); }
     out.append("). To allow it: /sandbox net (network) or /sandbox off, or restart with --no-sandbox or JGOOSE_SANDBOX=off.");
@@ -122,12 +141,15 @@ fn apply(cfg: const jc::Config&, m: i32, warn: u8[>..]&) -> bool {
     guard m != OFF else { return true; }
     let b = backend();
     var dirs: u8[>..] = []; writable_dirs(cfg, dirs);
+    var prot: u8[>..] = []; protected_dirs(cfg, prot);
     var spec: u8[>..] = [];
     if b == "sandbox-exec" {
         var p: u8[>..] = []; profile(dirs, m == NET, p);
+        profile_protect(prot, p);
         arg(spec, "sandbox-exec"); arg(spec, "-p"); arg(spec, p);
     } else if b == "bwrap" {
         bwrap_spec(dirs, m == NET, spec);
+        bwrap_protect(prot, spec);
     } else if b == "unshare" && m == ON {
         arg(spec, "unshare"); arg(spec, "-rn");
         warn.append("sandbox: bwrap not found, using `unshare -rn` (network only, file writes are not restricted)");
@@ -146,6 +168,7 @@ fn init(cfg: const jc::Config&, flag: i32) {
     var em: i32 = -1;
     if ::env("JGOOSE_SANDBOX", e) && e.len > 0 { em = parse_mode(e); }
     let m = default_mode(flag, em, cfg.auto_approve);
+    chosen = flag >= 0 || em >= 0;
     var warn: u8[>..] = [];
     apply(cfg, m, warn);
     if warn.len > 0 && !warned { warned = true; ::write_stderr(str(warn, "\n")); }
@@ -154,6 +177,6 @@ fn init(cfg: const jc::Config&, flag: i32) {
 fn status(out: u8[>..]&) {
     let b = backend();
     out.append(str("sandbox: ", mode_name(mode), " | backend: ", b));
-    if mode == ON { out.append(" | writes: project dir, temp, jgoose home | network: blocked"); }
-    if mode == NET { out.append(" | writes: project dir, temp, jgoose home | network: allowed"); }
+    if mode == ON { out.append(" | writes: project dir, temp | network: blocked"); }
+    if mode == NET { out.append(" | writes: project dir, temp | network: allowed"); }
 }

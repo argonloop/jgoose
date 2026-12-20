@@ -9,6 +9,10 @@ extern fn stream_close(h: i32) = "jc_stream_close";
 extern fn tls_info(out: u8[>..]&) = "jc_tls_info";
 extern fn tls_curl_config(url: const u8[:], out: u8[>..]&) -> i32 = "jc_tls_curl_config"; // PQ policy as curl -K lines; -1 + reason if refused          // TLS library + post-quantum policy, for --tls-info
 extern fn run(cmd: const u8[:], cwd: const u8[:], timeout_ms: i64, out: u8[>..]&) -> i32 = "jc_run";
+extern fn run_cancelled() -> i32 = "jc_run_cancelled";  // 1 if the user cancelled the last run() command
+// Set by a tool when the user pressed Esc / Ctrl+C while it ran. agent::run_turn resets and reads it; tool output
+// is never searched for a marker, because files and commands can contain any text.
+var tool_cancelled = false;
 extern fn getcwd(out: u8[>..]&) = "jc_getcwd";
 extern fn isatty(fd: i32) -> i32 = "jc_isatty";
 

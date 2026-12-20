@@ -2,6 +2,7 @@
 namespace agent;
 import std;
 import os;
+import json;
 import src.types;
 import src.provider;
 import src.tools;
@@ -68,12 +69,27 @@ fn gate(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>
         return GATE_REFUSE;
     }
     var s: u8[>..] = []; ui::summarize(s, input);
+    show_full(name, input, s);
     let c = ui::choose(str("Allow ", name, ": ", s, "?"),
                        str("Yes\nYes, and don't ask again for ", name, " this session\nNo, tell jgoose what to do differently"));
     if c == 0 { return GATE_RUN; }
     if c == 1 { allow(name); return GATE_RUN; }
     out.append(str("user denied permission to run ", name, ". Wait for the user's instructions."));
     return GATE_DENY;
+}
+
+// The question shows about 100 bytes of a command. When there is more, print all of it first, so nobody approves
+// a part they could not see.
+fn show_full(name: const u8[:], input: const u8[:], shown: const u8[:]) {
+    guard name == "bash" || mcp::owns(name) else { return; }
+    var doc: json::Node[>..] = []; var dec: u8[>..] = [];
+    let root, _e = json::parse(input, doc, dec);
+    let c, ok = json::as_string(json::member(root, "command"));
+    let full = if name == "bash" && ok { c } else { input[..] };
+    guard full != shown else { return; }
+    var t: u8[>..] = [];
+    for ch in full { t.push(if (ch < 32 && ch != '\n' && ch != '\t') || ch == 127 { '?' } else { ch }); }
+    ui::info(str(name, " wants to run (", full.len, " bytes):\n", t));
 }
 
 // tools::exec behind the permission gate. denied is set when the user said no (the turn should end).
@@ -87,6 +103,13 @@ fn exec_tool(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out:
     hooks::post_tool(cfg, name, input, out, ok);
     audit::record(cfg, name, input, out, !ok);   // O6 hash-chained audit log
     return ok;
+}
+
+// True when the last message is an assistant reply without any visible text.
+fn last_is_empty(history: const jc::Msg[:]) -> bool {
+    var empty = false; var i = 0;
+    for m in history { i++; guard i == history.len && m.role == jc::ASSISTANT; empty = true; for b in m.blocks { if b.kind == jc::TEXT && trim(b.text).len > 0 { empty = false; } } }
+    return empty;
 }
 
 // Moves pending '!cmd' output into the last user message as an extra text block.
@@ -138,6 +161,7 @@ fn preprocess(cfg: const jc::Config&, line: const u8[:], out_prompt: u8[>..]&) -
     return 0;
 }
 
+let STEP_LIMIT: i64 = 100;
 // Runs model turns until the assistant stops calling tools. Returns false on provider error.
 fn run_turn(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) -> bool {
     var label: u8[>..] = [];
@@ -148,9 +172,15 @@ fn run_turn(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) -
     var system: u8[>..] = []; system_prompt(cfg, system);
     var schema: u8[>..] = []; tools::schema_json(schema);
     var steps = 0;
+    var limit = STEP_LIMIT;
     loop {
         steps++;
-        guard steps <= 100 else { ui::error("agent: step limit reached"); return false; }
+        if steps > limit {   // long tasks are normal: ask instead of dropping the turn
+            if cfg.headless { ui::error(str("agent: step limit reached (", limit, ")")); return false; }
+            let c = ui::choose(str("jgoose has taken ", limit, " steps in this turn. Keep going?"), "Yes, keep going\nNo, stop here");
+            if c != 0 { ui::error(str("stopped after ", limit, " steps")); return false; }
+            limit += STEP_LIMIT;
+        }
         maybe_compact(cfg, history, usage);
         var err: u8[>..] = [];
         guard provider::complete(cfg, system, schema, history, usage, err) else { ui::error(err); return false; }
@@ -166,13 +196,17 @@ fn run_turn(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) -
                 out.append("skipped: the user stopped this turn");
             } else {
                 ui::tool_start(b.name, b.text);
+                sys::tool_cancelled = false;
                 ok = exec_tool(cfg, b.name, b.text, out, denied);
                 ui::tool_end(b.name, out, !ok);
-                if find(out, "[cancelled by user]") >= 0 { cancelled = true; }
+                cancelled = sys::tool_cancelled;
             }
             results.push(jc::Block { kind: jc::TOOL_RESULT, is_error: !ok, id: copy(b.id), name: copy(b.name), text: copy(out) });
         } }
-        guard results.len > 0 else { return true; }
+        if results.len == 0 {
+            if last_is_empty(history) { ui::error("the model ended its turn with an empty reply; send a message to continue"); }
+            return true;
+        }
         history.push(jc::Msg { role: jc::USER, blocks: copy(results) });
         if cancelled { ui::error("cancelled"); return false; }   // Esc/Ctrl+C stops the whole turn
         if denied { ui::info("denied; tell jgoose what to do differently"); return true; }

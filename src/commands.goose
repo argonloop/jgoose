@@ -119,7 +119,7 @@ fn long_help(name: const u8[:], out: u8[>..]&) -> bool {
     else if name == "undo" { out.append("/undo\nRestore the files changed in the most recent turn that changed files.\n\n/undo list\nList the checkpoints, newest first."); }
     else if name == "cost" { out.append("/cost\nShow the session cost in USD, input/output tokens, and the last request's context use against the model's context window."); }
     else if name == "fallback" { out.append("/fallback\nShow the fallback model.\n\n/fallback <model>[@provider]\nUse <model> when a request still fails after retries (saved in config.json).\n\n/fallback off\nDisable the fallback."); }
-    else if name == "mcp" { out.append("/mcp\nShow MCP servers (from mcp.json) and their tools."); }
+    else if name == "mcp" { out.append("/mcp\nShow MCP servers (from mcp.json) and their tools.\n\n/mcp trust\nTrust this project's .mcp.json / .jgoose/mcp.json and start its servers."); }
     else if name == "hooks" { out.append("/hooks\nShow configured PreToolUse/PostToolUse hooks.\n\n/hooks trust\nTrust this project's hooks so they run."); }
     else if name == "init" { out.append("/init\nAsk the agent to analyse the repository and write (or improve) JGOOSE.md, which is loaded into future sessions' system prompt."); }
     else if name == "memory" { out.append("/memory\nShow the instruction files loaded into the system prompt (AGENTS.md, CLAUDE.md, JGOOSE.md) and the global memory path.\n\n#<note>\nAppend a project note to ./JGOOSE.md."); }
@@ -648,7 +648,17 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
         ui::info(str(if cfg.fallback_model.len > 0 { str("fallback model: ", cfg.fallback_model) } else { str("fallback disabled") }, if saved { " (saved)" } else { " (could not save config.json)" }));
         return NONE;
     }
-    if cmd == "mcp" { var out: u8[>..] = []; mcp::status(out); ui::info(trim_end(out)); return NONE; }
+    if cmd == "mcp" {
+        var out: u8[>..] = [];
+        if arg == "trust" {
+            if mcp::trust_project(cfg, out) { ui::info(trim_end(out)); } else { ui::error(trim_end(out)); }
+            return NONE;
+        }
+        mcp::status(out);
+        var un: u8[>..] = []; mcp::untrusted_notice(cfg, un);
+        if un.len > 0 { out.push('\n'); out.append(un); }
+        ui::info(trim_end(out)); return NONE;
+    }
     if cmd == "sandbox" { return cmdsb::run(cfg, history, usage, cmd, arg, prompt); }
     if cmd == "audit" || cmd == "keys" { return cmdau::run(cfg, history, usage, cmd, arg, prompt); }
     if cmd == "budget" || cmd == "router" || cmd == "local" { return cmdmd::run(cfg, history, usage, cmd, arg, prompt); }

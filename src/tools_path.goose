@@ -77,14 +77,30 @@ fn under(p: const u8[:], dir: const u8[:]) -> bool {
     return p.len > dir.len && starts_with(p, dir) && p[dir.len] == '/';
 }
 
+// True if a component of p is ".git" in any letter case (macOS file systems ignore case).
+fn in_git_dir(p: const u8[:]) -> bool {
+    var hit = false;
+    each_split(p, '/') { s =>
+        if s.len == 4 && s[0] == '.' && (s[1] | 32) == 'g' && (s[2] | 32) == 'i' && (s[3] | 32) == 't' { hit = true; }
+    };
+    return hit;
+}
+
 // Checks that tool writes to `path` (absolute, normalized) are allowed. On refusal appends reason to err.
 fn check_write(cfg: const jc::Config&, path: const u8[:], err: u8[>..]&) -> bool {
     var cp: u8[>..] = [];
     if !canon(path, cp) { err.append(str("refused: cannot resolve '", path, "' (dangling or broken symlink?)")); return false; }
     var cw0: u8[>..] = []; norm(cfg.cwd, cw0);
-    var cw:  u8[>..] = []; canon(cw0, cw);
+    var cw:  u8[>..] = [];
+    if !canon(cw0, cw) { err.append(str("refused: cannot resolve the working directory '", cw0, "'")); return false; }
     if !under(cp, cw) || cp == cw {
         err.append(str("refused: '", path, "' resolves outside the working directory (", cw, "); file tools may only write inside it"));
+        return false;
+    }
+    // .git/config and .git/hooks name programs that git runs, so an edit there is a command without bash approval.
+    // Only the part below the working directory counts.
+    if in_git_dir(cp[cw.len..]) || (under(path, cw0) && in_git_dir(path[cw0.len..])) {
+        err.append(str("refused: '", path, "' is inside a .git directory; use git commands instead"));
         return false;
     }
     var h:              u8[>..] = []; ::env("HOME", h);

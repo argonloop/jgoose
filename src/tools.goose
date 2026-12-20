@@ -185,6 +185,7 @@ fn t_bash(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
     if !has || to <= 0 { to = 120000; }
     let start = out.len;
     let code = sys::run(cmd, cfg.cwd, to, out);
+    if sys::run_cancelled() != 0 { sys::tool_cancelled = true; }
     truncate(out, start);
     if code == 124 { out.append("\n[timed out after "); format(out, to); out.append(" ms]"); return false; }
     if code != 0 { out.append("\n[exit code "); format(out, code); out.push(']'); }

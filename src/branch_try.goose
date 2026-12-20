@@ -9,6 +9,7 @@ import json;
 import src.types;
 import src.sys;
 import src.ui;
+import src.sandbox;
 
 let DIR = ".jgoose-try";
 
@@ -65,6 +66,14 @@ struct State { base: u8[..64], n: i64 }
 
 fn state_path(top: const u8[:]) -> u8[>..] { return str(top, "/", DIR, "/state"); }
 
+// A full commit id. The state file sits in the work tree, so a cloned repo can ship one, and base goes into a
+// shell command: nothing but hex may pass.
+fn is_commit(s: const u8[:]) -> bool {
+    guard s.len == 40 || s.len == 64 else { return false; }
+    for c in s { guard (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') else { return false; } }
+    return true;
+}
+
 fn read_state(top: const u8[:], st: State&) -> bool {
     var t: u8[>..] = [];
     guard ::read_file(state_path(top), t) else { return false; }
@@ -72,7 +81,7 @@ fn read_state(top: const u8[:], st: State&) -> bool {
     each_split(t, '\n') {
         let k, v, ok = split_once(it, ' ');
         guard ok;
-        if k == "base" && v.len <= 64 { st.base.clear(); st.base.append(v); got++; }
+        if k == "base" && is_commit(v) { st.base.clear(); st.base.append(v); got++; }
         else if k == "n" { let n, nok = parse_int(v); if nok { st.n = n; got++; } }
     };
     return got == 2 && st.n >= 1 && st.n <= 4;
@@ -169,6 +178,8 @@ fn run_try(cfg: const jc::Config&, history: const jc::Msg[:], arg: const u8[:]) 
         ::write_file(str(d, "/", i, ".prompt.approach"), a);
         var cmd: u8[>..] = [];
         sq(exe, cmd); cmd.append(" -p - --json --yes --model "); sq(cfg.model, cmd);
+        // Nobody is asked before a child's commands run, so they are sandboxed unless the user chose otherwise.
+        if sandbox::mode == sandbox::OFF && !sandbox::chosen { cmd.append(" --sandbox"); }
         cmd.append(str(" < ../", i, ".prompt > ../", i, ".json 2> ../", i, ".err"));
         handles.push(sys::proc_open(cmd, str(d, "/", i), 1));
     }

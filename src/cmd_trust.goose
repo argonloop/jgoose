@@ -24,7 +24,7 @@ fn cli() -> i32 {
         if ::env("JGOOSE_LOCK_FD", f) && f.len > 0 { let n, ok = parse_int(f); if ok && n > 2 { sys::fd_cloexec(n as i32); } sys::setenv("JGOOSE_LOCK_FD", ""); }
         return -1;
     }
-    var cfg = config::new_config(); config::home_only(cfg);
+    var cfg = config::new_config(); config::home_only(cfg); inj::init();
     var rest: const u8[:][>..] = [];
     var i = 2; while i < a.len { rest.push(a[i]); i++; }
     if w == "__job" { return if rest.len == 1 { jobs::runner(cfg, rest[0]) } else { 2 }; }

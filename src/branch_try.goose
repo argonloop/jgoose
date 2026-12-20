@@ -40,15 +40,18 @@ fn git_in(gd: const u8[:], wt: const u8[:], args: const u8[:], out: u8[>..]&) ->
     return sys::run(c, wt, 120000, out);
 }
 // Git runs the repository's filter programs when it adds files, and one like "sh ./clean.sh" is a project file that the run
-// could have edited. name = the first such filter (git-lfs is an installed program). Empty: safe to add and commit.
+// could have edited. name = the first such filter. Only the exact commands that git-lfs installs are known to be safe, and
+// only without extensions, which are programs git-lfs runs itself. Empty: safe to add and commit.
+let LFS = ["git-lfs clean -- %f", "git-lfs filter-process", "git-lfs filter-process --skip"];
 fn own_filter(gd: const u8[:], wt: const u8[:], name: u8[>..]&) {
     var o: u8[>..] = [];
-    git_in(gd, wt, "config --get-regexp '^filter[.].*[.](clean|process)$'", o);
-    each_split(o, '\n') {
-        for w in [".clean ", ".process "] {
-            let i = find(it, w);
-            if i > 0 && name.len == 0 && !starts_with(trim(it[i + w.len..]), "git-lfs ") { name.append(it[0..i]); }
-        }
+    git_in(gd, wt, "config -z --get-regexp '^(filter[.].*[.](clean|process)|lfs[.]extension[.].*)$'", o);
+    each_split(o, 0) {
+        let key, val, _v = split_once(it, '\n');
+        guard key.len > 0 && name.len == 0;
+        var known = false;
+        if !starts_with(key, "lfs.") { for l in LFS { if val == l { known = true; } } }
+        if !known { name.append(key); }
     };
 }
 let AS_JGOOSE = "-c user.name=jgoose -c user.email=jgoose@localhost -c commit.gpgsign=false ";
@@ -215,6 +218,9 @@ fn run_checks(cfg: const jc::Config&, d: const u8[:], gds: const GitDir[:], chec
     return go;
 }
 
+// True when approach i has changes that are only in its worktree: its branch says nothing about them.
+fn refused(top: const u8[:], i: i64) -> bool { return ::file_exists(str(top, "/", DIR, "/", i, ".refused")); }
+
 fn summary(top: const u8[:], st: const State&, out: u8[>..]&) {
     out.append(str("try base ", st.base[0..min(12, st.base.len)], ", ", st.n, " approaches\n"));
     var checked = false;
@@ -230,7 +236,8 @@ fn summary(top: const u8[:], st: const State&, out: u8[>..]&) {
         git(top, str("diff --stat ", st.base, " jgoose-try/", i), stat);
         let lines = split(trim(stat), '\n');
         out.append("\n    changes: ");
-        if lines.len == 0 || trim(stat).len == 0 { out.append("none"); } else { out.append(trim(lines[lines.len - 1])); }
+        if refused(top, i) { out.append(str("not committed, see ", DIR, "/", i)); }
+        else if lines.len == 0 || trim(stat).len == 0 { out.append("none"); } else { out.append(trim(lines[lines.len - 1])); }
         out.push('\n');
         if lines.len > 1 { for l in lines[0..lines.len - 1] { out.append(str("      ", trim(l), "\n")); } }
         var tl: u8[>..] = []; tests_line(r.text, tl);
@@ -325,10 +332,17 @@ fn run_try(cfg: const jc::Config&, history: const jc::Msg[:], arg0: const u8[:])
         var r = Result { ok: false, is_error: false, cost: 0.0, text: [] }; read_result(str(wt, ".json"), r);
         var fl: u8[>..] = []; if !inj::off && (!r.ok || r.untrusted || inj::active()) { own_filter(gd.p, wt, fl); }
         if fl.len > 0 {
+            ::write_file(str(wt, ".refused"), "");
             ui::error(str("approach ", k, " was not committed or checked: it read untrusted content, and git would run a program of this repository on its files (", fl, "). They are in ", DIR, "/", k, " until /compare drop"));
             gd.p.clear(); continue;
         }
-        if git_in(gd.p, wt, "add -A", o) == 0 { git_in(gd.p, wt, str(AS_JGOOSE, "commit -q --no-verify -m 'jgoose try ", k, "'"), o); }
+        var saved = git_in(gd.p, wt, "add -A", o) == 0;
+        if saved && git_in(gd.p, wt, "diff --cached --quiet --no-ext-diff", o) != 0 { saved = git_in(gd.p, wt, str(AS_JGOOSE, "commit -q --no-verify -m 'jgoose try ", k, "'"), o) == 0; }
+        if !saved {
+            ::write_file(str(wt, ".refused"), "");
+            ui::error(str("approach ", k, " could not be committed, its files are in ", DIR, "/", k, " until /compare drop:\n", trim(o)));
+            gd.p.clear();
+        }
     }
     sandbox::apply(cfg, old, sw);
     st.base.clear(); st.base.append(base); st.n = aps.len;
@@ -369,6 +383,7 @@ fn run_compare(cfg: const jc::Config&, arg: const u8[:]) {
         guard still_checked(top, n, id) else { ui::error(str("approach ", n, " changed after it passed the check. Look at it with /compare ", n, ", then /compare keep ", n)); return; }
     }
     guard ok && n >= 1 && n <= st.n else { ui::error(str("usage: /compare [n] | keep <n> | drop   (n in 1..", st.n, ")")); return; }
+    if refused(top, n) { ui::error(str("approach ", n, " was not committed. Its files are in ", DIR, "/", n, ": copy what you want from there, then /compare drop")); return; }
     if !keep {
         var o: u8[>..] = [];
         git(top, str("diff ", st.base, " jgoose-try/", n), o);

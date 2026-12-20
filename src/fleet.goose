@@ -11,6 +11,7 @@ import src.session;
 import src.mcp_rpc;
 import src.ui;
 import src.branch_try;
+import src.inj;
 import src.cli_cmds;
 
 let MAX_TASKS: i64 = 32;
@@ -41,7 +42,8 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
         let a = argv[i];
         if a == "--forward-keys" { fwd = true; i++; continue; }
         if a == "--yes" || a == "-y" { i++; continue; }   // always on: nobody is there to ask
-        if a == "--no-sandbox" || a == "--sandbox" || a == "--no-guard" { extra.append(str(" ", a)); i++; continue; }
+        if a == "--no-guard" { inj::off = true; i++; continue; }
+        if a == "--no-sandbox" || a == "--sandbox" { extra.append(str(" ", a)); i++; continue; }
         guard i + 1 < argv.len else { out.append(str("missing value for ", a, "\n")); return false; }
         let v = argv[i + 1]; i += 2;
         if a == "--hosts" {
@@ -72,6 +74,7 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
     let base = trim(head);
     var run: u8[>..] = []; session::new_id(run);
     var e:   u8[>..] = []; var wary = ::env("JGOOSE_UNTRUSTED", e) && e.len > 0; // started by a session that read untrusted content
+    if inj::off { extra.append(" --no-guard"); }
     var planned = 0.0;   // what the planner cost
     if want > 0 {
         ::write_stderr("planning the split...\n");
@@ -131,8 +134,14 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
                 // the script goes through stdin, so keys and prompts never show up in a process list
                 var s: u8[>..] = []; s.append(keys);
                 s.append(str("cd \"$HOME/", hosts[hi].dir, "/repo\" && git worktree add -q -b task-", n, " ../t", n, " jgoose-base && cd ../t", n, " || exit 9\n"));
-                s.append("\"$HOME/.jgoose/bin/jgoose\" --json --yes"); s.append(extra); s.append(" -p "); mcprpc::shell_quote(s, t.text); s.append(" </dev/null 2>../err\n");
-                s.append("rc=$?; [ $rc -gt 1 ] && tail -5 ../err\n");
+                s.append("\"$HOME/.jgoose/bin/jgoose\" --json --yes"); s.append(extra); s.append(" -p "); mcprpc::shell_quote(s, t.text); s.append(" </dev/null >../out 2>../err\n");
+                s.append("rc=$?; cat ../out; [ $rc -gt 1 ] && tail -5 ../err\n");
+                // the same rule as brtry::own_filter
+                if !inj::off {
+                    s.append("if ! grep -q '\"untrusted\":false' ../out; then\n");
+                    s.append("  git config -z --get-regexp '^(filter[.].*[.](clean|process)|lfs[.]extension[.].*)$' | tr '\\n\\000' ' \\n' > ../filters\n");
+                    s.append("  grep -vE '^filter[.][^ ]*[.](clean|process) git-lfs (clean -- %f|filter-process|filter-process --skip)$' ../filters >/dev/null && exit 7\nfi\n");
+                }
                 s.append(str("git -c core.fsmonitor=false add -A && git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c user.name=jgoose -c user.email=jgoose@localhost -c commit.gpgsign=false commit -q --allow-empty --no-verify -m 'jgoose fleet task ", n, "' >/dev/null || exit 8\n"));
                 t.h = sys::proc_open(str("ssh -o BatchMode=yes ", qh, " 'sh -s' > ", out_file(cfg, run, n, true), " 2>&1"), top, 1);
                 if t.h < 0 { t.state = 2; left--; hosts[hi].busy = false; t.note.append("cannot start ssh"); continue; }
@@ -181,6 +190,7 @@ fn finish(cfg: const jc::Config&, t: Task&, n: i64, host: const u8[:], rdir: con
     var r = brtry::Result { ok: false, is_error: false, cost: 0.0, text: [] }; brtry::read_result(tmp, r); ::delete_file(tmp);
     t.cost = r.cost;
     if !r.ok { note(t, str("no result (exit ", code, "): ", trim(raw))); return false; }
+    if code == 7 { note(t, str("its changes were not committed on ", host, ": it read untrusted content, and git there would run a filter program on its files")); return false; }
     if code != 0 { note(t, str("its changes could not be committed on ", host, " (exit ", code, ")")); return false; }
     let br = str("jgoose-fleet/", run, "/", n);
     var url: u8[>..] = []; mcprpc::shell_quote(url, str(host, ":", rdir, "/repo"));

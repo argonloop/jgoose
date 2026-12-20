@@ -700,21 +700,48 @@ static void jc_term_write(sl_u8 s) {
 
 /* ---- Background jobs ---- */
 #include <sys/file.h>
-/* Starts `/bin/sh -c cmd` in its own session, so it outlives this process and its terminal. Returns its pid or -1. */
+#ifdef __linux__
+#include <sys/syscall.h>
+#endif
+static void jc_close_from(int lo) {
+#ifdef SYS_close_range
+    if (syscall(SYS_close_range, (unsigned)lo, ~0u, 0u) == 0) return;
+#endif
+    /* A file opened before the limit was lowered stays open above it, so the limit alone is not enough. */
+    long max = sysconf(_SC_OPEN_MAX);
+    if (max < 65536) max = 65536;
+    if (max > 1 << 20) max = 1 << 20;
+    for (int i = lo; i < max; i++) close(i);
+}
+/* Starts `/bin/sh -c cmd` in its own session, so it outlives this process and its terminal.
+   Returns its pid, or -1 when the shell could not be started. */
 static int32_t jc_spawn_detached(sl_u8 cmd, sl_u8 cwd, sl_u8 log) {
     char *c = jc_cstr(cmd), *d = jc_cstr(cwd), *l = jc_cstr(log);
+    int p[2];   /* closed by exec, so the parent reads a byte only when the child failed before that */
+    if (jc_pipe(p) != 0) { free(c); free(d); free(l); return -1; }
     pid_t pid = fork();
     if (pid == 0) {
-        if (setsid() < 0) _exit(127);
+        int up = p[1];
+        if (up < 3) { int n = fcntl(up, F_DUPFD, 3); if (n < 0) _exit(127); up = n; }   /* stdin/out/err are replaced below */
+        if (setsid() < 0) goto fail;
         signal(SIGINT, SIG_DFL); signal(SIGTERM, SIG_DFL); signal(SIGHUP, SIG_IGN); signal(SIGPIPE, SIG_DFL);
         int in = open("/dev/null", O_RDONLY), out = open(l, O_WRONLY | O_CREAT | O_APPEND, 0600);
-        if (in < 0 || out < 0 || chdir(d) != 0) _exit(127);
+        if (in < 0 || out < 0 || chdir(d) != 0) goto fail;
         dup2(in, 0); dup2(out, 1); dup2(out, 2);
-        for (int i = 3; i < 256; i++) close(i);
+        if (up != 3) { if (dup2(up, 3) < 0) goto fail; up = 3; }
+        fcntl(up, F_SETFD, FD_CLOEXEC);
+        jc_close_from(4);
         execl("/bin/sh", "sh", "-c", c, (char *)NULL);
+    fail:
+        if (write(up, "x", 1) < 0) {}
         _exit(127);
     }
     free(c); free(d); free(l);
+    close(p[1]);
+    char b; ssize_t n = -1;
+    if (pid > 0) do n = read(p[0], &b, 1); while (n < 0 && errno == EINTR);
+    close(p[0]);
+    if (pid > 0 && n != 0) { waitpid(pid, NULL, 0); return -1; }
     return pid > 0 ? (int32_t)pid : -1;
 }
 /* Children inherit the lock on purpose: a job counts as alive while any of its jgoose processes is. */

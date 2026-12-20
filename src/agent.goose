@@ -124,7 +124,7 @@ fn gate_reach(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out
     // A search asks only once untrusted content was read: from then on its query could be made to carry something away.
     let search = name == "websearch";
     if search && (!inj::active() || is_allowed(name)) { return GATE_RUN; }
-    if kind == tools::REACH_NONE || (cfg.auto_approve && !inj::active()) || reach_allowed(kind, scope, target) { return GATE_RUN; }
+    if kind == tools::REACH_NONE || (cfg.auto_approve && !inj::active()) || (!search && reach_allowed(kind, scope, target)) { return GATE_RUN; }
     let site = kind == tools::REACH_SITE;
     if cfg.headless {
         out.append(str("refused: '", name, "' ", if search { "with a new query" } else if site { "of a web page" } else { "outside the project" }, " needs approval and this run is non-interactive (", if inj::active() { "untrusted content was read, so --yes does not cover it; " } else { "no --yes, " }, "no --allow ", if search { "websearch" } else if site { "webfetch" } else { "read" }, ")."));

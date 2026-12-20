@@ -15,12 +15,18 @@ cat <<EOF
 class Jgoose < Formula
   desc "Terminal coding agent in one small native binary, written in Goose"
   homepage "https://github.com/argonloop/jgoose"
-  version "$VER"
   license "MIT"
 
   on_macos do
-    url "$U/jgoose-$VER-macos-universal.tar.gz"
-    sha256 "$MAC"
+    # one universal binary for both CPUs
+    on_arm do
+      url "$U/jgoose-$VER-macos-universal.tar.gz"
+      sha256 "$MAC"
+    end
+    on_intel do
+      url "$U/jgoose-$VER-macos-universal.tar.gz"
+      sha256 "$MAC"
+    end
   end
 
   on_linux do

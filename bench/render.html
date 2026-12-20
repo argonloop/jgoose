@@ -1,0 +1,13 @@
+<!doctype html><html><head><meta charset="utf-8">
+<script>window.EXCALIDRAW_ASSET_PATH = "https://esm.sh/@excalidraw/excalidraw@0.18.0/dist/prod/";</script>
+</head><body style="margin:0;background:#fff">
+<div id="out"></div><pre id="err"></pre>
+<script type="module">
+import { exportToSvg } from "https://esm.sh/@excalidraw/excalidraw@0.18.0?bundle-deps";
+try {
+  const scene = await (await fetch("scene.json")).json();
+  const svg = await exportToSvg({ elements: scene.elements, appState: { ...scene.appState, exportBackground: true, exportPadding: 40 }, files: {} });
+  document.getElementById("out").appendChild(svg);
+  document.title = "DONE";
+} catch (e) { document.getElementById("err").textContent = "ERR " + e.stack; document.title = "ERR"; }
+</script></body></html>

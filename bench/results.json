@@ -1,0 +1,104 @@
+{
+  "prompt": "Reply with exactly the word: ok",
+  "model": "Claude Haiku 4.5",
+  "machine": "Apple M1 Max",
+  "agents": [
+    {
+      "name": "jgoose",
+      "version": "jgoose 0.3.1",
+      "route": "OpenRouter",
+      "startup": {
+        "mean": 0.004885880433333335,
+        "median": 0.004789166500000001,
+        "stddev": 0.0003442783071029923,
+        "min": 0.004463833,
+        "max": 0.005805625,
+        "runs": 30
+      },
+      "startup_rss_mb": 4.4,
+      "turn": {
+        "mean": 0.8902182103900002,
+        "median": 0.8303315491400001,
+        "stddev": 0.1183119283325012,
+        "min": 0.82570067414,
+        "max": 1.16785484014,
+        "runs": 8
+      },
+      "turn_rss_mb": 9.5,
+      "size_mb": 0.9
+    },
+    {
+      "name": "jcode",
+      "version": "jcode v1.11.7 (632b29e76)",
+      "route": "OpenRouter",
+      "startup": {
+        "mean": 0.009992116666666667,
+        "median": 0.010043021000000001,
+        "stddev": 0.00040452709276723694,
+        "min": 0.00931825,
+        "max": 0.010847167000000001,
+        "runs": 30
+      },
+      "startup_rss_mb": 13.9,
+      "turn": {
+        "mean": 8.92945279387,
+        "median": 8.89542611662,
+        "stddev": 0.3072886895119586,
+        "min": 8.58166297112,
+        "max": 9.32410505412,
+        "runs": 8
+      },
+      "turn_rss_mb": 76.7,
+      "size_mb": 182.1
+    },
+    {
+      "name": "pi",
+      "version": "1.10.0",
+      "route": "OpenRouter",
+      "startup": {
+        "mean": 0.23168309720000002,
+        "median": 0.229099979,
+        "stddev": 0.007573453532304506,
+        "min": 0.224109791,
+        "max": 0.26207504200000004,
+        "runs": 30
+      },
+      "startup_rss_mb": 102.6,
+      "turn": {
+        "mean": 1.93365200044,
+        "median": 1.88829602694,
+        "stddev": 0.18804396021382408,
+        "min": 1.8050450064399999,
+        "max": 2.37489908844,
+        "runs": 8
+      },
+      "turn_rss_mb": 142.2,
+      "size_mb": 123.8,
+      "size_note": "+ Node.js runtime"
+    },
+    {
+      "name": "Claude Code",
+      "version": "2.1.353 (Claude Code)",
+      "route": "Anthropic API",
+      "startup": {
+        "mean": 0.0149284943,
+        "median": 0.0149210205,
+        "stddev": 0.0005203892565856865,
+        "min": 0.0138355,
+        "max": 0.01598375,
+        "runs": 30
+      },
+      "startup_rss_mb": 33.7,
+      "turn": {
+        "mean": 4.0405415509300004,
+        "median": 4.08287655118,
+        "stddev": 0.14983506590231313,
+        "min": 3.85427207168,
+        "max": 4.26797915468,
+        "runs": 8
+      },
+      "turn_rss_mb": 270.2,
+      "size_mb": 337.3
+    }
+  ]
+}

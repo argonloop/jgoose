@@ -75,6 +75,7 @@ var turn_t0:      f64 = 0.0;
 var stream_bytes: i64 = 0;
 var todo:         u8[>..]; // tools::list_todos output, shown as a pinned strip
 var files_root:   u8[>..]; // cwd for @file completion
+var lanes:        u8[>..]; // subagent lanes for the live dashboard: "state\tdesc\tseconds\tcost_usd\n" per lane (state: run|ok|err|wait)
 
 // bracketed paste
 var paste_at: i64 = 0;

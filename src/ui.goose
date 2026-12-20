@@ -182,6 +182,10 @@ fn confirm(q: const u8[:]) -> bool {
 // Read one user prompt. Returns false at EOF.
 fn prompt(out: u8[>..]&) -> bool { ::write_stdout("\n"); esc(GREEN); esc(BOLD); ::write_stdout("> "); esc(RESET); ::flush_stdout(); return ::read_line(out); }
 
+// Subagent lanes for the live dashboard (see tv::lanes for the format); empty clears it.
+// OWNER: tui-swarm lane. Plain/headless mode ignores it.
+fn lanes_set(text: const u8[:]) { if tv::active { tv::lanes.clear(); tv::lanes.append(text); tv::draw_soon(); } }
+
 // Cancel hook: the provider calls this between stream polls; the TUI makes it
 // return true after Esc / Ctrl+C. Plain mode never cancels.
 fn poll_cancel() -> bool { if tv::active { return tv::poll_cancel(); } return false; }

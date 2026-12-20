@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+- A reply cut off at the output token limit ended the turn, often with no answer at all, and `-p` runs reported success. jgoose now raises the limit and retries, continues half-written answers, and never runs a half-written tool call.
+
 ## [0.4.0] - 2026-12-20
 
 Security release: everyone on 0.3.1 should update.

@@ -117,6 +117,10 @@ fn main() {
     tv::clear_input(); tv::edit_key(tv::KEY_HOME); check(tv::scroll > 1000, "Home on an empty prompt jumps to the top");
     tv::edit_key(tv::KEY_END); check(tv::scroll == 0, "End on an empty prompt returns to the bottom");
     tv::set_input("abc"); tv::edit_key(tv::KEY_HOME); check(tv::cur == 0 && tv::scroll == 0, "Home with text moves the cursor"); tv::clear_input();
+    // busy pulse: dim at the start of a cycle, brightest and largest mid-cycle, back to dim
+    check(tv::pulse_level(0.0) < 0.01 && tv::pulse_level(0.7) > 0.99 && tv::pulse_level(1.4) < 0.01, "pulse level cycle");
+    var pg: u8[>..] = []; tv::pulse_glyph(0.7, pg); check(find(pg, "●") >= 0 && find(pg, "38;5;220m") >= 0, "pulse peak glyph");
+    pg.clear(); tv::pulse_glyph(0.0, pg); check(find(pg, "·") >= 0 && find(pg, "38;5;94m") >= 0, "pulse rest glyph");
     // reasoning summaries: at most 3 sentences in the flow
     var ts: u8[>..] = [];
     tv::think_summary("One. Two! Three? Four. Five.", false, ts); check(ts == "One. Two! Three? …", str("think final: first 3 sentences (", ts, ")"));

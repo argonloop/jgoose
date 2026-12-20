@@ -42,7 +42,6 @@ var hdr:        u8[>..];  // header text (kept for callers; the banner replaces 
 var cmds:       u8[>..];  // "name\tdesc\n" lines for autocomplete
 var pop_sel:    i64 = 0;
 var last_draw:  f64 = 0.0;
-var spin:       i64 = 0;
 var note:       u8[>..];  // one-shot hint override
 var vl:         u8[>..];  // rendered visual lines
 var vo:         i64[>..]; // start offset of each visual line in vl
@@ -618,6 +617,21 @@ fn draw_picker(f: u8[>..]&, h: i64, w: i64) -> i64 {
     return top_row;
 }
 
+// Busy indicator: a dot that breathes, growing and brightening then fading, about once per 1.4s.
+let PULSE_GLYPHS = ["·", "∙", "•", "●"];
+let PULSE_COLORS = [94, 130, 166, 208, 214, 220];   // 256-colour orange ramp, dim to bright
+fn pulse_level(t: f64) -> f64 {
+    let x = t / 1.4 - ((t / 1.4) as i64);    // phase 0..1
+    let tri = 1.0 - abs(2.0 * x - 1.0);             // 0 -> 1 -> 0
+    return tri * tri * (3.0 - 2.0 * tri);           // smoothstep: lingers at both ends
+}
+fn pulse_glyph(t: f64, out: u8[>..]&) {
+    let p = pulse_level(t);
+    let g = min((p * PULSE_GLYPHS.len) as i64, PULSE_GLYPHS.len - 1);
+    let c = min((p * PULSE_COLORS.len) as i64, PULSE_COLORS.len - 1);
+    out.append(str("\x1b[38;5;", PULSE_COLORS[c], "m", PULSE_GLYPHS[g], "\x1b[0m"));
+}
+
 fn draw() {
     guard active;
     last_draw = ::clock();
@@ -686,12 +700,11 @@ fn draw() {
     if busy && pk_on {
         f.append("\x1b[33m? \x1b[0;2mwaiting for your answer\x1b[0m");
     } else if busy {
-        let frames = ["⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷"];   // a gap circling a ring of dots
         let t = ::clock();
-        spin = (t * 10.0) as i64;
         let secs = (t - turn_t0) as i64;
         let verb = VERBS[((turn_t0 * 7.0) as i64 + secs / 4) % VERBS.len];
-        f.append(str("\x1b[38;5;214m", frames[spin % frames.len], " ", verb, "…\x1b[0;2m (", secs, "s · ↑ ",
+        var pulse: u8[>..] = []; pulse_glyph(t, pulse);
+        f.append(str(pulse, " \x1b[38;5;214m", verb, "…\x1b[0;2m (", secs, "s · ↑ ",
             kfmt(if live.last_input_tokens > 0 { live.last_input_tokens } else { tok_in }), " ↓ ", kfmt(max(live.output_tokens - tok_out, stream_bytes / 4)), " tokens · esc to interrupt)\x1b[0m"));
     } else if scroll > 0 {
         f.append(str("\x1b[2m  ↑ scrolled ", scroll, " lines · PgDn/wheel down, or End on an empty prompt, to return\x1b[0m"));

@@ -1,0 +1,45 @@
+name: Bug report
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. jgoose --model ... -p "..."
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: jgoose version
+      description: Output of `jgoose --version`
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS and terminal
+      placeholder: macOS 15 / Ghostty, Ubuntu 24.04 / tmux, ...
+    validations:
+      required: true
+  - type: input
+    id: provider
+    attributes:
+      label: Provider and model
+      placeholder: openrouter / anthropic/claude-sonnet-4.5
+  - type: textarea
+    id: logs
+    attributes:
+      label: Output or logs
+      description: Run with `--verbose` if possible. Remove API keys before pasting.
+      render: text

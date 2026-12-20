@@ -1,10 +1,16 @@
 # jgoose
 
 [![CI](https://github.com/argonloop/jgoose/actions/workflows/ci.yml/badge.svg)](https://github.com/argonloop/jgoose/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/argonloop/jgoose)](https://github.com/argonloop/jgoose/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/argonloop/jgoose/total)](https://github.com/argonloop/jgoose/releases)
+[![License: MIT](https://img.shields.io/github/license/argonloop/jgoose)](LICENSE)
+[![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Linux-informational)](#install)
 
 **A terminal coding agent written in the [Goose](https://github.com/aardappel/goose) language.**
 
 It is one small native binary with a full-screen chat, file and shell tools, MCP, subagents, and every model on OpenRouter.
+
+![jgoose demo: a turn that writes a file after a permission prompt](docs/demo.gif)
 
 ```
  ╭──────────────────────────────────────────────────────────────────────╮
@@ -41,6 +47,12 @@ One line, straight from the latest GitHub release:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/argonloop/jgoose/master/install.sh | sh
+```
+
+With Homebrew (macOS and Linux):
+
+```sh
+brew install argonloop/tap/jgoose
 ```
 
 Pin a version or pick the install directory:
@@ -163,6 +175,10 @@ The release build turns the program into one portable C file (`goose -o jgoose.c
 Tests are self-checking programs in `tests/`. Run them all from the repo root with `scripts/test.sh` (or `scripts/test.sh <name>` for one suite). They work offline: `tests/cli_test.sh` drives the real binary against a fake provider. `LIVE=1 scripts/test.sh` also runs the checks that call real APIs.
 
 CI (`.github/workflows/ci.yml`) runs the suite on Linux and macOS for every push and pull request. To release, bump `VERSION` in `src/types.goose`, then push a matching tag (`git tag v0.3.2 && git push origin v0.3.2`). `.github/workflows/release.yml` tests, builds the macOS universal and static Linux x86_64/arm64 archives, and publishes them with `SHA256SUMS` as a GitHub release, which the install one-liner downloads. See `AGENTS.md` for the source layout and Goose notes.
+
+## Contributing
+
+Bug reports and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md), the [Code of Conduct](CODE_OF_CONDUCT.md) and the [changelog](CHANGELOG.md). Questions go to [Discussions](https://github.com/argonloop/jgoose/discussions). Report security issues privately as described in [SECURITY.md](SECURITY.md).
 
 ## License
 

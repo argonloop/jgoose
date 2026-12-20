@@ -40,6 +40,9 @@ jobs:
           key: goose-${{ runner.os }}-${{ env.GOOSE_VERSION }}-${{ hashFiles('src/**', 'native/**', 'jgoose.goose') }}
           restore-keys: goose-${{ runner.os }}-${{ env.GOOSE_VERSION }}-
 
+      - name: Format check
+        run: goose format --check jgoose.goose src tests/*.goose
+
       - name: Typecheck
         run: goose check jgoose.goose
 

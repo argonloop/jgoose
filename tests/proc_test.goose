@@ -13,7 +13,7 @@ fn main() {
     sys::proc_write(h, "hello\nworld\n");
     sys::proc_close_stdin(h);
     var out: u8[>..] = [];
-    var rc: i32 = 1;
+    var rc:  i32     = 1;
     var n = 0;
     while rc == 1 && n < 50 { rc = sys::proc_read(h, 100, out); n++; }
     print("rc=", rc, " code=", sys::proc_exit_code(h), " out=", out);

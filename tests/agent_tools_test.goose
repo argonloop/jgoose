@@ -27,7 +27,7 @@ fn main() {
     var cfg = jc::Config { provider: [], model: [], api_key: [], base_url: [], max_tokens: 0, cwd: [], home: [], session_id: "t1", auto_approve: true, mode: jc::MODE_NORMAL, verbose: false };
     var cwd: u8[>..] = []; sys::getcwd(cwd);
     var dir: u8[>..] = []; dir.append(cwd); dir.append("/tests/tmp_agent_tools");
-    var o: u8[>..] = [];
+    var o:   u8[>..] = [];
     sys::run(str("rm -rf ", dir, " && mkdir -p ", dir, "/home ", dir, "/w/.jgoose && printf 'alpha\\nbeta\\n' > ", dir, "/w/a.txt"), "", 10000, o);
     cfg.cwd.append(dir); cfg.cwd.append("/w");
     cfg.home.append(dir); cfg.home.append("/home");
@@ -99,7 +99,7 @@ fn main() {
     check("hooks: changed project file needs re-trust", ok && find(out, "post hook was here") < 0, out);
     tr.clear(); hooks::trust_project(cfg, tr);
     check("hooks: matcher * and a|b", hooks::matches("*", "x") && hooks::matches("read|bash", "bash") && !hooks::matches("read|bash", "ba"), "");
-    var pl: u8[>..] = []; hooks::payload("PreToolUse", "bash", "not json \"q\"", "", false, pl);
+    var pl:   u8[>..]         = []; hooks::payload("PreToolUse", "bash", "not json \"q\"", "", false, pl);
     var pdoc: json::Node[>..] = []; var pdec: u8[>..] = [];
     let proot, _pe = json::parse(pl, pdoc, pdec);
     check("hooks: payload valid JSON for invalid input", proot != null, pl);
@@ -115,8 +115,8 @@ fn main() {
     // O10 websearch (live network: only with LIVE=1; offline parsing is covered by net_unit_test)
     var live: u8[>..] = []; ::env("LIVE", live);
     if live == "1" {
-    out.clear(); ok = tools::exec(cfg, "websearch", "{\"query\":\"goose programming language aardappel\",\"max_results\":5}", out);
-    check("websearch: live results", ok && find(out, "1. ") >= 0 && find(out, "http") >= 0, out);
+        out.clear(); ok = tools::exec(cfg, "websearch", "{\"query\":\"goose programming language aardappel\",\"max_results\":5}", out);
+        check("websearch: live results", ok && find(out, "1. ") >= 0 && find(out, "http") >= 0, out);
     }
     var sc: u8[>..] = []; tools::schema_json(sc);
     check("schema: websearch listed", find(sc, "\"websearch\"") >= 0 && sc[sc.len - 1] == ']', "");

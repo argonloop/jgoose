@@ -14,7 +14,6 @@ import src.mcp;
 import src.hooks;
 import json;
 
-
 fn user_msg(text: const u8[:]) -> jc::Msg {
     var bs: jc::Block[>..] = [];
     bs.push(jc::Block { kind: jc::TEXT, is_error: false, id: "", name: "", text: text });

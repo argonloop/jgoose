@@ -115,7 +115,7 @@ fn main() {
     // pastes
     tv::pastes.clear(); tv::npastes = 0; tv::pastes.append("L1\nL2"); tv::pastes.push(0); tv::npastes = 1;
     { var o: u8[>..] = []; tv::expand_pastes("x [Pasted text #1 +2 lines] y [Pasted text #2 +1 lines]", o);
-      check(o[..] == "x L1\nL2 y [Pasted text #2 +1 lines]", "expand_pastes"); }
+        check(o[..] == "x L1\nL2 y [Pasted text #2 +1 lines]", "expand_pastes"); }
     // autocomplete
     tv::files_root.clear();
     tv::set_input("/m"); check(tv::popup_query(), "popup_query");
@@ -131,7 +131,7 @@ fn main() {
     check(tv::ci_contains("Hello", "LL") && !tv::ci_contains("ab", "abc") && tv::ci_contains("x", ""), "ci_contains");
     tv::pk_items.clear(); tv::pk_items.append("alpha\nbeta\n\ngamma"); tv::pk_sep = '\n'; tv::pk_filter = true; tv::pk_q.clear(); tv::pk_q.append("A");
     { var idx: i64[>..] = []; var of: i64[>..] = []; var en: i64[>..] = []; tv::pk_visible(idx, of, en);
-      check(idx.len == 3 && idx[0] == 0 && idx[1] == 1 && idx[2] == 3 && tv::pk_items[of[2]..en[2]] == "gamma", "pk_visible filter keeps indices"); }
+        check(idx.len == 3 && idx[0] == 0 && idx[1] == 1 && idx[2] == 3 && tv::pk_items[of[2]..en[2]] == "gamma", "pk_visible filter keeps indices"); }
     check(tv::pk_height(40) == 4, "pk_height");
     tv::pk_filter = false; check(tv::pk_height(4) == 2, "pk_height capped by h/2");
     { var f: u8[>..] = []; tv::goto(f, 3, 7); check(f[..] == "\x1b[3;7H", "goto"); }
@@ -166,30 +166,30 @@ fn main() {
     { var o: u8[>..] = []; att::resolve(cfg, "/abs", o); check(o[..] == "/abs", "resolve absolute"); }
     write_file(str(T, "/pic.png"), "PNGDATA");
     { var bs: jc::Block[>..] = []; var why: u8[>..] = [];
-      check(att::image_block(str(T, "/pic.png"), bs, why) && bs.len == 1, "image_block ok");
-      var b64: u8[>..] = []; base64::encode(b64, "PNGDATA");
-      for b in bs { check(b.kind == jc::IMAGE && b.name == "image/png" && b.text == b64[..], "image_block fields"); } }
+        check(att::image_block(str(T, "/pic.png"), bs, why) && bs.len == 1, "image_block ok");
+        var b64: u8[>..] = []; base64::encode(b64, "PNGDATA");
+        for b in bs { check(b.kind == jc::IMAGE && b.name == "image/png" && b.text == b64[..], "image_block fields"); } }
     { var bs: jc::Block[>..] = []; var why: u8[>..] = []; check(!att::image_block(str(T, "/README.md"), bs, why) && find(why, "not an image") >= 0, "image_block non-image"); }
     { var bs: jc::Block[>..] = []; var why: u8[>..] = []; check(!att::image_block(str(T, "/nope.png"), bs, why) && find(why, "cannot read") >= 0, "image_block missing"); }
     check(att::add_clip(str(T, "/pic.png"))[..] == "[Image #1]", "add_clip tag");
     write_file(str(T, "/notes.txt"), "NOTE BODY");
     { var notes: u8[>..] = [];
-      let m = att::build(cfg, "read @notes.txt, @pic.png and [Image #1] @notes.txt @missing [Image #9]", notes);
-      var nt = 0; var ni = 0; var txt: u8[>..] = [];
-      for b in m.blocks { if b.kind == jc::TEXT { nt++; txt.append(b.text); } else if b.kind == jc::IMAGE { ni++; } }
-      check(m.role == jc::USER && nt == 1 && ni == 2 && notes.len == 0, "build blocks");
-      check(starts_with(txt, "read @notes.txt") && find(txt, "<file path=\"notes.txt\">\nNOTE BODY\n</file>") >= 0, "build file block");
-      var c = 0; var at = 0; while true { let k = find(txt[at..], "<file path="); if k < 0 { break; } c++; at += k + 1; }
-      check(c == 1, "build dedups repeated mention"); }
+        let m = att::build(cfg, "read @notes.txt, @pic.png and [Image #1] @notes.txt @missing [Image #9]", notes);
+        var nt = 0; var ni = 0; var txt: u8[>..] = [];
+        for b in m.blocks { if b.kind == jc::TEXT { nt++; txt.append(b.text); } else if b.kind == jc::IMAGE { ni++; } }
+        check(m.role == jc::USER && nt == 1 && ni == 2 && notes.len == 0, "build blocks");
+        check(starts_with(txt, "read @notes.txt") && find(txt, "<file path=\"notes.txt\">\nNOTE BODY\n</file>") >= 0, "build file block");
+        var c = 0; var at = 0; while true { let k = find(txt[at..], "<file path="); if k < 0 { break; } c++; at += k + 1; }
+        check(c == 1, "build dedups repeated mention"); }
     { var notes: u8[>..] = []; write_file(str(T, "/fake.gif"), ""); let _m = att::build(cfg, "x @README.md", notes); check(notes.len == 0, "build no notes"); }
 
     // ---------- tui helpers ----------
     { let m = tui::user_msg("hey"); var ok = m.role == jc::USER; var n = 0; for b in m.blocks { n++; if b.kind != jc::TEXT || b.text != "hey" { ok = false; } } check(ok && n == 1, "user_msg"); }
     var home: u8[>..] = []; ::env("HOME", home);
     { var c2 = cfg; c2.cwd.clear(); c2.cwd.append(home); c2.cwd.append("/proj");
-      var o: u8[>..] = []; tui::short_cwd(c2, o); check(o[..] == "~/proj", "short_cwd under home"); }
+        var o: u8[>..] = []; tui::short_cwd(c2, o); check(o[..] == "~/proj", "short_cwd under home"); }
     { var c2 = cfg; c2.cwd.clear(); c2.cwd.append(home); c2.cwd.append("x/proj");
-      var o: u8[>..] = []; tui::short_cwd(c2, o); check(o[..] == str(home, "x/proj"), "short_cwd sibling of home not abbreviated"); }
+        var o: u8[>..] = []; tui::short_cwd(c2, o); check(o[..] == str(home, "x/proj"), "short_cwd sibling of home not abbreviated"); }
     { var o: u8[>..] = []; tui::short_cwd(cfg, o); check(o[..] == T, "short_cwd outside home"); }
     tv::clear_transcript(); tui::banner(cfg);
     check(tv::last_kind == tv::K_BANNER && find(tv::tr, "session s1") >= 0 && find(tv::tr, "\x02") >= 0, "banner");

@@ -49,9 +49,9 @@ fn mutating(name: const u8[:]) -> bool {
 }
 fn is_edit(name: const u8[:]) -> bool { return name == "write" || name == "edit" || name == "multiedit"; }
 
-let GATE_RUN: i32 = 0;      // go ahead
+let GATE_RUN:    i32 = 0;   // go ahead
 let GATE_REFUSE: i32 = 1;   // refused (plan mode): error result, turn continues
-let GATE_DENY: i32 = 2;     // user said no: error result, turn ends
+let GATE_DENY:   i32 = 2;   // user said no: error result, turn ends
 
 // Permission check for one tool call. May ask the user via ui::choose. On refuse/deny, out holds the message.
 fn gate(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>..]&) -> i32 {
@@ -124,7 +124,7 @@ fn preprocess(cfg: const jc::Config&, line: const u8[:], out_prompt: u8[>..]&) -
     }
     if t.len > 1 && t[0] == '#' && t[1] != '#' {
         let note = trim(t[1..]);
-        var p: u8[>..] = []; p.append(cfg.cwd); if p.len > 0 && p[p.len - 1] != '/' { p.push('/'); } p.append("JGOOSE.md");
+        var p:    u8[>..] = []; p.append(cfg.cwd); if p.len > 0 && p[p.len - 1] != '/' { p.push('/'); } p.append("JGOOSE.md");
         var data: u8[>..] = [];
         if !::read_file(p, data) { data.append("# JGOOSE.md\n\nProject notes for jgoose.\n"); }
         if data.len > 0 && data[data.len - 1] != '\n' { data.push('\n'); }

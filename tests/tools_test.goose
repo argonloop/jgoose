@@ -20,7 +20,7 @@ fn main() {
     var cfg = jc::Config { provider: [], model: [], api_key: [], base_url: [], max_tokens: 0, cwd: [], home: [], session_id: [], auto_approve: true, mode: jc::MODE_NORMAL, verbose: false };
     var cwd: u8[>..] = []; sys::getcwd(cwd);
     var dir: u8[>..] = []; dir.append(cwd); dir.append("/tests/tmp_tools");
-    var rm: u8[>..] = []; sys::run(str("rm -rf ", dir, " && mkdir -p ", dir), "", 5000, rm);
+    var rm:  u8[>..] = []; sys::run(str("rm -rf ", dir, " && mkdir -p ", dir), "", 5000, rm);
     cfg.cwd.append(dir);
 
     var schema: u8[>..] = []; tools::schema_json(schema);

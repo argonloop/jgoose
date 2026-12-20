@@ -15,19 +15,19 @@ fn parse(text: const u8[:], desc: u8[>..]&, body: u8[>..]&) {
     var rest = text[..];
     if starts_with(text, "---\n") || starts_with(text, "---\r\n") {
         let a = find(text, "\n") + 1;
-        let e = find(text[a - 1 ..], "\n---") - 1;   // from a - 1 so an empty frontmatter ("---\n---") also closes
+        let e = find(text[a - 1..], "\n---") - 1;    // from a - 1 so an empty frontmatter ("---\n---") also closes
         if e >= -1 {
-            each_split(text[a .. a + max(e, 0)], '\n') {
+            each_split(text[a..a + max(e, 0)], '\n') {
                 let k, v, has = split_once(it, ':');
                 if has && trim(k) == "description" && desc.len == 0 {
                     var d = trim(v);
-                    if d.len >= 2 && (d[0] == '"' || d[0] == '\'') && d[d.len - 1] == d[0] { d = d[1 .. d.len - 1]; }
+                    if d.len >= 2 && (d[0] == '"' || d[0] == '\'') && d[d.len - 1] == d[0] { d = d[1..d.len - 1]; }
                     desc.append(d);
                 }
             };
             var s = a + e + 4;
             while s < text.len && text[s] != '\n' { s++; }
-            rest = text[min(s + 1, text.len) ..];
+            rest = text[min(s + 1, text.len)..];
         }
     }
     body.append(trim(rest));
@@ -47,13 +47,13 @@ fn valid(n: const u8[:]) -> bool {
 // Appends "name\tdescription\n" for every custom command (first definition wins).
 fn list(cfg: const jc::Config&, out: u8[>..]&) {
     var seen: u8[>..] = []; seen.push('\n');
-    var ds: u8[>..] = []; dirs(cfg, ds);
+    var ds:   u8[>..] = []; dirs(cfg, ds);
     each_split(ds, '\n') { guard it.len > 0; let d = it;
         var names: u8[>..] = [];
         guard ::list_dir(d, names);
         each_split(names, '\n') {
             guard it.len > 3 && ends_with(it, ".md");
-            let n = it[.. it.len - 3];
+            let n = it[..it.len - 3];
             guard valid(n) && find(seen, str("\n", n, "\n")) < 0;
             seen.append(n); seen.push('\n');
             var text: u8[>..] = []; ::read_file(str(d, "/", it), text);
@@ -118,7 +118,7 @@ fn export_md(cfg: const jc::Config&, history: const jc::Msg[:], out: u8[>..]&) {
             if b.kind == jc::TEXT && b.text.len > 0 { out.append(trim_end(b.text)); out.append("\n\n"); }
             else if b.kind == jc::IMAGE { out.append(str("*[image: ", b.id, "]*\n\n")); }
             else if b.kind == jc::TOOL_USE {
-                var s: u8[>..] = []; ui::summarize(s, b.text);
+                var s:   u8[>..] = []; ui::summarize(s, b.text);
                 var res: u8[>..] = []; var err = false; var got = false;
                 for m2 in history { for r in m2.blocks { if !got && r.kind == jc::TOOL_RESULT && r.id == b.id { res.append(r.text); err = r.is_error; got = true; } } }
                 out.append(str("<details>\n<summary>", if err { "✗ " } else { "" }, b.name, ": ", s, "</summary>\n\n**Input**\n\n"));

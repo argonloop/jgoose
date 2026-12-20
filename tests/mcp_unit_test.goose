@@ -61,12 +61,12 @@ fn main() {
     check(mcp::mtools[1].full == "mcp__loc__no_desc" && mcp::mtools[1].tool == "no.desc", "sanitized name keeps original tool", mcp::mtools[1].tool);
     var sch: u8[>..] = []; mcp::schema_json(sch);
     check(sch == ",{\"name\":\"mcp__loc__echo\",\"description\":\"Echo\",\"input_schema\":{\"type\":\"object\"}},{\"name\":\"mcp__loc__no_desc\",\"description\":\"MCP tool no.desc (server loc)\",\"input_schema\":{\"type\":\"object\",\"properties\":{}}}", "schema entries", sch);
-    var lt: u8[>..] = []; lt.append("{\"tools\":[{\"name\":\""); for i in 0 .. 70 { lt.push('x'); } lt.append("\"},{\"name\":\""); for i in 0 .. 71 { lt.push('x'); } lt.append("\"}]}");
+    var lt: u8[>..] = []; lt.append("{\"tools\":[{\"name\":\""); for i in 0..70 { lt.push('x'); } lt.append("\"},{\"name\":\""); for i in 0..71 { lt.push('x'); } lt.append("\"}]}");
     mcp::add_tools(1, lt);
     check(mcp::mtools.len == 3 && mcp::mtools[2].full.len == 64, "long names truncated to 64, truncation collision skipped", str(mcp::mtools.len));
     check(mcp::servers[1].ntools == 3, "ntools counts registered tools", str(mcp::servers[1].ntools));
     var schema_all: u8[>..] = []; mcp::schema_json(schema_all);
-    var arr: u8[>..] = []; arr.push('['); arr.append(schema_all[1..]); arr.push(']');
+    var arr:        u8[>..] = []; arr.push('['); arr.append(schema_all[1..]); arr.push(']');
     var r = json::reader(arr); var n = 0;
     json::each_element(r) { json::skip(r); n++; };
     check(json::finish(r) && n == 3, "schema stays valid JSON", schema_all);

@@ -11,14 +11,14 @@ import src.tui_files;
 
 // Transcript segment kinds.
 let K_USER: u8 = 1; let K_TEXT: u8 = 2; let K_THINK: u8 = 3;
-let K_RUN: u8 = 4; let K_OK: u8 = 5; let K_FAIL: u8 = 6; let K_PREV: u8 = 7;
+let K_RUN:  u8 = 4; let K_OK: u8 = 5; let K_FAIL: u8 = 6; let K_PREV: u8 = 7;
 let K_INFO: u8 = 8; let K_ERR: u8 = 9; let K_BANNER: u8 = 10;
 
 // Keys above the byte range.
-let KEY_NONE: i32 = -1; let KEY_EOF: i32 = -2;
-let KEY_UP: i32 = 1000; let KEY_DOWN: i32 = 1001; let KEY_LEFT: i32 = 1002; let KEY_RIGHT: i32 = 1003;
-let KEY_HOME: i32 = 1004; let KEY_END: i32 = 1005; let KEY_DEL: i32 = 1006;
-let KEY_PGUP: i32 = 1007; let KEY_PGDN: i32 = 1008; let KEY_ESC: i32 = 1009; let KEY_ALT_ENTER: i32 = 1010;
+let KEY_NONE:      i32 = -1; let KEY_EOF: i32 = -2;
+let KEY_UP:        i32 = 1000; let KEY_DOWN: i32 = 1001; let KEY_LEFT: i32 = 1002; let KEY_RIGHT: i32 = 1003;
+let KEY_HOME:      i32 = 1004; let KEY_END: i32 = 1005; let KEY_DEL: i32 = 1006;
+let KEY_PGUP:      i32 = 1007; let KEY_PGDN: i32 = 1008; let KEY_ESC: i32 = 1009; let KEY_ALT_ENTER: i32 = 1010;
 let KEY_SHIFT_TAB: i32 = 1011; let KEY_PASTED: i32 = 1012;
 
 let RESET = "\x1b[0m";
@@ -26,49 +26,49 @@ let PLACEHOLDER = "Ask jgoose anything · / commands · @ files · ! shell · # 
 let VERBS = ["Thinking", "Honking", "Waddling", "Preening", "Pondering", "Flapping", "Foraging", "Migrating",
              "Gliding", "Paddling", "Noodling", "Hatching"];
 
-var active: bool = false;
-var busy: bool = false;
-var pasting: bool = false;
+var active:     bool = false;
+var busy:       bool = false;
+var pasting:    bool = false;
 var full_clear: bool = true;
-var tr: u8[>..];          // segments: 0x01, kind, text...
-var last_kind: u8 = 0;
-var scroll: i64 = 0;      // visual lines scrolled up from the bottom
-var inp: u8[>..];         // composer text
-var cur: i64 = 0;         // byte cursor in inp
-var hdr: u8[>..];         // header text (kept for callers; the banner replaces the old bar)
-var cmds: u8[>..];        // "name\tdesc\n" lines for autocomplete
-var pop_sel: i64 = 0;
-var last_draw: f64 = 0.0;
-var spin: i64 = 0;
-var note: u8[>..];        // one-shot hint override
-var vl: u8[>..];          // rendered visual lines
-var vo: i64[>..];         // start offset of each visual line in vl
+var tr:         u8[>..];  // segments: 0x01, kind, text...
+var last_kind:  u8  = 0;
+var scroll:     i64 = 0;  // visual lines scrolled up from the bottom
+var inp:        u8[>..];  // composer text
+var cur:        i64 = 0;  // byte cursor in inp
+var hdr:        u8[>..];  // header text (kept for callers; the banner replaces the old bar)
+var cmds:       u8[>..];  // "name\tdesc\n" lines for autocomplete
+var pop_sel:    i64 = 0;
+var last_draw:  f64 = 0.0;
+var spin:       i64 = 0;
+var note:       u8[>..];  // one-shot hint override
+var vl:         u8[>..];  // rendered visual lines
+var vo:         i64[>..]; // start offset of each visual line in vl
 
 // status shown in the footer / spinner
-var mode: u8 = 0;         // jc::MODE_* mirror (0 normal, 1 accept edits, 2 plan)
+var mode:       u8  = 0;  // jc::MODE_* mirror (0 normal, 1 accept edits, 2 plan)
 var ctx_tokens: i64 = 0;  // estimated context size
-var tok_in: i64 = 0;      // usage at turn start
-var tok_out: i64 = 0;     // session output tokens at turn start
+var tok_in:     i64 = 0;  // usage at turn start
+var tok_out:    i64 = 0;  // session output tokens at turn start
 var live = jc::Usage { 0, 0 };   // usage the running turn updates (spinner + footer read it)
-var ctx_win: i64 = 0;     // model context window (pricing), 0 unknown
-var turn_t0: f64 = 0.0;
+var ctx_win:      i64 = 0; // model context window (pricing), 0 unknown
+var turn_t0:      f64 = 0.0;
 var stream_bytes: i64 = 0;
-var todo: u8[>..];        // tools::list_todos output, shown as a pinned strip
-var files_root: u8[>..];  // cwd for @file completion
+var todo:         u8[>..]; // tools::list_todos output, shown as a pinned strip
+var files_root:   u8[>..]; // cwd for @file completion
 
 // bracketed paste
 var paste_at: i64 = 0;
-var pastes: u8[>..];      // collapsed pastes, each followed by 0x00
-var npastes: i64 = 0;
+var pastes:   u8[>..];    // collapsed pastes, each followed by 0x00
+var npastes:  i64 = 0;
 
 // modal picker (ui::choose, /resume, Ctrl+R)
-var pk_on: bool = false;
-var pk_title: u8[>..];
-var pk_items: u8[>..];
-var pk_sep: u8 = '\n';
+var pk_on:     bool = false;
+var pk_title:  u8[>..];
+var pk_items:  u8[>..];
+var pk_sep:    u8   = '\n';
 var pk_filter: bool = false;
-var pk_q: u8[>..];
-var pk_sel: i64 = 0;
+var pk_q:      u8[>..];
+var pk_sel:    i64 = 0;
 
 fn is_cont(c: u8) -> bool { return (c & 0xC0) == 0x80; }
 // Display columns (CJK/emoji 2, combining 0), skipping ANSI escapes.
@@ -235,12 +235,12 @@ fn render_seg(kind: u8, text: const u8[:], width: i64) {
 // Only the last (possibly streaming) segment is re-rendered; width/label changes, clears and
 // finish_tool force a full relayout. Nothing changed means no work at all.
 var lc_dirty: bool = true;
-var lc_w: i64 = -1;
-var lc_trlen: i64 = -1;
-var lc_at: i64 = 0;        // tr offset of the last segment
-var lc_vl: i64 = 0;        // vl/vo sizes before the last segment
-var lc_vo: i64 = 0;
-var lc_prev: u8 = 0;       // prev kind before the last segment
+var lc_w:     i64  = -1;
+var lc_trlen: i64  = -1;
+var lc_at:    i64  = 0;    // tr offset of the last segment
+var lc_vl:    i64  = 0;    // vl/vo sizes before the last segment
+var lc_vo:    i64  = 0;
+var lc_prev:  u8   = 0;    // prev kind before the last segment
 var lc_label: u8[>..];
 fn layout(width: i64) {
     if lc_label[..] != model_label[..] { lc_dirty = true; lc_label.clear(); lc_label.append(model_label); }

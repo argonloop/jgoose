@@ -14,9 +14,9 @@ fn check(name: const u8[:], ok: bool, got: const u8[:]) {
     if ok { print("ok   ", name); } else { print("FAIL ", name, ": ", got); fails++; }
 }
 fn main() {
-    var cwd: u8[>..] = []; sys::getcwd(cwd);
-    var dir: u8[>..] = []; dir.append("/tmp/jgoose-mcp-test"); ::make_dir(dir);
-    var jd: u8[>..] = []; jd.append(dir); jd.append("/.jgoose"); ::make_dir(jd);
+    var cwd:  u8[>..] = []; sys::getcwd(cwd);
+    var dir:  u8[>..] = []; dir.append("/tmp/jgoose-mcp-test"); ::make_dir(dir);
+    var jd:   u8[>..] = []; jd.append(dir); jd.append("/.jgoose"); ::make_dir(jd);
     var conf: u8[>..] = [];
     conf.append("{\"mcpServers\":{\"fx\":{\"command\":\"python3\",\"args\":[\"");
     conf.append(cwd); conf.append("/tests/fixtures/mcp_server.py\"],\"env\":{\"FOO\":\"it's\"}},");

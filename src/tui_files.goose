@@ -5,7 +5,7 @@ import os;
 
 let MAX_FILES: i64 = 5000;
 
-var files: u8[>..];       // relative paths, each followed by '\n'
+var files:       u8[>..]; // relative paths, each followed by '\n'
 var loaded_root: u8[>..];
 
 fn skip_dir(n: const u8[:]) -> bool {

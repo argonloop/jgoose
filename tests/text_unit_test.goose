@@ -49,8 +49,8 @@ fn main() {
     { var o: u8[>..] = []; md::wrap("ab", 5, "", "", true, true, o); check(strip(o)[..] == "ab   \n", "wrap fill pads"); }
     { var o: u8[>..] = []; md::wrap("abcdefghij", 4, "", "", false, false, o); check(strip(o)[..] == "abcd\nefgh\nij\n", "wrap long word breaks"); }
     { var o: u8[>..] = []; md::wrap("\x1b[1maa bb\x1b[22m", 3, "", "", false, false, o);
-      var l2: u8[>..] = []; var k = 0; each_split(o, '\n') { if k == 1 { l2.append(it); } k++; };
-      check(starts_with(l2, "\x1b[1m"), "wrap re-applies active style"); }
+        var l2: u8[>..] = []; var k = 0; each_split(o, '\n') { if k == 1 { l2.append(it); } k++; };
+        check(starts_with(l2, "\x1b[1m"), "wrap re-applies active style"); }
     { var o: u8[>..] = []; md::wrap("", 5, "", "", false, false, o); check(strip(o)[..] == "\n", "wrap empty"); }
     // ---- md::inline ----
     { var o: u8[>..] = []; md::inline("**b**", "", o); check(o[..] == "\x1b[1mb\x1b[22m", "inline bold"); }
@@ -77,8 +77,8 @@ fn main() {
     check(md::is_table_sep("|---|:-:|") && !md::is_table_sep("| a |") && !md::is_table_sep("|||"), "is_table_sep");
     { var c: const u8[:][>..] = []; md::table_cells("| a | b c |", c); check(c.len == 2 && c[0] == "a" && c[1] == "b c", "table_cells"); }
     { var o: u8[>..] = []; md::render_table(["| a | bb |", "|---|---|", "| ccc | d |"], 40, o);
-      let s = strip(o);
-      check(nlines(s) == 3 && starts_with(s, "a   │ bb\n") && find(s, "ccc │ d") >= 0, "render_table layout"); }
+        let s = strip(o);
+        check(nlines(s) == 3 && starts_with(s, "a   │ bb\n") && find(s, "ccc │ d") >= 0, "render_table layout"); }
     { var o: u8[>..] = []; md::render_table(["| aaaaaaaaaa | bbbbbbbbbb |", "|-|-|"], 12, o); check(maxw(o) <= 12, "render_table fits width"); }
     // ---- md::render ----
     { var o: u8[>..] = []; md::render("# Hi", 20, o); check(strip(o)[..] == "Hi\n", "render heading"); }
@@ -89,8 +89,8 @@ fn main() {
     { var o: u8[>..] = []; md::render("> q", 20, o); check(strip(o)[..] == "▌ q\n", "render quote"); }
     { var o: u8[>..] = []; md::render("---", 10, o); check(strip(o)[..] == "──────────\n", "render hr"); }
     { var o: u8[>..] = []; md::render("```py\nx = 1\n```\nafter", 20, o);
-      let s = strip(o);
-      check(nlines(s) == 4 && find(s, "py") >= 0 && find(s, "│ x = 1") >= 0 && find(s, "after") >= 0 && maxw(o) <= 20, "render code block"); }
+        let s = strip(o);
+        check(nlines(s) == 4 && find(s, "py") >= 0 && find(s, "│ x = 1") >= 0 && find(s, "after") >= 0 && maxw(o) <= 20, "render code block"); }
     { var o: u8[>..] = []; md::render("```\nopen", 20, o); check(find(strip(o), "╰") >= 0, "render unclosed fence closes box"); }
     { var o: u8[>..] = []; md::render("~~~~\n```\n~~~~", 20, o); check(find(strip(o), "│ ```") >= 0, "render fence char must match"); }
     { var o: u8[>..] = []; md::render("ab\xe6\x97", 20, o); check(strip(o)[..] == "ab\n", "render drops cut UTF-8 tail"); }
@@ -107,20 +107,20 @@ fn main() {
     check(hl::is_ident('a') && hl::is_ident('_') && hl::is_ident(0xC3) && !hl::is_ident('('), "is_ident");
     { var st = hl::State { .. }; var o: u8[>..] = []; hl::line("x = 1", "", st, o); check(o[..] == "x = 1", "hl none passthrough"); }
     { var st = hl::State { .. }; var o: u8[>..] = []; hl::line("def f(): # c", "py", st, o);
-      check(strip(o)[..] == "def f(): # c" && starts_with(o, str(hl::KW, "def")) && find(o, str(hl::FN, "f")) >= 0 && find(o, str(hl::COM, "# c")) >= 0, "hl py kw/fn/comment"); }
+        check(strip(o)[..] == "def f(): # c" && starts_with(o, str(hl::KW, "def")) && find(o, str(hl::FN, "f")) >= 0 && find(o, str(hl::COM, "# c")) >= 0, "hl py kw/fn/comment"); }
     { var st = hl::State { .. }; var o: u8[>..] = []; hl::line("let s = \"a\\\"b\"; 42", "rs", st, o);
-      check(find(o, str(hl::STR, "\"a\\\"b\"")) >= 0 && find(o, str(hl::NUM, "42")) >= 0, "hl string escape + number"); }
+        check(find(o, str(hl::STR, "\"a\\\"b\"")) >= 0 && find(o, str(hl::NUM, "42")) >= 0, "hl string escape + number"); }
     { var st = hl::State { .. }; var o: u8[>..] = []; hl::line("x1 = Foo", "py", st, o); check(find(o, hl::NUM) < 0 && find(o, str(hl::TYP, "Foo")) >= 0, "hl digit in ident, type"); }
     { var st = hl::State { .. }; var o: u8[>..] = []; hl::line("{\"k\": true}", "json", st, o);
-      check(find(o, str(hl::TYP, "\"k\"")) >= 0 && find(o, str(hl::KW, "true")) >= 0, "hl json key"); }
+        check(find(o, str(hl::TYP, "\"k\"")) >= 0 && find(o, str(hl::KW, "true")) >= 0, "hl json key"); }
     { var st = hl::State { .. };
-      var o: u8[>..] = []; hl::line("a /* b", "c", st, o); check(st.in_block, "hl block comment opens");
-      var o2: u8[>..] = []; hl::line("c */ int", "c", st, o2); check(!st.in_block && starts_with(o2, str(hl::COM, "c */")) && find(o2, str(hl::KW, "int")) >= 0, "hl block comment closes"); }
+        var o: u8[>..] = []; hl::line("a /* b", "c", st, o); check(st.in_block, "hl block comment opens");
+        var o2: u8[>..] = []; hl::line("c */ int", "c", st, o2); check(!st.in_block && starts_with(o2, str(hl::COM, "c */")) && find(o2, str(hl::KW, "int")) >= 0, "hl block comment closes"); }
     { var st = hl::State { .. };
-      var o: u8[>..] = []; hl::line("s = \"\"\"doc", "py", st, o); check(st.in_triple, "hl triple opens");
-      var o2: u8[>..] = []; hl::line("end\"\"\" x", "py", st, o2); check(!st.in_triple && starts_with(o2, str(hl::STR, "end\"\"\"")), "hl triple closes"); }
+        var o: u8[>..] = []; hl::line("s = \"\"\"doc", "py", st, o); check(st.in_triple, "hl triple opens");
+        var o2: u8[>..] = []; hl::line("end\"\"\" x", "py", st, o2); check(!st.in_triple && starts_with(o2, str(hl::STR, "end\"\"\"")), "hl triple closes"); }
     { var st = hl::State { .. }; var o: u8[>..] = []; hl::line("echo $HOME ${X}", "sh", st, o);
-      check(find(o, str(hl::TYP, "$HOME")) >= 0 && find(o, str(hl::TYP, "${X}")) >= 0, "hl sh vars"); }
+        check(find(o, str(hl::TYP, "$HOME")) >= 0 && find(o, str(hl::TYP, "${X}")) >= 0, "hl sh vars"); }
     { var st = hl::State { .. }; var o: u8[>..] = []; hl::line("'a'", "rs", st, o); check(find(o, hl::STR) < 0, "hl rust lifetime quote not string"); }
 
     // ---- diff ----
@@ -128,24 +128,24 @@ fn main() {
     { let l = diff::lines_of(""); check(l.len == 0, "lines_of empty"); }
     { let l = diff::lines_of("a\n\nb"); check(l.len == 3 && l[1] == "", "lines_of blank middle"); }
     { var ops: diff::Op[>..] = []; diff::script(["a", "b", "c"], ["a", "x", "c"], ops);
-      var k: u8[>..] = []; for o in ops { k.push(o.k); }
-      check(k[..] == "=-+=", "script replace middle"); }
+        var k: u8[>..] = []; for o in ops { k.push(o.k); }
+        check(k[..] == "=-+=", "script replace middle"); }
     { var ops: diff::Op[>..] = []; diff::script(["a", "b", "c", "d"], ["b", "d", "e"], ops);
-      var k: u8[>..] = []; for o in ops { k.push(o.k); }
-      var n_eq = 0; for o in ops { if o.k == '=' { n_eq++; } }
-      check(n_eq == 2 && ops.len == 5, "script LCS"); }
+        var k: u8[>..] = []; for o in ops { k.push(o.k); }
+        var n_eq = 0; for o in ops { if o.k == '=' { n_eq++; } }
+        check(n_eq == 2 && ops.len == 5, "script LCS"); }
     { var ops: diff::Op[>..] = []; diff::script([], ["a"], ops); check(ops.len == 1 && ops[0].k == '+' && ops[0].b == 0, "script insert into empty"); }
     { var o: u8[>..] = []; diff::unified("a\nb\nc\n", "a\nB\nc\n", 1, o); check(o[..] == "@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n", "unified replace"); }
     { var o: u8[>..] = []; diff::unified("a\nb\n", "a\nb\n", 3, o); check(o.len == 0, "unified identical empty"); }
     { var o: u8[>..] = []; diff::unified("", "x\n", 3, o); check(o[..] == "@@ -0,0 +1,1 @@\n+x\n", "unified new file"); }
     { var o: u8[>..] = []; diff::unified("a\nb\n", "a\n", 0, o); check(o[..] == "@@ -2,1 +1,0 @@\n-b\n", "unified delete ctx 0"); }
     { var o: u8[>..] = []; diff::unified("1\n2\n3\n4\n5\n6\n7\n8\n9\n", "x\n2\n3\n4\n5\n6\n7\n8\ny\n", 1, o);
-      check(count(o) { c => c == '@' } == 8, "unified two hunks"); }
+        check(count(o) { c => c == '@' } == 8, "unified two hunks"); }
     { var o: u8[>..] = []; diff::trunc_line("abcdef", 3, o); check(o[..] == "abc", "trunc_line"); }
     { var o: u8[>..] = []; diff::trunc_line("a\tb", 4, o); check(o[..] == "a", "trunc_line tab"); }
     { var o: u8[>..] = []; diff::trunc_line("日本語", 4, o); check(md::vis_width(o) <= 4, "trunc_line wide chars"); }
     { var o: u8[>..] = []; diff::colorize("+++ f\n@@ x\n+a\n-b\n c\n", 80, o);
-      check(o[..] == "\x1b[1m+++ f\x1b[0m\n\x1b[36m@@ x\x1b[0m\n\x1b[32m+a\x1b[0m\n\x1b[31m-b\x1b[0m\n c\n", "colorize"); }
+        check(o[..] == "\x1b[1m+++ f\x1b[0m\n\x1b[36m@@ x\x1b[0m\n\x1b[32m+a\x1b[0m\n\x1b[31m-b\x1b[0m\n c\n", "colorize"); }
 
     if fails == 0 { print("ALL PASS"); } else { print(fails, " FAILED"); exit(1); }
 }

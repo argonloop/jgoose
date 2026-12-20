@@ -11,23 +11,23 @@ import src.mcp_rpc;
 let TIMEOUT_S: f64 = 60.0;
 
 struct Server {
-    name: u8[..64],
-    h: i32,               // stdio process handle, -1 if none
-    http: bool,
-    ok: bool,
+    name:    u8[..64],
+    h:       i32,         // stdio process handle, -1 if none
+    http:    bool,
+    ok:      bool,
     next_id: i64,
-    ntools: i64,
-    url: u8[..2048],
+    ntools:  i64,
+    url:     u8[..2048],
     headers: u8[..8192],  // "K: v\n" lines (user headers)
-    sid: u8[..256],       // Mcp-Session-Id
-    err: u8[..1024],
-    cmd: u8[..8192],      // stdio command line (shell)
+    sid:     u8[..256],   // Mcp-Session-Id
+    err:     u8[..1024],
+    cmd:     u8[..8192],  // stdio command line (shell)
 }
 struct Tool { srv: i64, full: u8[..64], tool: u8[..256] }
 
-var servers: Server[>..<] = [];
-var mtools: Tool[>..<] = [];
-var schema_buf: u8[>..] = [];
+var servers:    Server[>..<] = [];
+var mtools:     Tool[>..<]   = [];
+var schema_buf: u8[>..]      = [];
 var started = false;
 
 fn new_server(name: const u8[:]) -> Server {
@@ -100,7 +100,7 @@ fn add_server(s: Server) {
 // Sends a JSON-RPC message. If id >= 0 waits for the matching response and appends it to resp.
 fn rpc(si: i64, method: const u8[:], params: const u8[:], notify: bool, resp: u8[>..]&, err: u8[>..]&) -> bool {
     var s = servers[si];
-    var id: i64 = -1;
+    var id:  i64     = -1;
     var msg: u8[>..] = [];
     msg.append("{\"jsonrpc\":\"2.0\",");
     if !notify { id = s.next_id; servers[si].next_id = id + 1; msg.append("\"id\":"); format(msg, id); msg.push(','); }
@@ -119,7 +119,7 @@ fn rpc(si: i64, method: const u8[:], params: const u8[:], notify: bool, resp: u8
             let nl = find(buf, "\n");
             if nl < 0 { break; }
             var line: u8[>..] = []; line.append(trim(buf[..nl]));
-            var rest: u8[>..] = []; rest.append(buf[nl + 1 ..]);
+            var rest: u8[>..] = []; rest.append(buf[nl + 1..]);
             buf.clear(); buf.append(rest);
             if line.len == 0 || line[0] != '{' { continue; }
             let mid = mcprpc::msg_id(line);
@@ -129,7 +129,7 @@ fn rpc(si: i64, method: const u8[:], params: const u8[:], notify: bool, resp: u8
                 if mid >= 0 || find(line, "\"id\"") >= 0 {
                     // server -> client request: answer ping, refuse the rest
                     var idraw: u8[>..] = []; mcprpc::raw_member(line, "id", idraw);
-                    var r: u8[>..] = []; r.append("{\"jsonrpc\":\"2.0\",\"id\":"); r.append(idraw);
+                    var r:     u8[>..] = []; r.append("{\"jsonrpc\":\"2.0\",\"id\":"); r.append(idraw);
                     if mraw == "\"ping\"" { r.append(",\"result\":{}}\n"); }
                     else { r.append(",\"error\":{\"code\":-32601,\"message\":\"method not supported\"}}\n"); }
                     sys::proc_write(s.h, r);
@@ -178,7 +178,7 @@ fn http_rpc(si: i64, msg: const u8[:], id: i64, resp: u8[>..]&, err: u8[>..]&) -
         let c = find(l, ":");
         if c > 0 {
             var k: u8[>..] = []; for ch in l[..c] { k.push(if ch >= 'A' && ch <= 'Z' { ch + 32 } else { ch }); }
-            let v = trim(l[c + 1 ..]);
+            let v = trim(l[c + 1..]);
             if k == "mcp-session-id" && v.len < 256 { servers[si].sid.clear(); servers[si].sid.append(v); }
             if k == "content-type" && find(v, "event-stream") >= 0 { ctype_sse = true; }
         }
@@ -288,14 +288,14 @@ fn add_tools(si: i64, result: const u8[:]) {
             var dup = false;
             for t0 in mtools { if t0.full == full { dup = true; } }
             if !dup {
-            var t = Tool { srv: si, full: [], tool: [] };
-            t.full.append(full); t.tool.append(name);
-            mtools.push(t);
-            servers[si].ntools = servers[si].ntools + 1;
-            schema_buf.append(",{\"name\":"); json::format_string(schema_buf, full);
-            schema_buf.append(",\"description\":");
-            if draw.len > 0 && draw[0] == '"' { schema_buf.append(draw); } else { json::format_string(schema_buf, str("MCP tool ", name, " (server ", servers[si].name, ")")); }
-            schema_buf.append(",\"input_schema\":"); schema_buf.append(sraw); schema_buf.push('}');
+                var t = Tool { srv: si, full: [], tool: [] };
+                t.full.append(full); t.tool.append(name);
+                mtools.push(t);
+                servers[si].ntools = servers[si].ntools + 1;
+                schema_buf.append(",{\"name\":"); json::format_string(schema_buf, full);
+                schema_buf.append(",\"description\":");
+                if draw.len > 0 && draw[0] == '"' { schema_buf.append(draw); } else { json::format_string(schema_buf, str("MCP tool ", name, " (server ", servers[si].name, ")")); }
+                schema_buf.append(",\"input_schema\":"); schema_buf.append(sraw); schema_buf.push('}');
             }
         }
     };
@@ -311,7 +311,7 @@ fn start(cfg: const jc::Config&) {
     var p2: u8[>..] = []; p2.append(cfg.cwd); p2.append("/.mcp.json");
     var p3: u8[>..] = []; p3.append(cfg.cwd); p3.append("/.jgoose/mcp.json");
     load_file(p1); load_file(p2); load_file(p3);
-    for i in 0 .. servers.len {
+    for i in 0..servers.len {
         connect(cfg, i);
         if !servers[i].ok { ui::error(str("mcp: server '", servers[i].name, "' failed: ", servers[i].err)); }
     }
@@ -324,7 +324,7 @@ fn owns(name: const u8[:]) -> bool { return starts_with(name, "mcp__"); }
 // Calls the tool; appends its text output. False on error.
 fn exec(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>..]&) -> bool {
     var ti: i64 = -1;
-    for i in 0 .. mtools.len { if mtools[i].full == name { ti = i; } }
+    for i in 0..mtools.len { if mtools[i].full == name { ti = i; } }
     if ti < 0 { out.append("unknown MCP tool: "); out.append(name); return false; }
     let si = mtools[ti].srv;
     if !servers[si].ok { out.append(str("MCP server '", servers[si].name, "' is not connected: ", servers[si].err)); return false; }
@@ -369,7 +369,7 @@ fn exec(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>
 // Human-readable server/tool status for /mcp.
 fn status(out: u8[>..]&) {
     if servers.len == 0 { out.append("no MCP servers configured"); return; }
-    for i in 0 .. servers.len {
+    for i in 0..servers.len {
         if i > 0 { out.push('\n'); }
         out.append(servers[i].name); out.append(if servers[i].http { " (http): " } else { " (stdio): " });
         if servers[i].ok {
@@ -382,7 +382,7 @@ fn status(out: u8[>..]&) {
 }
 // Stops all servers (at exit).
 fn stop() {
-    for i in 0 .. servers.len {
+    for i in 0..servers.len {
         if servers[i].h >= 0 { sys::proc_close_stdin(servers[i].h); sys::proc_kill(servers[i].h); sys::proc_close(servers[i].h); servers[i].h = -1; }
         servers[i].ok = false;
     }

@@ -121,7 +121,7 @@ fn main() {
     ::write_file(str(D, "/home/JGOOSE.md"), "global mem");
     var ps: u8[>..] = []; amem::paths(cfg, ps);
     check(ps == str(D, "/w/AGENTS.md\n", D, "/w/JGOOSE.md\n", D, "/home/JGOOSE.md\n"), str("paths order: ", ps));
-    var big: u8[>..] = []; for i in 0 .. 25000 { big.push('z'); }
+    var big: u8[>..] = []; for i in 0..25000 { big.push('z'); }
     ::write_file(str(D, "/w/CLAUDE.md"), big);
     var ld: u8[>..] = []; amem::load(cfg, ld);
     check(starts_with(ld, str("\n\n# Instructions from ", D, "/w/AGENTS.md\n\nagents rules\n\n# Instructions from ", D, "/w/CLAUDE.md\n\n")), "load headers + trim_end");
@@ -159,7 +159,7 @@ fn main() {
     var cwd0: u8[>..] = []; sys::getcwd(cwd0);
     let srv = sys::proc_open(str("exec python3 ", cwd0, "/tests/fixtures/fake_anthropic_summary.py 18791 ", log), "", 0);
     ::sleep_ms(800);
-    var e: u8[>..] = [];
+    var e:     u8[>..]      = [];
     var empty: jc::Msg[>..] = [];
     check(!agent::compact(cfg, empty, us, e) && e == "nothing to compact", "compact empty");
     agent::window_override = 100000;
@@ -304,7 +304,7 @@ fn main() {
     var pd: u8[..200000] = [];
     subagent::put(pd, "abc");
     check(pd == "abc", "put appends");
-    var sj: u8[>..] = []; subagent::schema_json(sj);
+    var sj:   u8[>..]         = []; subagent::schema_json(sj);
     var sdoc: json::Node[>..] = []; var sdec: u8[>..] = [];
     let sroot, _se = json::parse(sj[1..], sdoc, sdec);
     let sname, _hn = json::as_string(json::member(sroot, "name"));
@@ -317,7 +317,7 @@ fn main() {
     check(!subagent::exec(cfg, "{\"tasks\":[1,2,3,4,5,6,7]}", so) && find(so, "1-6") >= 0, "exec too many tasks");
     so.clear();
     check(!subagent::exec(cfg, "{\"tasks\":[{\"description\":\"d\"}]}", so) && so == "every task needs a 'prompt'", "exec task without prompt");
-    var longm: u8[>..] = []; for i in 0 .. 150 { longm.push('m'); }
+    var longm: u8[>..] = []; for i in 0..150 { longm.push('m'); }
     so.clear();
     check(!subagent::exec(cfg, str("{\"tasks\":[{\"prompt\":\"p\"}],\"model\":\"", longm, "\"}"), so) && so == "model id too long", "exec long model");
     let stub = str(D, "/stub.sh");

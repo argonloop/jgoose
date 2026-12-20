@@ -23,7 +23,7 @@ fn blk(kind: u8, id: const u8[:], name: const u8[:], text: const u8[:], is_error
 
 // Runs a sequence of SSE data payloads through sse_dispatch and flush; summarizes blocks.
 fn run_events(anthropic: bool, events: const u8[:][:], summary: u8[>..]&, p: provider::Parser&, perr: u8[>..]&) {
-    var id: u8[>..] = []; var name: u8[>..] = []; var text: u8[>..] = [];
+    var id:     u8[>..]        = []; var name: u8[>..] = []; var text: u8[>..] = [];
     var blocks: jc::Block[>..] = [];
     for e in events { provider::sse_dispatch(anthropic, e, p, id, name, text, blocks, perr); }
     provider::flush(p, id, name, text, blocks);
@@ -34,7 +34,7 @@ fn newp() -> provider::Parser { return provider::Parser { kind: -1, index: -1, i
 fn main() {
     // ---- anthropic_body ----
     {
-        var h: jc::Msg[>..] = [];
+        var h:  jc::Msg[>..]   = [];
         var b1: jc::Block[>..] = [];
         b1.push(blk(jc::TEXT, "", "", "hi", false));
         b1.push(blk(jc::IMAGE, "p.png", "image/png", "QUJD", false));
@@ -78,7 +78,7 @@ fn main() {
     }
     // ---- openai_body ----
     {
-        var h: jc::Msg[>..] = [];
+        var h:  jc::Msg[>..]   = [];
         var b1: jc::Block[>..] = [];
         b1.push(blk(jc::TEXT, "", "", "hi", false));
         h.push(jc::Msg { role: jc::USER, blocks: copy(b1) });

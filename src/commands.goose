@@ -21,13 +21,12 @@ import src.mcp;
 import src.hooks;
 
 // What the caller (TUI or plain REPL) does after dispatch.
-let NONE: i32 = 0;         // handled; output already shown via ui::info / ui::error
-let QUIT: i32 = 1;         // exit jgoose
-let SEND: i32 = 2;         // send `prompt` to the agent as a user message (e.g. /commit, /plan)
-let CLEAR_VIEW: i32 = 3;   // /cls: clear the rendered transcript only
+let NONE:        i32 = 0;  // handled; output already shown via ui::info / ui::error
+let QUIT:        i32 = 1;  // exit jgoose
+let SEND:        i32 = 2;  // send `prompt` to the agent as a user message (e.g. /commit, /plan)
+let CLEAR_VIEW:  i32 = 3;  // /cls: clear the rendered transcript only
 let RELOAD_VIEW: i32 = 4;  // history replaced (/clear, /resume, /rewind): re-render transcript from history
-let SIDE: i32 = 5;         // /btw: ask `prompt` without keeping it in history
-
+let SIDE:        i32 = 5;  // /btw: ask `prompt` without keeping it in history
 
 // Messages removed by the last /rewind, restored by /rewind undo.
 var rewound: jc::Msg[>..] = [];
@@ -154,7 +153,7 @@ fn bookmarks_path(cfg: const jc::Config&, out: u8[>..]&) { out.append(cfg.home);
 struct Bm { id: u8[..64], saved: bool, label: u8[..256], name: u8[..256] }
 
 fn load_bookmarks(cfg: const jc::Config&, bms: Bm[>..]&) {
-    var p: u8[>..] = []; bookmarks_path(cfg, p);
+    var p:    u8[>..] = []; bookmarks_path(cfg, p);
     var text: u8[>..] = [];
     guard ::read_file(p, text) else { return; }
     var r = json::reader(text);
@@ -352,7 +351,7 @@ fn rewind(history: jc::Msg[>..]&, arg: const u8[:]) -> i32 {
     if arg == "undo" {
         guard rewound.len > 0 else { ui::error("nothing to undo"); return NONE; }
         var merged: jc::Msg[>..] = [];
-        var i: i64 = 0;
+        var i:      i64          = 0;
         for m in history { if i == rewound_at { for r in rewound { merged.push(copy(r)); } } merged.push(copy(m)); i++; }
         if i <= rewound_at { for r in rewound { merged.push(copy(r)); } }
         history.clear(); for m in merged { history.push(copy(m)); }
@@ -414,14 +413,14 @@ fn compact(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) ->
 fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: const u8[:], prompt: u8[>..]&) -> i32 {
     let t = trim(line);
     let head, rest0, _sp = split_once(t, ' ');
-    let cmd = if head.len > 0 && head[0] == '/' { head[1 .. head.len] } else { head };
+    let cmd = if head.len > 0 && head[0] == '/' { head[1..head.len] } else { head };
     let arg = trim(rest0);
 
     if cmd == "quit" || cmd == "exit" || cmd == "q" { return QUIT; }
     if cmd == "help" || cmd == "?" {
         var out: u8[>..] = [];
         if arg.len > 0 {
-            let a = if arg[0] == '/' { arg[1 .. arg.len] } else { arg };
+            let a = if arg[0] == '/' { arg[1..arg.len] } else { arg };
             var cd: u8[>..] = []; var cb: u8[>..] = [];
             if !is_builtin(a) && cmdx::find_cmd(cfg, a, cd, cb) { ui::info(str("/", a, " (custom)\n", cd, "\n\n", cb)); return NONE; }
             guard long_help(a, out) else { ui::error(str("unknown command: /", a)); return NONE; }
@@ -431,7 +430,7 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
     if cmd == "version" { ui::info(str("jgoose ", jc::VERSION, "")); return NONE; }
     if cmd == "id" { ui::info(str("session: ", cfg.session_id, "\nversion: jgoose ", jc::VERSION)); return NONE; }
     if cmd == "info" {
-        var bms: Bm[>..] = []; load_bookmarks(cfg, bms);
+        var bms:  Bm[>..] = []; load_bookmarks(cfg, bms);
         var name: u8[>..] = [];
         for b in bms { if b.id == cfg.session_id && b.name.len > 0 { name.append(str(" \"", b.name, "\"")); } }
         var sp: u8[>..] = []; session::path_of(cfg, cfg.session_id, sp);
@@ -544,8 +543,8 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
     }
     if cmd == "init" { cmdp::init(prompt); return SEND; }
     if cmd == "memory" {
-        var ps: u8[>..] = []; amem::paths(cfg, ps);
-        var g: u8[>..] = []; amem::global_path(cfg, g);
+        var ps:  u8[>..] = []; amem::paths(cfg, ps);
+        var g:   u8[>..] = []; amem::global_path(cfg, g);
         var out: u8[>..] = [];
         if ps.len == 0 { out.append("no instruction files loaded\n"); }
         else { out.append("instruction files in the system prompt:\n"); each_split(ps, '\n') { if it.len > 0 {

@@ -59,7 +59,7 @@ fn main() {
 
     // ---- truncate ----
     var t: u8[>..] = []; t.append("hdr");
-    for i in 0 .. 30010 { t.push('x'); }
+    for i in 0..30010 { t.push('x'); }
     tools::truncate(t, 3);
     check(t.len == 3 + 30000 + 23 && ends_with(t, "\n... (output truncated)"), "truncate over limit");
     var t2: u8[>..] = []; t2.append("short"); tools::truncate(t2, 0);

@@ -90,7 +90,7 @@ fn main() {
         eq(p, str(DIR, "/models_cache.json"), "cache_path with home");
         let c2 = mkcfg("openai", "m", "");
         var p2: u8[>..] = []; pricing::cache_path(c2, p2);
-        var h: u8[>..] = []; ::env("HOME", h);
+        var h:  u8[>..] = []; ::env("HOME", h);
         eq(p2, str(h, "/.jgoose/models_cache.json"), "cache_path default");
         // fresh fixture cache: no network needed
         var fx: u8[>..] = [];

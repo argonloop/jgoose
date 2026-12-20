@@ -35,7 +35,7 @@ fn append_block(tr: u8[>..]&, role: u8, b: const jc::Block&, cap: i64) {
     else if b.kind == jc::TOOL_USE { tr.append(str("TOOL CALL ", b.name, ": ")); }
     else if b.kind == jc::TOOL_RESULT { tr.append(if b.is_error { "TOOL ERROR: " } else { "TOOL RESULT: " }); }
     else { return; }
-    if b.text.len > cap { tr.append(b.text[0 .. cap]); tr.append(" ...(truncated)"); } else { tr.append(b.text); }
+    if b.text.len > cap { tr.append(b.text[0..cap]); tr.append(" ...(truncated)"); } else { tr.append(b.text); }
     tr.append("\n\n");
 }
 
@@ -53,7 +53,7 @@ fn compact(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, er
     let budget = transcript_budget(cfg);
     // Find the start of the last user turn (a user message with text) and the size of the tail from there.
     var last_turn: i64 = -1;
-    var idx: i64 = 0;
+    var idx:       i64 = 0;
     for m in history {
         var has_text = false;
         for b in m.blocks { if b.kind == jc::TEXT { has_text = true; } }
@@ -76,7 +76,7 @@ fn compact(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, er
     tr.append("Summarize this conversation:\n\n");
     if body.len > budget {
         tr.append("...(earlier conversation omitted)\n\n");
-        tr.append(body[body.len - budget ..]);
+        tr.append(body[body.len - budget..]);
     } else { tr.append(body); }
     var sys_p: u8[>..] = [];
     sys_p.append("You summarize a coding-agent conversation so it can continue with a much smaller context. ");

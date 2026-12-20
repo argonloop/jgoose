@@ -21,7 +21,7 @@ let GREEN = "\x1b[32m"; let BOLD = "\x1b[1m"; let ITAL = "\x1b[2;3m";
 fn oneline(out: u8[>..]&, s: const u8[:], n: i64) {
     var e = min(n, s.len);
     while e > 0 && e < s.len && (s[e] & 0xC0) == 0x80 { e--; }   // do not split a UTF-8 sequence
-    for c in s[0 .. e] { out.push(if c == '\n' || c == '\r' || c == '\t' { ' ' } else { c }); }
+    for c in s[0..e] { out.push(if c == '\n' || c == '\r' || c == '\t' { ' ' } else { c }); }
     if s.len > n { out.append("..."); }
 }
 

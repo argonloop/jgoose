@@ -29,10 +29,10 @@ fn trust_line(cfg: const jc::Config&, text: const u8[:], out: u8[>..]&) {
 
 // True if the project hooks file exists and its exact content was trusted for this directory.
 fn project_trusted(cfg: const jc::Config&) -> bool {
-    var pf: u8[>..] = []; project_file(cfg, pf);
+    var pf:   u8[>..] = []; project_file(cfg, pf);
     var text: u8[>..] = [];
     guard ::read_file(pf, text) else { return false; }
-    var want: u8[>..] = []; trust_line(cfg, text, want);
+    var want:  u8[>..] = []; trust_line(cfg, text, want);
     var store: u8[>..] = []; ::read_file(str(cfg.home, "/trusted_hooks"), store);
     var ok = false;
     each_split(store, '\n') { if it == want { ok = true; } };
@@ -48,7 +48,7 @@ fn untrusted_notice(cfg: const jc::Config&, out: u8[>..]&) {
 
 // Trusts the current content of ./.jgoose/hooks.json for this directory (for `/hooks trust`). Appends a message.
 fn trust_project(cfg: const jc::Config&, out: u8[>..]&) -> bool {
-    var pf: u8[>..] = []; project_file(cfg, pf);
+    var pf:   u8[>..] = []; project_file(cfg, pf);
     var text: u8[>..] = [];
     if !::read_file(pf, text) { out.append(str("no project hooks file at ", pf)); return false; }
     if project_trusted(cfg) { out.append(str("already trusted: ", pf)); return true; }
@@ -155,7 +155,7 @@ fn pre_tool(cfg: const jc::Config&, tool: const u8[:], input: const u8[:], reaso
 // Runs PostToolUse hooks matching `tool`; may append hook output to `output`.
 fn post_tool(cfg: const jc::Config&, tool: const u8[:], input: const u8[:], output: u8[>..]&, ok: bool) {
     guard !plan_blocked(cfg, tool) else { return; }
-    var p: u8[>..] = []; payload("PostToolUse", tool, input, output, true, p);
+    var p:     u8[>..] = []; payload("PostToolUse", tool, input, output, true, p);
     var extra: u8[>..] = [];
     each_command(cfg, "PostToolUse", tool) { c =>
         var o: u8[>..] = [];

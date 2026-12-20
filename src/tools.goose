@@ -16,8 +16,8 @@ import src.tools_path;
 let MAX_OUT: i64 = 30000;
 
 struct Todo { id: i64, status: u8[..16], content: u8[..1024] }
-var todos: Todo[>..<] = [];
-var todo_next: i64 = 1;
+var todos:     Todo[>..<] = [];
+var todo_next: i64        = 1;
 
 fn tool(out: u8[>..]&, first: bool, name: const u8[:], desc: const u8[:], schema: const u8[:]) {
     if !first { out.push(','); }
@@ -71,7 +71,7 @@ fn prepare_write(cfg: const jc::Config&, path: const u8[:], out: u8[>..]&, warn:
 fn save(path: const u8[:], data: const u8[:]) -> bool { return ::write_file_atomic(path, data); }
 
 fn make_parents(path: const u8[:]) {
-    for i in 1 .. path.len {
+    for i in 1..path.len {
         if path[i] == '/' { ::make_dir(path[..i]); }
     }
 }
@@ -103,10 +103,10 @@ recursive fn glob_match(p: const u8[:], s: const u8[:]) -> bool {
                 // "**/" also matches zero directories
                 if glob_match(rest[1..], s) { return true; }
             }
-            for i in 0 .. s.len + 1 { if glob_match(rest, s[i..]) { return true; } }
+            for i in 0..s.len + 1 { if glob_match(rest, s[i..]) { return true; } }
             return false;
         }
-        for i in 0 .. s.len + 1 {
+        for i in 0..s.len + 1 {
             if glob_match(p[1..], s[i..]) { return true; }
             if i < s.len && s[i] == '/' { return false; }
         }
@@ -120,7 +120,7 @@ recursive fn glob_match(p: const u8[:], s: const u8[:]) -> bool {
 fn basename(s: const u8[:]) -> const u8[:] {
     let k = rfind(s, "/");
     if k < 0 { return s; }
-    return s[k + 1 ..];
+    return s[k + 1..];
 }
 
 fn skip_dir(name: const u8[:]) -> bool { return name == ".git" || name == "target" || name == "node_modules"; }
@@ -128,7 +128,7 @@ fn skip_dir(name: const u8[:]) -> bool { return name == ".git" || name == "targe
 // Calls F(full_path, rel_path) for every file under root (iterative walk).
 fn walk_files<F>(root: const u8[:]) {
     var stack: u8[..1024][>..<] = [];
-    var s0: u8[..1024] = []; s0.append(""); stack.push(s0);
+    var s0:    u8[..1024]       = []; s0.append(""); stack.push(s0);
     while stack.len > 0 {
         let rel = stack.pop();
         var dir: u8[>..] = []; dir.append(root);
@@ -138,8 +138,8 @@ fn walk_files<F>(root: const u8[:]) {
         var subs: u8[..1024][>..] = [];
         each_split(names, '\n') { nm =>
             if nm.len > 0 {
-                var full: u8[>..] = []; full.append(dir); full.push('/'); full.append(nm);
-                var r: u8[..1024] = [];
+                var full: u8[>..]    = []; full.append(dir); full.push('/'); full.append(nm);
+                var r:    u8[..1024] = [];
                 if rel.len > 0 { r.append(rel); r.push('/'); }
                 if r.len + nm.len <= 1024 {
                     r.append(nm);
@@ -261,7 +261,7 @@ fn t_grep(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
     let use_re, _hr = json::as_bool(json::member(root, "regex"));
     let g, has_glob = json::as_string(json::member(root, "glob"));
     var base: u8[>..] = []; resolve(cfg, p, base);
-    var err: u8[>..] = [];
+    var err:  u8[>..] = [];
     let re = regex::compile(if use_re { q } else { "x" }, err);
     if err.len > 0 { out.append(err); return false; }
     let start = out.len;
@@ -300,7 +300,7 @@ fn t_glob(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
 
 fn t_ls(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
     let p, _hp = json::as_string(json::member(root, "path"));
-    var base: u8[>..] = []; resolve(cfg, p, base);
+    var base:  u8[>..] = []; resolve(cfg, p, base);
     var names: u8[>..] = [];
     if !::list_dir(base, names) { out.append("cannot list directory: "); out.append(base); return false; }
     let start = out.len;
@@ -361,7 +361,7 @@ fn t_todo(root: json::Node?, out: u8[>..]&) -> bool {
 
 // "\n" -> "\r\n" (lone \n only).
 fn to_crlf(s: const u8[:], out: u8[>..]&) {
-    for i in 0 .. s.len {
+    for i in 0..s.len {
         if s[i] == '\n' && (i == 0 || s[i - 1] != '\r') { out.push('\r'); }
         out.push(s[i]);
     }
@@ -382,7 +382,7 @@ fn apply_edit(buf: u8[>..]&, olds0: const u8[:], news0: const u8[:], all: bool, 
     if n > 1 && !all { err.append("old_string occurs "); format(err, n); err.append(" times; add context to make it unique or set replace_all"); return 0; }
     var res: u8[>..] = [];
     if all { format_replaced(res, buf, olds, news); }
-    else { let k = find(buf, olds); res.append(buf[..k]); res.append(news); res.append(buf[k + olds.len ..]); }
+    else { let k = find(buf, olds); res.append(buf[..k]); res.append(news); res.append(buf[k + olds.len..]); }
     buf.clear(); buf.append(res);
     return if all { n } else { 1 };
 }
@@ -422,7 +422,7 @@ let WEB_MAX: i64 = 50000;
 
 fn lower_eq(s: const u8[:], at: i64, word: const u8[:]) -> bool {
     if at + word.len > s.len { return false; }
-    for i in 0 .. word.len {
+    for i in 0..word.len {
         var c = s[at + i]; if c >= 'A' && c <= 'Z' { c = c + 32; }
         if c != word[i] { return false; }
     }
@@ -504,8 +504,8 @@ fn t_webfetch(root: json::Node?, out: u8[>..]&) -> bool {
         var ts = find(body, "<title"); if ts < 0 { ts = find(body, "<TITLE"); }
         if ts >= 0 {
             let gt = find(body[ts..], ">");
-            let te = if gt >= 0 { find(body[ts + gt ..], "</") } else { -1 };
-            if te > 1 { out.append("Title: "); out.append(trim(body[ts + gt + 1 .. ts + gt + te])); out.append("\n\n"); }
+            let te = if gt >= 0 { find(body[ts + gt..], "</") } else { -1 };
+            if te > 1 { out.append("Title: "); out.append(trim(body[ts + gt + 1..ts + gt + te])); out.append("\n\n"); }
         }
         html_to_text(body, out);
     } else { out.append(if body.len > WEB_MAX { body[..WEB_MAX] } else { body[..] }); }
@@ -527,8 +527,8 @@ fn todo_lines(out: u8[>..]&) {
 fn exec(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>..]&) -> bool {
     if mcp::owns(name) { return mcp::exec(cfg, name, input, out); }
     if name == "subagent" { return subagent::exec(cfg, input, out); }
-    var doc: json::Node[>..] = [];
-    var decoded: u8[>..] = [];
+    var doc:     json::Node[>..] = [];
+    var decoded: u8[>..]         = [];
     let text = if input.len == 0 { "{}" } else { input[..] };
     let root, err = json::parse(text, doc, decoded);
     guard root else { out.append("invalid tool input: "); out.append(err); return false; }

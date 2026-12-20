@@ -5,7 +5,7 @@ import os;
 import src.types;
 import src.sys;
 
-let FILE_MAX: i64 = 20000;     // per-file cap
+let FILE_MAX:  i64 = 20000;    // per-file cap
 let TOTAL_MAX: i64 = 60000;    // all instruction files together
 let NAMES = ["AGENTS.md", "CLAUDE.md", "JGOOSE.md"];
 
@@ -58,9 +58,9 @@ fn load(cfg: const jc::Config&, out: u8[>..]&) {
 
 // Date, OS, git branch, for the system prompt.
 fn env_info(cfg: const jc::Config&, out: u8[>..]&) {
-    var d: u8[>..] = []; run_trim("date '+%Y-%m-%d %H:%M %Z'", cfg.cwd, d);
+    var d:   u8[>..] = []; run_trim("date '+%Y-%m-%d %H:%M %Z'", cfg.cwd, d);
     var os_: u8[>..] = []; run_trim("uname -sm", cfg.cwd, os_);
-    var br: u8[>..] = [];
+    var br:  u8[>..] = [];
     out.append("\n\n# Environment\nDate: "); out.append(d);
     out.append("\nOS: "); out.append(os_);
     out.append("\nWorking directory: "); out.append(cfg.cwd);

@@ -10,7 +10,7 @@ fn main() {
     sys::proc_write(a, "x\n");
     sys::proc_close_stdin(a);
     var out: u8[>..] = [];
-    var rc: i32 = 1;
+    var rc:  i32     = 1;
     var n = 0;
     while rc == 1 && n < 30 { rc = sys::proc_read(a, 100, out); n++; }
     print("cloexec: rc=", rc, " out=", out);

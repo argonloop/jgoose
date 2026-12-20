@@ -103,7 +103,7 @@ fn curl_config(out: u8[>..]&, url: const u8[:], headers: const u8[:], sid: const
 
 // Splits `curl -D -` output into the final header block and body. Returns the HTTP status (0 if none).
 fn split_response(raw: const u8[:], hdr: u8[>..]&, body: u8[>..]&) -> i64 {
-    var pos: i64 = 0;
+    var pos:    i64 = 0;
     var status: i64 = 0;
     loop {
         let rest = raw[pos..];

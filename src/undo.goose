@@ -10,7 +10,7 @@ import src.tools_path;
 
 // Label of the current user turn; its checkpoint dir is created lazily on the first snapshot.
 var cur_label: u8[>..] = [];
-var cur_n: i64 = 0;   // 0: no checkpoint dir created for this turn yet
+var cur_n:     i64     = 0; // 0: no checkpoint dir created for this turn yet
 
 fn session_dir(cfg: const jc::Config&, out: u8[>..]&) {
     out.append(cfg.home); out.append("/checkpoints/");
@@ -18,13 +18,13 @@ fn session_dir(cfg: const jc::Config&, out: u8[>..]&) {
 }
 
 fn mkdirs(path: const u8[:]) {
-    for i in 1 .. path.len { if path[i] == '/' { ::make_dir(path[..i]); } }
+    for i in 1..path.len { if path[i] == '/' { ::make_dir(path[..i]); } }
     ::make_dir(path);
 }
 
 // Highest checkpoint number in the session dir (0 if none).
 fn max_n(cfg: const jc::Config&) -> i64 {
-    var d: u8[>..] = []; session_dir(cfg, d);
+    var d:     u8[>..] = []; session_dir(cfg, d);
     var names: u8[>..] = [];
     if !::list_dir(d, names) { return 0; }
     var m: i64 = 0;
@@ -59,9 +59,9 @@ fn snapshot_ok(cfg: const jc::Config&, path0: const u8[:], warn: u8[>..]&) -> bo
         ::write_file(str(d, "/label"), if cur_label.len > 0 { cur_label[..] } else { "(tool call)" });
         ::write_file(str(d, "/manifest"), "");
     }
-    var d: u8[>..] = []; cp_dir(cfg, cur_n, d);
-    var man: u8[>..] = []; ::read_file(str(d, "/manifest"), man);
-    var count: i64 = 0; var seen = false;
+    var d:     u8[>..] = []; cp_dir(cfg, cur_n, d);
+    var man:   u8[>..] = []; ::read_file(str(d, "/manifest"), man);
+    var count: i64     = 0; var seen = false;
     each_split(man, '\n') {
         guard it.len > 0;
         count++;
@@ -98,7 +98,7 @@ fn begin_turn(cfg: const jc::Config&, label: const u8[:]) {
 fn undo(cfg: const jc::Config&, out: u8[>..]&) -> bool {
     var n = max_n(cfg);
     while n > 0 {
-        var d: u8[>..] = []; cp_dir(cfg, n, d);
+        var d:   u8[>..] = []; cp_dir(cfg, n, d);
         var man: u8[>..] = [];
         if ::read_file(str(d, "/manifest"), man) && trim(man).len > 0 {
             var label: u8[>..] = []; ::read_file(str(d, "/label"), label);
@@ -132,10 +132,10 @@ fn undo(cfg: const jc::Config&, out: u8[>..]&) -> bool {
 fn list(cfg: const jc::Config&, out: u8[>..]&) {
     var n = max_n(cfg);
     while n > 0 {
-        var d: u8[>..] = []; cp_dir(cfg, n, d);
+        var d:   u8[>..] = []; cp_dir(cfg, n, d);
         var man: u8[>..] = [];
         if ::read_file(str(d, "/manifest"), man) {
-            var k: i64 = 0; each_split(man, '\n') { if it.len > 0 { k++; } };
+            var k:     i64     = 0; each_split(man, '\n') { if it.len > 0 { k++; } };
             var label: u8[>..] = []; ::read_file(str(d, "/label"), label);
             out.append(str(n, ". ", label, " (", k, " files)\n"));
         }

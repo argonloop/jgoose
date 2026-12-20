@@ -14,7 +14,7 @@ import src.config;
 // Returns false with err filled on failure (history untouched).
 fn complete_once(cfg: const jc::Config&, system: const u8[:], tools_json: const u8[:], history: jc::Msg[>..]&, usage: jc::Usage&, err: u8[>..]&) -> bool {
     let anthropic = cfg.provider == "anthropic";
-    var url: u8[>..] = [];
+    var url:  u8[>..] = [];
     var base: u8[>..] = [];
     base.append(cfg.base_url);
     if base.len == 0 { base.append(if anthropic { "https://api.anthropic.com" } else { "https://api.openai.com/v1" }); }
@@ -39,14 +39,14 @@ fn complete_once(cfg: const jc::Config&, system: const u8[:], tools_json: const 
     guard h >= 0 else { err.append("provider: no free stream slot"); return false; }
 
     var p = Parser { kind: -1, index: -1, in_tok: 0, out_tok: 0, failed: false, cost: 0.0, has_cost: false };
-    var cur_id: u8[>..] = [];
-    var cur_name: u8[>..] = [];
-    var cur_text: u8[>..] = [];
-    var blocks: jc::Block[>..] = [];
-    var perr: u8[>..] = [];
-    var pending: u8[>..] = [];
-    var raw: u8[>..] = [];       // whole body, kept for error reporting
-    var ev: u8[>..] = [];        // data of the SSE event being accumulated
+    var cur_id:   u8[>..]        = [];
+    var cur_name: u8[>..]        = [];
+    var cur_text: u8[>..]        = [];
+    var blocks:   jc::Block[>..] = [];
+    var perr:     u8[>..]        = [];
+    var pending:  u8[>..]        = [];
+    var raw:      u8[>..]        = []; // whole body, kept for error reporting
+    var ev:       u8[>..]        = []; // data of the SSE event being accumulated
     var has_data = false;
     var rc: i32 = 1;
     while rc == 1 {
@@ -60,7 +60,7 @@ fn complete_once(cfg: const jc::Config&, system: const u8[:], tools_json: const 
         pending.append(chunk);
         // Process every complete line.
         var start: i64 = 0;
-        var i: i64 = 0;
+        var i:     i64 = 0;
         while i < pending.len {
             if pending[i] == '\n' {
                 var line = pending[start..i];
@@ -173,7 +173,7 @@ fn anthropic_body(cfg: const jc::Config&, system: const u8[:], tools_json: const
 
 fn valid_object(s: const u8[:]) -> bool {
     var doc: json::Node[>..] = [];
-    var dec: u8[>..] = [];
+    var dec: u8[>..]         = [];
     let root, e = json::parse(s, doc, dec);
     guard root else { return false; }
     return trim(s).len > 0 && trim(s)[0] == '{';
@@ -181,7 +181,7 @@ fn valid_object(s: const u8[:]) -> bool {
 
 fn anthropic_event(data: const u8[:], p: Parser&, id: u8[>..]&, name: u8[>..]&, text: u8[>..]&, blocks: jc::Block[>..]&, perr: u8[>..]&) {
     var doc: json::Node[>..] = [];
-    var dec: u8[>..] = [];
+    var dec: u8[>..]         = [];
     let root, e = json::parse(data, doc, dec);
     guard root else { return; }
     let t, _ = json::as_string(json::member(root, "type"));
@@ -349,8 +349,8 @@ fn openai_tools(tools_json: const u8[:], out: u8[>..]&, err: u8[>..]&) -> bool {
 
 fn openai_event(data: const u8[:], p: Parser&, id: u8[>..]&, name: u8[>..]&, text: u8[>..]&, blocks: jc::Block[>..]&, perr: u8[>..]&) {
     var doc: json::Node[>..] = [];
-    var dec: u8[>..] = [];
-    var buf: u8[>..] = []; buf.append(data);
+    var dec: u8[>..]         = [];
+    var buf: u8[>..]         = []; buf.append(data);
     let root, e = json::parse(buf, doc, dec);
     guard root else { return; }
     let er = json::member(root, "error");
@@ -454,7 +454,7 @@ fn redact(s: const u8[:], out: u8[>..]&) {
         if !prev_tok && starts_ci(s[i..], "bearer ") {
             var e = i + 7; while e < s.len && s[e] == ' ' { e++; }
             let b = e; while e < s.len && tok_char(s[e]) { e++; }
-            if e > b { out.append(s[i .. i + 7]); out.append("***"); i = e; continue; }
+            if e > b { out.append(s[i..i + 7]); out.append("***"); i = e; continue; }
         }
         var matched = false;
         if !prev_tok {
@@ -472,7 +472,7 @@ fn redact(s: const u8[:], out: u8[>..]&) {
                 if starts_ci(s[vs..], "bearer ") { vs += 7; e = vs; }
                 while e < s.len && s[e] != '"' && s[e] != ',' && s[e] != '}' && s[e] != '\n' && (quoted || s[e] != ' ') { e++; }
                 guard e > vs;
-                out.append(s[i .. vs]);
+                out.append(s[i..vs]);
                 out.append("***");
                 i = e; matched = true;
             }

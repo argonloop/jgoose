@@ -42,7 +42,7 @@ fn main() {
     check(!session::valid_id(".hidden") && !session::valid_id("~x"), "valid_id leading . ~");
     check(!session::valid_id("a\x00b"), "valid_id NUL");
     { var l: u8[>..] = []; var i = 0; while i < 128 { l.push('a'); i++; } check(session::valid_id(l), "valid_id 128");
-      l.push('a'); check(!session::valid_id(l), "valid_id 129"); }
+        l.push('a'); check(!session::valid_id(l), "valid_id 129"); }
 
     // encode/decode roundtrip incl. special chars
     let special = "quote\" back\\ nl\n tab\t ctl\x01 uni é日本 emoji 🦆 slash / end";
@@ -59,8 +59,8 @@ fn main() {
         rs.push(blk(jc::IMAGE, false, "/p/a.png", "image/png", "iVBOR=="));
         h.push(jc::Msg { role: jc::USER, blocks: copy(rs) });
     }
-    var enc: u8[>..] = []; session::encode(h, enc);
-    var h2: jc::Msg[>..] = []; var err: u8[>..] = [];
+    var enc: u8[>..]      = []; session::encode(h, enc);
+    var h2:  jc::Msg[>..] = []; var err: u8[>..] = [];
     check(session::decode(enc, h2, err) && h2.len == 3, str("decode ok: ", err));
     var enc2: u8[>..] = []; session::encode(h2, enc2);
     check(enc == enc2, "roundtrip encode is stable");
@@ -78,14 +78,14 @@ fn main() {
     }
     // empty history
     { var e0: jc::Msg[>..] = []; var e: u8[>..] = []; session::encode(e0, e); check(e == "[]\n", str("encode empty: ", e));
-      var hh: jc::Msg[>..] = []; var er: u8[>..] = []; check(session::decode(e, hh, er) && hh.len == 0, "decode empty"); }
+        var hh: jc::Msg[>..] = []; var er: u8[>..] = []; check(session::decode(e, hh, er) && hh.len == 0, "decode empty"); }
     // decode: unknown keys skipped
     { var hh: jc::Msg[>..] = []; var er: u8[>..] = [];
-      check(session::decode("[{\"x\":[1,{}],\"role\":1,\"blocks\":[{\"kind\":0,\"zz\":null,\"text\":\"hi\"}]}]", hh, er) && hh.len == 1, "decode skips unknown keys");
-      for m in hh { check(m.role == 1 && m.blocks.len == 1, "decoded role/blocks"); } }
+        check(session::decode("[{\"x\":[1,{}],\"role\":1,\"blocks\":[{\"kind\":0,\"zz\":null,\"text\":\"hi\"}]}]", hh, er) && hh.len == 1, "decode skips unknown keys");
+        for m in hh { check(m.role == 1 && m.blocks.len == 1, "decoded role/blocks"); } }
     // decode: corrupt leaves history untouched
     { var hh: jc::Msg[>..] = []; hh.push(msg1(jc::USER, "keep")); var er: u8[>..] = [];
-      check(!session::decode("[{\"role\":0,\"blocks\":[", hh, er) && hh.len == 1 && er.len > 0, str("decode corrupt: ", er)); }
+        check(!session::decode("[{\"role\":0,\"blocks\":[", hh, er) && hh.len == 1 && er.len > 0, str("decode corrupt: ", er)); }
     { var hh: jc::Msg[>..] = []; var er: u8[>..] = []; check(!session::decode("", hh, er), "decode empty text fails"); }
 
     // save / load
@@ -94,7 +94,7 @@ fn main() {
     {
         var hh: jc::Msg[>..] = []; var er: u8[>..] = [];
         check(session::load(cfg, "20260101-000000-0001", hh, er) && hh.len == 3, str("load: ", er));
-        var e3: u8[>..] = []; session::encode(hh, e3); check(e3 == enc, "load matches saved");
+        var e3: u8[>..]      = []; session::encode(hh, e3); check(e3 == enc, "load matches saved");
         var h4: jc::Msg[>..] = []; var e4: u8[>..] = [];
         check(!session::load(cfg, "../x", h4, e4) && starts_with(e4, "invalid session id"), str("load invalid id: ", e4));
         e4.clear(); check(!session::load(cfg, "nope", h4, e4) && e4 == "session not found: nope", str("load missing: ", e4));
@@ -104,18 +104,18 @@ fn main() {
     // preview
     {
         var o: u8[>..] = []; session::preview(enc, o); check(starts_with(o, "quote\" back\\ nl  tab  ctl"), str("preview: ", o));
-        check(ends_with(o, "...") , "preview truncated with ...");
+        check(ends_with(o, "..."), "preview truncated with ...");
         var o2: u8[>..] = []; session::preview("{bad", o2); check(o2 == "(corrupt)", "preview corrupt");
         var o3: u8[>..] = []; session::preview("[]", o3); check(o3 == "", "preview empty");
         // first USER text only, skipping assistant
         var hh: jc::Msg[>..] = []; hh.push(msg1(jc::ASSISTANT, "asst")); hh.push(msg1(jc::USER, "short")); hh.push(msg1(jc::USER, "second"));
-        var e: u8[>..] = []; session::encode(hh, e);
-        var o4: u8[>..] = []; session::preview(e, o4); check(o4 == "short", str("preview first user text: ", o4));
+        var e:  u8[>..]      = []; session::encode(hh, e);
+        var o4: u8[>..]      = []; session::preview(e, o4); check(o4 == "short", str("preview first user text: ", o4));
         // multibyte at the cut must not be split
-        var long: u8[>..] = []; var i = 0; while i < 59 { long.push('a'); i++; } long.append("é tail");
-        var hm: jc::Msg[>..] = []; hm.push(msg1(jc::USER, long));
-        var em: u8[>..] = []; session::encode(hm, em);
-        var o5: u8[>..] = []; session::preview(em, o5);
+        var long: u8[>..]      = []; var i = 0; while i < 59 { long.push('a'); i++; } long.append("é tail");
+        var hm:   jc::Msg[>..] = []; hm.push(msg1(jc::USER, long));
+        var em:   u8[>..]      = []; session::encode(hm, em);
+        var o5:   u8[>..]      = []; session::preview(em, o5);
         check(o5 == str(long[0..59], "..."), str("preview utf8 boundary: ", o5));
     }
     // list: newest first, skips non-json

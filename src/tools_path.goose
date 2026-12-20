@@ -9,7 +9,7 @@ import src.sys;
 fn norm(p: const u8[:], out: u8[>..]&) {
     let start = out.len;
     each_split(p, '/') { seg =>
-        if seg.len == 0 || seg == "." { }
+        if seg.len == 0 || seg == "." {}
         else if seg == ".." {
             let k = rfind(out[start..], "/");
             if k >= 0 { out.resize(start + k, 0); }
@@ -50,7 +50,7 @@ fn canon(p: const u8[:], out: u8[>..]&) -> bool {
             else if cut > 0 { return false; }
             if cut < p.len {
                 if out.len == 0 || out[out.len - 1] != '/' { out.push('/'); }
-                out.append(p[cut + 1 ..]);
+                out.append(p[cut + 1..]);
             }
             if out.len == 0 { out.push('/'); }
             return true;
@@ -67,7 +67,7 @@ fn is_link(p: const u8[:]) -> bool {
     var names: u8[>..] = [];
     if !::list_dir(if k == 0 { "/" } else { p[..k] }, names) { return false; }
     var hit = false;
-    each_split(names, '\n') { if it == p[k + 1 ..] { hit = true; } };
+    each_split(names, '\n') { if it == p[k + 1..] { hit = true; } };
     return hit;
 }
 
@@ -82,12 +82,12 @@ fn check_write(cfg: const jc::Config&, path: const u8[:], err: u8[>..]&) -> bool
     var cp: u8[>..] = [];
     if !canon(path, cp) { err.append(str("refused: cannot resolve '", path, "' (dangling or broken symlink?)")); return false; }
     var cw0: u8[>..] = []; norm(cfg.cwd, cw0);
-    var cw: u8[>..] = []; canon(cw0, cw);
+    var cw:  u8[>..] = []; canon(cw0, cw);
     if !under(cp, cw) || cp == cw {
         err.append(str("refused: '", path, "' resolves outside the working directory (", cw, "); file tools may only write inside it"));
         return false;
     }
-    var h: u8[>..] = []; ::env("HOME", h);
+    var h:              u8[>..] = []; ::env("HOME", h);
     var protected_dirs: u8[>..] = [];
     if h.len > 0 { protected_dirs.append(str(h, "/.jgoose\n")); }
     if cfg.home.len > 0 { protected_dirs.append(str(cfg.home, "\n")); }

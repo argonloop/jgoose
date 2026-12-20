@@ -29,7 +29,7 @@ fn main() {
     print("id   ", id);
     check(id.len == 20, "id shape");
     cfg.session_id.clear(); cfg.session_id.append(id);
-    var h: jc::Msg[>..] = [];
+    var h:  jc::Msg[>..]   = [];
     var b1: jc::Block[>..] = [];
     b1.push(jc::Block { kind: jc::TEXT, is_error: false, id: [], name: [], text: "hello \"quoted\"\nline2 \\ tab\t" });
     h.push(jc::Msg { role: jc::USER, blocks: copy(b1) });

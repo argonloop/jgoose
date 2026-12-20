@@ -51,7 +51,7 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
 
     // provider selection: flags > env > config file > key-based default
     var flag_provider: u8[>..] = []; var flag_model: u8[>..] = [];
-    var p: u8[>..] = [];
+    var p:             u8[>..] = [];
     var i = 1;
     while i < argv.len {
         let a = argv[i];
@@ -95,14 +95,14 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
     // --model id@provider
     let at = find(flag_model, "@");
     if at > 0 {
-        if flag_provider.len == 0 { flag_provider.append(flag_model[at + 1 ..]); }
+        if flag_provider.len == 0 { flag_provider.append(flag_model[at + 1..]); }
         flag_model.resize(at);
     }
 
     // config file
     var file_provider: u8[>..] = []; var file_model: u8[>..] = []; var file_url: u8[>..] = [];
-    var file_max: i64 = 0; var file_fb: u8[>..] = [];
-    var text: u8[>..] = [];
+    var file_max:      i64     = 0; var file_fb: u8[>..] = [];
+    var text:          u8[>..] = [];
     if ::read_file(str(home, "/config.json"), text) {
         var r = json::reader(text);
         var scratch: u8[>..] = [];
@@ -117,7 +117,7 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
         if !json::finish(r) { err.append(str("config.json: ", json::message(r))); return false; }
     }
 
-    var prov: u8[>..] = [];
+    var prov:  u8[>..] = [];
     var env_p: u8[>..] = []; ::env("JGOOSE_PROVIDER", env_p);
     if flag_provider.len > 0 { prov.append(flag_provider); }
     else if env_p.len > 0 { prov.append(env_p); }
@@ -191,8 +191,8 @@ fn provider_label(cfg: const jc::Config&) -> const u8[:] {
 // Keeps max_tokens from the existing file; writes base_url only when it is not the provider default.
 fn save_default(cfg: const jc::Config&) -> bool {
     let path = str(cfg.home, "/config.json");
-    var max_tok: i64 = 0;
-    var text: u8[>..] = [];
+    var max_tok: i64     = 0;
+    var text:    u8[>..] = [];
     if ::read_file(path, text) {
         var r = json::reader(text);
         var scratch: u8[>..] = [];
@@ -215,9 +215,9 @@ fn save_default(cfg: const jc::Config&) -> bool {
 // keeping the file's provider, model, base_url and max_tokens.
 fn save_fallback(cfg: const jc::Config&) -> bool {
     let path = str(cfg.home, "/config.json");
-    var prov: u8[>..] = []; var model: u8[>..] = []; var url: u8[>..] = [];
-    var max_tok: i64 = 0;
-    var text: u8[>..] = [];
+    var prov:    u8[>..] = []; var model: u8[>..] = []; var url: u8[>..] = [];
+    var max_tok: i64     = 0;
+    var text:    u8[>..] = [];
     if ::read_file(path, text) {
         var r = json::reader(text);
         var scratch: u8[>..] = [];

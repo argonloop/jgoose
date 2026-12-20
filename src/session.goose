@@ -56,17 +56,17 @@ fn encode(history: const jc::Msg[:], out: u8[>..]&) {
 
 fn decode(text: const u8[:], history: jc::Msg[>..]&, err: u8[>..]&) -> bool {
     var r = json::reader(text);
-    var scratch: u8[>..] = [];
-    var msgs: jc::Msg[>..] = [];
+    var scratch: u8[>..]      = [];
+    var msgs:    jc::Msg[>..] = [];
     json::each_element(r) {
-        var role: i64 = 0;
+        var role:   i64            = 0;
         var blocks: jc::Block[>..] = [];
         json::each_member(r) { key =>
             if key == "role" { role = json::read_int(r); }
             else if key == "blocks" {
                 json::each_element(r) {
-                    var kind: i64 = 0; var is_error = false;
-                    var id: u8[>..] = []; var name: u8[>..] = []; var tx: u8[>..] = [];
+                    var kind: i64     = 0; var is_error = false;
+                    var id:   u8[>..] = []; var name: u8[>..] = []; var tx: u8[>..] = [];
                     json::each_member(r) { k =>
                         if k == "kind" { kind = json::read_int(r); }
                         else if k == "is_error" { is_error = json::read_bool(r); }
@@ -90,7 +90,7 @@ fn decode(text: const u8[:], history: jc::Msg[>..]&, err: u8[>..]&) -> bool {
 // Saves history as JSON to <cfg.home>/sessions/<cfg.session_id>.json. Returns false on IO error.
 fn save(cfg: const jc::Config&, history: const jc::Msg[:]) -> bool {
     var out: u8[>..] = []; encode(history, out);
-    var p: u8[>..] = []; path_of(cfg, cfg.session_id, p);
+    var p:   u8[>..] = []; path_of(cfg, cfg.session_id, p);
     return ::write_file_atomic(p, out);
 }
 
@@ -105,7 +105,7 @@ fn valid_id(id: const u8[:]) -> bool {
 // Loads a session by id into history (appends). Returns false + err if missing/corrupt/invalid id.
 fn load(cfg: const jc::Config&, id: const u8[:], history: jc::Msg[>..]&, err: u8[>..]&) -> bool {
     guard valid_id(id) else { err.append(str("invalid session id: ", id)); return false; }
-    var p: u8[>..] = []; path_of(cfg, id, p);
+    var p:    u8[>..] = []; path_of(cfg, id, p);
     var text: u8[>..] = [];
     guard ::read_file(p, text) else { err.append(str("session not found: ", id)); return false; }
     var e: u8[>..] = [];
@@ -123,7 +123,7 @@ fn preview(text: const u8[:], out: u8[>..]&) {
         done = true;
         var e = min(60, b.text.len);
         while e > 0 && e < b.text.len && (b.text[e] & 0xC0) == 0x80 { e--; }   // do not split a UTF-8 sequence
-        for c in b.text[0 .. e] { out.push(if c == '\n' || c == '\t' || c == '\r' { ' ' } else { c }); }
+        for c in b.text[0..e] { out.push(if c == '\n' || c == '\t' || c == '\r' { ' ' } else { c }); }
         if b.text.len > 60 { out.append("..."); }
     } }
 }
@@ -138,9 +138,9 @@ fn list(cfg: const jc::Config&, out: u8[>..]&) {
     while i >= 0 {   // ids start with a timestamp, so reverse bytewise order is newest first
         let n = parts[i]; i--;
         guard n.len > 5;
-        let ext = n[n.len - 5 .. n.len];
+        let ext = n[n.len - 5..n.len];
         guard ext == ".json";
-        let id = n[0 .. n.len - 5];
+        let id = n[0..n.len - 5];
         var text: u8[>..] = [];
         guard ::read_file(str(dir, "/", n), text);
         out.append(id); out.push('\t'); preview(text, out); out.push('\n');

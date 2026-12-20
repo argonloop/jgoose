@@ -31,19 +31,19 @@ fn main() {
     // ---------- config ----------
     check(cfg.provider == "anthropic" && cfg.model == "claude-sonnet-5-5" && cfg.base_url == "https://api.anthropic.com" && cfg.max_tokens == 8192, "new_config + anthropic defaults");
     { var c = config::new_config(); config::set_provider_defaults(c, "openai");
-      check(c.provider == "openai" && c.model == "gpt-5.4-mini" && c.base_url == "https://api.openai.com/v1", "openai defaults");
-      check(config::provider_label(c) == "openai", "label openai");
-      config::set_provider_defaults(c, "openrouter");
-      check(c.provider == "openai" && c.base_url == "https://openrouter.ai/api/v1" && config::provider_label(c) == "openrouter", "openrouter defaults + label");
-      config::set_provider_defaults(c, "whatever"); check(c.provider == "anthropic" && config::provider_label(c) == "anthropic", "unknown -> anthropic"); }
+        check(c.provider == "openai" && c.model == "gpt-5.4-mini" && c.base_url == "https://api.openai.com/v1", "openai defaults");
+        check(config::provider_label(c) == "openai", "label openai");
+        config::set_provider_defaults(c, "openrouter");
+        check(c.provider == "openai" && c.base_url == "https://openrouter.ai/api/v1" && config::provider_label(c) == "openrouter", "openrouter defaults + label");
+        config::set_provider_defaults(c, "whatever"); check(c.provider == "anthropic" && config::provider_label(c) == "anthropic", "unknown -> anthropic"); }
     { var e: u8[>..] = [];
-      check(config::fits("abc", 3, "x", e) && e.len == 0, "fits at cap");
-      check(!config::fits("abcd", 3, "thing", e) && e == "thing is too long (4 bytes, max 3)", str("fits over: ", e)); }
+        check(config::fits("abc", 3, "x", e) && e.len == 0, "fits at cap");
+        check(!config::fits("abcd", 3, "thing", e) && e == "thing is too long (4 bytes, max 3)", str("fits over: ", e)); }
     { var c = config::new_config();
-      config::set_key(c, "JGOOSE_SURELY_UNSET_VAR_X"); check(c.api_key.len == 0, "set_key unset keeps empty");
-      var hm: u8[>..] = []; ::env("HOME", hm);
-      config::set_key(c, "HOME"); check(c.api_key == hm, "set_key reads env");
-      c.api_key.clear(); c.api_key.append("old"); config::set_key(c, "JGOOSE_SURELY_UNSET_VAR_X"); check(c.api_key == "old", "set_key unset keeps old"); }
+        config::set_key(c, "JGOOSE_SURELY_UNSET_VAR_X"); check(c.api_key.len == 0, "set_key unset keeps empty");
+        var hm: u8[>..] = []; ::env("HOME", hm);
+        config::set_key(c, "HOME"); check(c.api_key == hm, "set_key reads env");
+        c.api_key.clear(); c.api_key.append("old"); config::set_key(c, "JGOOSE_SURELY_UNSET_VAR_X"); check(c.api_key == "old", "set_key unset keeps old"); }
     config::usage();
     // load_from (JGOOSE_HOME is set by the runner)
     {
@@ -55,18 +55,18 @@ fn main() {
         var ex: u8[>..] = []; ::env("JGOOSE_HOME", ex); check(ex.len == 0 || c.home == ex, "load_from home = JGOOSE_HOME");
     }
     { var c = config::new_config(); var a = config::new_args(); var e: u8[>..] = [];
-      let av1 = ["jgoose", "--model"];
-      check(!config::load_from(c, a, av1, e) && e == "missing value for --model", str("missing value: ", e));
-      let av2 = ["jgoose", "--bogus"];
-      e.clear(); check(!config::load_from(c, a, av2, e) && e == "unknown flag: --bogus", str("unknown flag: ", e));
-      let av3 = ["jgoose", "--mode", "x"];
-      e.clear(); check(!config::load_from(c, a, av3, e) && starts_with(e, "unknown mode: x"), "bad mode");
-      let av4 = ["jgoose", "--provider", "foo"];
-      e.clear(); check(!config::load_from(c, a, av4, e) && e == "unknown provider: foo", "bad provider");
-      var a2 = config::new_args(); e.clear();
-      let av5 = ["jgoose", "--sessions", "--plain", "-v", "-h", "-V", "--json", "--", "-x", "y"];
-      check(config::load_from(c, a2, av5, e)
-            && a2.list_sessions && a2.plain && c.verbose && a2.help && a2.version && a2.json && a2.prompt == "-x y", str("flags + --: ", a2.prompt)); }
+        let av1 = ["jgoose", "--model"];
+        check(!config::load_from(c, a, av1, e) && e == "missing value for --model", str("missing value: ", e));
+        let av2 = ["jgoose", "--bogus"];
+        e.clear(); check(!config::load_from(c, a, av2, e) && e == "unknown flag: --bogus", str("unknown flag: ", e));
+        let av3 = ["jgoose", "--mode", "x"];
+        e.clear(); check(!config::load_from(c, a, av3, e) && starts_with(e, "unknown mode: x"), "bad mode");
+        let av4 = ["jgoose", "--provider", "foo"];
+        e.clear(); check(!config::load_from(c, a, av4, e) && e == "unknown provider: foo", "bad provider");
+        var a2 = config::new_args(); e.clear();
+        let av5 = ["jgoose", "--sessions", "--plain", "-v", "-h", "-V", "--json", "--", "-x", "y"];
+        check(config::load_from(c, a2, av5, e)
+              && a2.list_sessions && a2.plain && c.verbose && a2.help && a2.version && a2.json && a2.prompt == "-x y", str("flags + --: ", a2.prompt)); }
     // load_from reads config.json from JGOOSE_HOME; save_default / save_fallback round trip in our own home
     {
         var c = config::new_config(); config::set_provider_defaults(c, "openai");
@@ -115,14 +115,14 @@ fn main() {
     h.push(msg(jc::ASSISTANT, jc::TEXT, "a1"));
     h.push(msg(jc::USER, jc::TOOL_RESULT, "res"));
     h.push(msg(jc::USER, jc::TEXT, "second"));
-    for m in h[..] { }
+    for m in h[..] {}
     {
         var n = 0; var flags: u8[>..] = [];
         for m in h { flags.push(if commands::is_prompt(m) { 'P' } else { '-' }); n++; }
         check(flags == "P--P", str("is_prompt: ", flags));
         check(commands::count_prompts(h) == 2, "count_prompts");
         var e: jc::Msg[>..] = []; check(commands::count_prompts(e) == 0, "count_prompts empty");
-        var o: u8[>..] = []; for m in h { if o.len == 0 { commands::first_text(m, o, 5); } }
+        var o: u8[>..]      = []; for m in h { if o.len == 0 { commands::first_text(m, o, 5); } }
         check(o == "first...", str("first_text: ", o));
         var o2: u8[>..] = []; for m in h { if !commands::is_prompt(m) && m.role == jc::USER { commands::first_text(m, o2, 50); } }
         check(o2 == "", "first_text no TEXT block");
@@ -145,18 +145,18 @@ fn main() {
     }
     check(commands::key_set("HOME") && !commands::key_set("JGOOSE_SURELY_UNSET_VAR_X"), "key_set");
     { var o: u8[>..] = [];
-      commands::fmt_price(o, "0.000003"); o.push('|'); commands::fmt_price(o, "0"); o.push('|');
-      commands::fmt_price(o, "-1"); o.push('|'); commands::fmt_price(o, "abc"); o.push('|'); commands::fmt_price(o, "0.0000150");
-      check(o == "$3.00|$0.00|?|?|$15.00", str("fmt_price: ", o)); }
+        commands::fmt_price(o, "0.000003"); o.push('|'); commands::fmt_price(o, "0"); o.push('|');
+        commands::fmt_price(o, "-1"); o.push('|'); commands::fmt_price(o, "abc"); o.push('|'); commands::fmt_price(o, "0.0000150");
+        check(o == "$3.00|$0.00|?|?|$15.00", str("fmt_price: ", o)); }
     check(commands::is_builtin("help") && commands::is_builtin("q") && commands::is_builtin("?") && commands::is_builtin("hooks") && !commands::is_builtin("nope") && !commands::is_builtin(""), "is_builtin");
     {
         check(commands::NAMES.len == commands::SHORT.len, "NAMES/SHORT same length");
         var all = true; var bad: u8[>..] = [];
         for n in commands::NAMES { var o: u8[>..] = []; if !commands::long_help(n, o) || find(o, str("/", n)) < 0 { all = false; bad.append(str(n, " ")); } }
         check(all, str("long_help for every builtin: ", bad));
-        var o: u8[>..] = []; check(commands::long_help("voice", o) && o == "/voice\nNot available in jgoose.", "long_help unavailable");
+        var o:  u8[>..] = []; check(commands::long_help("voice", o) && o == "/voice\nNot available in jgoose.", "long_help unavailable");
         var o2: u8[>..] = []; check(!commands::long_help("zzz", o2), "long_help unknown");
-        var l: u8[>..] = []; commands::list(l); var n = 0; each_split(l, '\n') { if it.len > 0 { n++; } };
+        var l:  u8[>..] = []; commands::list(l); var n = 0; each_split(l, '\n') { if it.len > 0 { n++; } };
         check(n == commands::NAMES.len, "list one line per command");
         var sh: u8[>..] = []; commands::show_help(cfg, sh); check(starts_with(sh, "Commands (") && find(sh, "  /rewind        Rewind") >= 0, "show_help");
     }
@@ -188,7 +188,7 @@ fn main() {
     check(run(cfg, h, u, "/git bogus", p) == commands::NONE, "/git bad arg");
     check(run(cfg, h, u, "/init", p) == commands::SEND && starts_with(p, "Please analyze this codebase"), "/init SEND");
     { let m0 = cfg.mode; run(cfg, h, u, "/plan-mode", p); check(cfg.mode == jc::MODE_PLAN, "plan-mode on");
-      run(cfg, h, u, "/plan-mode", p); check(cfg.mode == jc::MODE_NORMAL && m0 == jc::MODE_NORMAL, "plan-mode off"); }
+        run(cfg, h, u, "/plan-mode", p); check(cfg.mode == jc::MODE_NORMAL && m0 == jc::MODE_NORMAL, "plan-mode off"); }
     check(run(cfg, h, u, "/compact", p) == commands::NONE || true, "compact skipped (network)");
     {
         run(cfg, h, u, "/fallback", p);
@@ -200,11 +200,11 @@ fn main() {
         check(run(cfg, h, u, str("/export ", ep), p) == commands::NONE && starts_with(rd(ep), "# jgoose session 20260101-000000-aaaa"), "/export path");
     }
     { var bad: u8[>..] = []; bad.append("/resume "); var i = 0; while i < 70 { bad.push('a'); i++; }
-      check(run(cfg, h, u, bad, p) == commands::NONE, "/resume too long id"); }
+        check(run(cfg, h, u, bad, p) == commands::NONE, "/resume too long id"); }
     { var hh: jc::Msg[>..] = []; check(run(cfg, hh, u, "/save", p) == commands::NONE && run(cfg, hh, u, "/unsave", p) == commands::NONE && run(cfg, hh, u, "/unsave", p) == commands::NONE, "/save /unsave /unsave");
-      check(run(cfg, hh, u, "/rename", p) == commands::NONE && run(cfg, hh, u, "/rename --clear", p) == commands::NONE, "/rename usage + clear");
-      var bms: commands::Bm[>..] = []; commands::load_bookmarks(cfg, bms); var found = false; for b in bms { if b.id == cfg.session_id { found = true; } }
-      check(!found, "bookmark dropped when unsaved and unnamed"); }
+        check(run(cfg, hh, u, "/rename", p) == commands::NONE && run(cfg, hh, u, "/rename --clear", p) == commands::NONE, "/rename usage + clear");
+        var bms: commands::Bm[>..] = []; commands::load_bookmarks(cfg, bms); var found = false; for b in bms { if b.id == cfg.session_id { found = true; } }
+        check(!found, "bookmark dropped when unsaved and unnamed"); }
     // custom commands
     {
         ::make_dir(str(home, "/.jgoose")); ::make_dir(str(home, "/.jgoose/commands")); ::make_dir(str(home, "/commands"));

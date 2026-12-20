@@ -9,9 +9,9 @@ import src.ui;
 import src.config;
 import src.mcp_rpc;
 
-let MAX_TASKS: i64 = 6;
-let TIMEOUT_S: f64 = 600.0;
-let OUT_CAP: i64 = 200000;
+let MAX_TASKS:   i64         = 6;
+let TIMEOUT_S:   f64         = 600.0;
+let OUT_CAP:     i64         = 200000;
 let INSTRUCTION: const u8[:] = "\n\nYou are a subagent running non-interactively. Work autonomously to complete the task without asking questions. End with a concise report of what you did and found.";
 
 // Comma-separated tools the user allowed for this session (kept in sync by agent::allow); children inherit them.
@@ -74,7 +74,7 @@ fn exec(cfg: const jc::Config&, input: const u8[:], out: u8[>..]&) -> bool {
     if exe_override.len > 0 { exe.append(exe_override); } else { sys::self_exe(exe); }
 
     var kids: Child[>..<] = [];
-    var bad: u8[>..] = [];
+    var bad:  u8[>..]     = [];
     json::each(tasks) { t =>
         let d, hd = json::as_string(json::member(t, "description"));
         let p, hp = json::as_string(json::member(t, "prompt"));
@@ -150,7 +150,7 @@ fn exec(cfg: const jc::Config&, input: const u8[:], out: u8[>..]&) -> bool {
         else {
             out.append(str("(no JSON result, exit code ", k.code, ")\n"));
             let raw = trim(k.out);
-            out.append(if raw.len > 2000 { raw[raw.len - 2000 ..] } else { raw });
+            out.append(if raw.len > 2000 { raw[raw.len - 2000..] } else { raw });
         }
         out.append("\n\n");
     }

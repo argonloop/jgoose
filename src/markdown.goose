@@ -78,7 +78,7 @@ fn expand_tabs(s: const u8[:], out: u8[>..]&) {
 // (collapsing runs of them), hard mode keeps every byte and breaks anywhere. `fill` pads each line
 // with spaces to `width` (for backgrounds). Escapes are never split.
 fn wrap(s: const u8[:], width: i64, p1: const u8[:], p2: const u8[:], hard: bool, fill: bool, out: u8[>..]&) {
-    var active: u8[>..] = [];    // SGR escapes in effect, re-applied after a break
+    var active: u8[>..]   = [];  // SGR escapes in effect, re-applied after a break
     var starts: i64[>..<] = [];   // where each still-open escape begins in active
     var col = 0;
     let w1 = vis_width(p1);

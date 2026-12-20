@@ -43,7 +43,7 @@ fn clean(h: const u8[:], out: u8[>..]&) {
         if c == '&' {
             var done = false;
             for pair in [["&amp;", "&"], ["&lt;", "<"], ["&gt;", ">"], ["&quot;", "\""], ["&#39;", "'"], ["&#x27;", "'"], ["&nbsp;", " "]] {
-                if !done && i + pair[0].len <= h.len && h[i .. i + pair[0].len] == pair[0] { out.append(pair[1]); i += pair[0].len; done = true; }
+                if !done && i + pair[0].len <= h.len && h[i..i + pair[0].len] == pair[0] { out.append(pair[1]); i += pair[0].len; done = true; }
             }
             if done { continue; }
         }
@@ -56,7 +56,7 @@ fn real_url(href: const u8[:], out: u8[>..]&) {
     var h: u8[>..] = []; clean(href, h);
     let k = find(h, "uddg=");
     if k >= 0 {
-        var rest = h[k + 5 ..];
+        var rest = h[k + 5..];
         let amp = find(rest, "&");
         if amp >= 0 { rest = rest[..amp]; }
         url_decode(rest, out); return;
@@ -67,7 +67,7 @@ fn real_url(href: const u8[:], out: u8[>..]&) {
 
 // Parses DuckDuckGo HTML results. Returns the count.
 fn parse(html: const u8[:], max: i64, out: u8[>..]&) -> i64 {
-    var n: i64 = 0;
+    var n:   i64 = 0;
     var pos: i64 = 0;
     while n < max {
         let a = find(html[pos..], "class=\"result__a\"");
@@ -76,22 +76,22 @@ fn parse(html: const u8[:], max: i64, out: u8[>..]&) -> i64 {
         // the <a ...> tag containing the class
         var tag_s = start; while tag_s > 0 && html[tag_s] != '<' { tag_s--; }
         let gt = find(html[start..], ">"); if gt < 0 { break; }
-        let tag = html[tag_s .. start + gt];
-        let te = find(html[start + gt ..], "</a>"); if te < 0 { break; }
-        let title_html = html[start + gt + 1 .. start + gt + te];
+        let tag = html[tag_s..start + gt];
+        let te = find(html[start + gt..], "</a>"); if te < 0 { break; }
+        let title_html = html[start + gt + 1..start + gt + te];
         pos = start + gt + te;
         var href: u8[>..] = [];
         let hk = find(tag, "href=\"");
-        if hk >= 0 { let he = find(tag[hk + 6 ..], "\""); if he >= 0 { href.append(tag[hk + 6 .. hk + 6 + he]); } }
+        if hk >= 0 { let he = find(tag[hk + 6..], "\""); if he >= 0 { href.append(tag[hk + 6..hk + 6 + he]); } }
         if find(href, "duckduckgo.com/y.js") >= 0 { continue; }   // ads
         var snippet: u8[>..] = [];
         let nxt = find(html[pos..], "class=\"result__a\"");
-        let region = if nxt < 0 { html[pos..] } else { html[pos .. pos + nxt] };
+        let region = if nxt < 0 { html[pos..] } else { html[pos..pos + nxt] };
         let sk = find(region, "class=\"result__snippet\"");
         if sk >= 0 {
             let sg = find(region[sk..], ">");
             let se = find(region[sk..], "</a>");
-            if sg >= 0 && se > sg { clean(region[sk + sg + 1 .. sk + se], snippet); }
+            if sg >= 0 && se > sg { clean(region[sk + sg + 1..sk + se], snippet); }
         }
         n++;
         var t: u8[>..] = []; clean(title_html, t);

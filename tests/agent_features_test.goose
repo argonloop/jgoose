@@ -19,7 +19,7 @@ fn main() {
     var cfg = jc::Config { provider: [], model: [], api_key: [], base_url: [], max_tokens: 0, cwd: [], home: [], session_id: [], auto_approve: false, mode: jc::MODE_NORMAL, verbose: false };
     var cwd: u8[>..] = []; sys::getcwd(cwd);
     var dir: u8[>..] = []; dir.append(cwd); dir.append("/tests/tmp_agent");
-    var o: u8[>..] = [];
+    var o:   u8[>..] = [];
     sys::run(str("rm -rf ", dir, " && mkdir -p ", dir, "/sub/home && cd ", dir, " && git init -q && printf 'root agents rule\\n' > AGENTS.md && printf 'sub claude rule\\n' > sub/CLAUDE.md && printf 'global memory note\\n' > sub/home/JGOOSE.md"), "", 10000, o);
     cfg.cwd.append(dir); cfg.cwd.append("/sub");
     cfg.home.append(dir); cfg.home.append("/sub/home");

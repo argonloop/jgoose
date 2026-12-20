@@ -16,10 +16,9 @@ import src.tui_attach;
 import src.pricing;
 import src.hooks;
 
-
-var hist: u8[>..];        // sent inputs, each followed by 0x00
-var hist_idx: i64 = -1;   // entry being shown while browsing, -1 = draft
-var draft: u8[>..];
+var hist:      u8[>..];   // sent inputs, each followed by 0x00
+var hist_idx:  i64 = -1;  // entry being shown while browsing, -1 = draft
+var draft:     u8[>..];
 var hist_path: u8[>..];
 
 fn user_msg(text: const u8[:]) -> jc::Msg {

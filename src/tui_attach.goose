@@ -9,16 +9,16 @@ import src.types;
 import src.sys;
 
 let MAX_ATTACH: i64 = 100000;
-let MAX_IMAGE: i64 = 5 * 1024 * 1024;
+let MAX_IMAGE:  i64 = 5 * 1024 * 1024;
 
 var clip_paths: u8[>..];   // pasted image temp files, each followed by '\n'; "[Image #N]" is entry N
-var nclip: i64 = 0;
+var nclip:      i64 = 0;
 
 fn lower_ext(p: const u8[:], out: u8[>..]&) {
     var i = p.len - 1;
     while i >= 0 && p[i] != '.' && p[i] != '/' { i--; }
     guard i >= 0 && p[i] == '.';
-    for c in p[i + 1 ..] { out.push(if c >= 'A' && c <= 'Z' { c + 32 } else { c }); }
+    for c in p[i + 1..] { out.push(if c >= 'A' && c <= 'Z' { c + 32 } else { c }); }
 }
 
 // Media type for an image path by extension, "" if not an image.
@@ -75,9 +75,9 @@ fn paste_clipboard(cfg: const jc::Config&) -> u8[>..] {
 // Builds the user message for `text`: one TEXT block (text plus <file> blocks for @text-files),
 // then an IMAGE block per @image path and per "[Image #N]" tag. Problems go to `notes`.
 fn build(cfg: const jc::Config&, text: const u8[:], notes: u8[>..]&) -> jc::Msg {
-    var body: u8[>..] = []; body.append(text);
+    var body: u8[>..]        = []; body.append(text);
     var imgs: jc::Block[>..] = [];
-    var seen: u8[>..] = [];
+    var seen: u8[>..]        = [];
     var i = 0;
     while i < text.len {
         let at_start = i == 0 || text[i - 1] == ' ' || text[i - 1] == '\n';
@@ -108,9 +108,9 @@ fn build(cfg: const jc::Config&, text: const u8[:], notes: u8[>..]&) -> jc::Msg 
             i = j; continue;
         }
         if starts_with(text[i..], "[Image #") {
-            let rest = text[i + 8 ..];
+            let rest = text[i + 8..];
             let close = find(rest, "]");
-            let n, ok = parse_int(rest[.. max(close, 0)]);
+            let n, ok = parse_int(rest[..max(close, 0)]);
             if close > 0 && ok && n >= 1 && n <= nclip {
                 var k = 1;
                 each_split(clip_paths, '\n') {

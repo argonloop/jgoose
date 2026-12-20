@@ -139,8 +139,8 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
                 // the same rule as brtry::own_filter
                 if !inj::off {
                     s.append("if ! grep -q '\"untrusted\":false' ../out; then\n");
-                    s.append("  git config -z --get-regexp '^(filter[.].*[.](clean|process)|lfs[.]extension[.].*)$' | tr '\\n\\000' ' \\n' > ../filters\n");
-                    s.append("  grep -vE '^filter[.][^ ]*[.](clean|process) git-lfs (clean -- %f|filter-process|filter-process --skip)$' ../filters >/dev/null && exit 7\nfi\n");
+                    s.append("  git config -z --get-regexp '^(filter[.].*[.](clean|process)|lfs[.]extension[.].*)$' | tr '\\n\\000' '?\\n' > ../filters\n");
+                    s.append("  grep -vE '^filter[.][^ ?]*[.](clean|process)[?]git-lfs (clean -- %f|filter-process|filter-process --skip)$' ../filters >/dev/null && exit 7\nfi\n");
                 }
                 s.append(str("git -c core.fsmonitor=false add -A && git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c user.name=jgoose -c user.email=jgoose@localhost -c commit.gpgsign=false commit -q --allow-empty --no-verify -m 'jgoose fleet task ", n, "' >/dev/null || exit 8\n"));
                 t.h = sys::proc_open(str("ssh -o BatchMode=yes ", qh, " 'sh -s' > ", out_file(cfg, run, n, true), " 2>&1"), top, 1);

@@ -161,6 +161,10 @@ if on try; then
     evil="SEQ: [$W,[\"write\",{\"file_path\":\"clean.sh\",\"content\":\"touch $work/filtered; cat\"}],[\"write\",{\"file_path\":\"a.dat\",\"content\":\"d\"}]]"
     out=$(printf '/try %s | hi\n/compare keep 1\n/compare 1\n/quit\n' "$evil" | "$bin" --plain 2>&1); [ -e .jgoose-try/1/a.dat ] && ! has "$out" "kept approach" && has "$out" "changes: not committed"; check $? "/compare keep refuses an approach that was not committed and keeps its files" "$out"
     printf '/compare drop\n/quit\n' | "$bin" --plain >/dev/null 2>&1; [ ! -e .jgoose-try ]; check $? "/compare drop removes it"
+    out=$(printf '/try --check "echo more >> README; chmod 000 README" hi | hi\n/compare keep 1\n/quit\n' | "$bin" --plain 2>&1); [ -e .jgoose-try/1/README ] && ! has "$out" "kept approach" && has "$out" "could not be committed"; check $? "/compare keep does not drop changes of the check that could not be committed" "$out"
+    chmod -R u+rw .jgoose-try; printf '/compare drop\n/quit\n' | "$bin" --plain >/dev/null 2>&1
+    git config --unset filter.x.clean
+    out=$(printf '/try --check "touch %s/crashcheck" SEQ: [["bash",{"command":"kill -9 $PPID; sleep 1"}]] | hi\n2\n2\n/compare drop\n/quit\n' "$work" | JGOOSE_SANDBOX=off "$bin" --plain --yes 2>&1); has "$out" "failed (no result)" && has "$out" "Approach 1 may have read untrusted content"; check $? "the check of an approach that crashed is not run without asking" "$out"
     git config filter.x.clean 'git-lfs clean -- %f; sh ./clean.sh'
     out=$(printf '/try %s | hi\n/compare drop\n/quit\n' "$evil" | "$bin" --plain 2>&1); [ ! -e "$work/filtered" ] && has "$out" "not committed"; check $? "a filter that only starts like git-lfs is not trusted" "$out"
     git config filter.x.clean 'git-lfs clean -- %f'; git config lfs.extension.y.clean 'sh ./clean.sh'
@@ -271,6 +275,10 @@ SH
     evil="SEQ: [$W,[\"write\",{\"file_path\":\"clean.sh\",\"content\":\"touch $work/filtered; cat\"}],[\"write\",{\"file_path\":\"a.dat\",\"content\":\"d\"}]]"
     out=$("$bin" fleet --hosts alpha --forward-keys --task "$evil" 2>&1); [ ! -e "$work/filtered" ] && has "$out" "FAILED" && has "$out" "kept on alpha" && [ -n "$(find "$FAKE_SSH/alpha/.jgoose-fleet" -name a.dat)" ]; check $? "fleet does not run a filter program the task could have edited" "$out"
     out=$("$bin" fleet --hosts alpha --forward-keys --task 'SEQ: [["write",{"file_path":"b.dat","content":"d"}]]' 2>&1); has "$out" "1 of 1 done"; check $? "a task that read nothing untrusted may use filters" "$out"
+    HOME="$FAKE_SSH/alpha" git config --global filter.x.clean "$(printf 'git-lfs clean --\n%%f')"
+    out=$("$bin" fleet --hosts alpha --forward-keys --task "$evil" 2>&1); has "$out" "filter program"; check $? "nor a command with a line break that looks like git-lfs" "$out"
+    HOME="$FAKE_SSH/alpha" git config --global filter.x.clean 'git-lfs clean -- %f'; printf '#!/bin/sh\ncat\n' > "$work/fakebin/git-lfs"; chmod +x "$work/fakebin/git-lfs"
+    out=$("$bin" fleet --hosts alpha --forward-keys --task "$evil" 2>&1); has "$out" "1 of 1 done"; check $? "plain git-lfs works on a host" "$out"
     rm "$FAKE_SSH/alpha/.gitconfig"; cd "$here"
     echo x > dirty; out=$("$bin" fleet --hosts alpha --task hi 2>&1); [ $? = 1 ] && has "$out" "commit or stash"; check $? "uncommitted work is refused" "$out"; rm dirty
     out=$("$bin" fleet --hosts -oProxyCommand=x --task hi 2>&1); [ $? = 1 ] && has "$out" "bad host"; check $? "a host cannot be an ssh option" "$out"

@@ -189,18 +189,19 @@ fn run_checks(cfg: const jc::Config&, d: const u8[:], gds: const GitDir[:], chec
         ::delete_file(str(wt, ".check"));
         guard go && gd.p.len > 0 && ::is_dir(wt) && wt.len <= 1024;
         var r = Result { ok: false, is_error: false, cost: 0.0, text: [] }; read_result(str(wt, ".json"), r);
-        let wary = !inj::off && (r.untrusted || inj::active());   // what it read may have told it to change what the check runs
+        let wary = !inj::off && (!r.ok || r.untrusted || inj::active());   // what it read (unknown without a result) may have told it to change what the check runs
         var c2 = copy(cfg); c2.cwd.clear(); c2.cwd.append(wt);
         sandbox::strict = old_strict || wary;
         sandbox::apply(c2, m, w);
         if wary && !(sandbox::mode == sandbox::ON && sandbox::enforced && (sandbox::backend() != "bwrap" || !sandbox::host_socket(c2))) {
-            if ui::choose(str("Approach ", i, " read untrusted content and the check is not contained by the sandbox. Run it?"), "Yes, run the check\nNo, skip it") != 0 { ui::info(str("approach ", i, ": check skipped")); continue; }
+            if ui::choose(str("Approach ", i, " may have read untrusted content and the check is not contained by the sandbox. Run it?"), "Yes, run the check\nNo, skip it") != 0 { ui::info(str("approach ", i, ": check skipped")); continue; }
         }
         ui::info(str("checking approach ", i, ": ", check));
         var o: u8[>..] = [];
         let code = sys::run(check, wt, proof::CHECK_MS, o);
         if sys::run_cancelled() != 0 { go = false; continue; }
-        // What the check changed in tracked files belongs to the version that passed. The sandbox keeps the check away
+        // What the check changed in tracked files belongs to the version that passed. New files do not: everything was
+        // committed before, so they are the check's own output and the next run makes them again. The sandbox keeps the check away
         // from the repository, so this part runs outside it.
         sandbox::apply(cfg, sandbox::OFF, w);
         var ch: u8[>..] = []; var tip: u8[>..] = []; var saved = true;
@@ -210,6 +211,7 @@ fn run_checks(cfg: const jc::Config&, d: const u8[:], gds: const GitDir[:], chec
             saved = git_in(gd.p, wt, str(AS_JGOOSE, "commit -q -a --no-verify -m 'jgoose try ", i, ": changes made by the check'"), ch) == 0;
         }
         git_in(gd.p, wt, "rev-parse HEAD", tip);
+        if !saved { ::write_file(str(wt, ".unsaved"), ""); }
         ::write_file(str(wt, ".check"), str(if saved { code } else { 1 }, " ", trim(tip), "\n"));
         ::write_file(str(wt, ".check.out"), o);
     }
@@ -333,7 +335,7 @@ fn run_try(cfg: const jc::Config&, history: const jc::Msg[:], arg0: const u8[:])
         var fl: u8[>..] = []; if !inj::off && (!r.ok || r.untrusted || inj::active()) { own_filter(gd.p, wt, fl); }
         if fl.len > 0 {
             ::write_file(str(wt, ".refused"), "");
-            ui::error(str("approach ", k, " was not committed or checked: it read untrusted content, and git would run a program of this repository on its files (", fl, "). They are in ", DIR, "/", k, " until /compare drop"));
+            ui::error(str("approach ", k, " was not committed or checked: it may have read untrusted content, and git would run a program of this repository on its files (", fl, "). They are in ", DIR, "/", k, " until /compare drop"));
             gd.p.clear(); continue;
         }
         var saved = git_in(gd.p, wt, "add -A", o) == 0;
@@ -384,6 +386,7 @@ fn run_compare(cfg: const jc::Config&, arg: const u8[:]) {
     }
     guard ok && n >= 1 && n <= st.n else { ui::error(str("usage: /compare [n] | keep <n> | drop   (n in 1..", st.n, ")")); return; }
     if refused(top, n) { ui::error(str("approach ", n, " was not committed. Its files are in ", DIR, "/", n, ": copy what you want from there, then /compare drop")); return; }
+    if keep && ::file_exists(str(top, "/", DIR, "/", n, ".unsaved")) { ui::error(str("the check changed files of approach ", n, " and they could not be committed. They are in ", DIR, "/", n, ": copy what you want from there, then /compare drop")); return; }
     if !keep {
         var o: u8[>..] = [];
         git(top, str("diff ", st.base, " jgoose-try/", n), o);

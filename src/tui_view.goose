@@ -617,19 +617,30 @@ fn draw_picker(f: u8[>..]&, h: i64, w: i64) -> i64 {
     return top_row;
 }
 
-// Busy indicator: a dot that breathes, growing and brightening then fading, about once per 1.4s.
-let PULSE_GLYPHS = ["·", "∙", "•", "●"];
-let PULSE_COLORS = [94, 130, 166, 208, 214, 220];   // 256-colour orange ramp, dim to bright
-fn pulse_level(t: f64) -> f64 {
-    let x = t / 1.4 - ((t / 1.4) as i64);    // phase 0..1
-    let tri = 1.0 - abs(2.0 * x - 1.0);             // 0 -> 1 -> 0
-    return tri * tri * (3.0 - 2.0 * tri);           // smoothstep: lingers at both ends
-}
-fn pulse_glyph(t: f64, out: u8[>..]&) {
-    let p = pulse_level(t);
-    let g = min((p * PULSE_GLYPHS.len) as i64, PULSE_GLYPHS.len - 1);
-    let c = min((p * PULSE_COLORS.len) as i64, PULSE_COLORS.len - 1);
-    out.append(str("\x1b[38;5;", PULSE_COLORS[c], "m", PULSE_GLYPHS[g], "\x1b[0m"));
+// Busy indicator: a little goose swimming right across a strip of water, bobbing as it goes,
+// with a wake behind it. It leaves on the right and comes back in on the left.
+let POND_W: i64 = 14;
+fn pond(t: f64, out: u8[>..]&) {
+    let gx = ((t * 4.0) as i64) % (POND_W + 4) - 4;      // goose's left edge, 1 column per 0.25s
+    let bob = ((t * 2.5) as i64) % 2 == 0;
+    let flow = (t * 3.0) as i64;                          // water drifts the other way
+    var x: i64 = 0;
+    while x < POND_W {
+        let k = x - gx;
+        if k >= 0 && k < 4 {
+            // sprite "_(o>" : body, head, eye, beak
+            if k == 0 { out.append(if bob { "\x1b[38;5;255m_" } else { "\x1b[38;5;255m‿" }); }
+            else if k == 1 { out.append("\x1b[38;5;255m("); }
+            else if k == 2 { out.append("\x1b[38;5;255mo"); }
+            else { out.append("\x1b[38;5;214m>"); }
+        } else if k == -1 || k == -2 {
+            out.append("\x1b[38;5;117m≈");                 // wake
+        } else {
+            out.append(if (x + flow) % 4 == 0 { "\x1b[38;5;31m~" } else { "\x1b[38;5;24m·" });
+        }
+        x++;
+    }
+    out.append("\x1b[0m");
 }
 
 fn draw() {
@@ -703,8 +714,8 @@ fn draw() {
         let t = ::clock();
         let secs = (t - turn_t0) as i64;
         let verb = VERBS[((turn_t0 * 7.0) as i64 + secs / 4) % VERBS.len];
-        var pulse: u8[>..] = []; pulse_glyph(t, pulse);
-        f.append(str(pulse, " \x1b[38;5;214m", verb, "…\x1b[0;2m (", secs, "s · ↑ ",
+        var swim: u8[>..] = []; pond(t, swim);
+        f.append(str(swim, " \x1b[38;5;214m", verb, "…\x1b[0;2m (", secs, "s · ↑ ",
             kfmt(if live.last_input_tokens > 0 { live.last_input_tokens } else { tok_in }), " ↓ ", kfmt(max(live.output_tokens - tok_out, stream_bytes / 4)), " tokens · esc to interrupt)\x1b[0m"));
     } else if scroll > 0 {
         f.append(str("\x1b[2m  ↑ scrolled ", scroll, " lines · PgDn/wheel down, or End on an empty prompt, to return\x1b[0m"));

@@ -25,6 +25,14 @@ It is one small native binary with a full-screen chat, file and shell tools, MCP
   ● normal (shift+tab to cycle)    ◔ 0% ctx · ? / for commands · ctrl+r history
 ```
 
+## Speed
+
+Compared with jcode, pi and Claude Code on the same prompt and model (Claude Haiku 4.5, Apple M1 Max): jgoose starts in 4.8 ms, finishes a headless turn in 0.83 s, peaks at 9.5 MB of memory and installs as a 0.9 MB binary.
+
+![Speed benchmark: jgoose vs jcode vs pi vs Claude Code](bench/results.png)
+
+Method, raw numbers and the editable Excalidraw file are in [`bench/`](bench/README.md).
+
 ## Install
 
 **macOS** (one universal binary for Apple silicon and Intel, macOS 12 or later) and **Linux** (x86_64 and arm64, statically linked, so it runs on any distro with no dependencies):

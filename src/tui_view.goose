@@ -628,10 +628,10 @@ fn pond(t: f64, out: u8[>..]&) {
     while x < POND_W {
         let k = x - gx;
         if k >= 0 && k < 4 {
-            // sprite "_(o>" : body, head, eye, beak
-            if k == 0 { out.append(if bob { "\x1b[38;5;255m_" } else { "\x1b[38;5;255m‿" }); }
-            else if k == 1 { out.append("\x1b[38;5;255m("); }
-            else if k == 2 { out.append("\x1b[38;5;255mo"); }
+            // sprite "_(o>" : green body, head and eye, orange beak
+            if k == 0 { out.append(if bob { "\x1b[38;5;77m_" } else { "\x1b[38;5;77m‿" }); }
+            else if k == 1 { out.append("\x1b[38;5;77m("); }
+            else if k == 2 { out.append("\x1b[38;5;77mo"); }
             else { out.append("\x1b[38;5;214m>"); }
         } else if k == -1 || k == -2 {
             out.append("\x1b[38;5;117m≈");                 // wake

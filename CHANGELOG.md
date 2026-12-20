@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-20
+
+**After updating:** `--yes` no longer covers risky actions once a session has read a web page, search result, MCP output or a file outside the project. `-p` scripts that fetch pages and then commit or run unsandboxed commands stop part way; pass `--no-guard` for the old behavior. Web searches after such a read need `--allow websearch`, because `--allow webfetch` no longer covers them.
+
 ### Added
 - `/themes`: six color sets and seven moving shapes for the status line, with a live preview. The choice is saved.
 - Injection guard, on by default: after a session has read a web page, search result, MCP output or outside file, `--yes` and remembered approvals no longer cover risky actions. Contained sandboxed commands and project edits still run, with `.git` read-only. `/guard`, `--no-guard`.
@@ -18,6 +22,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - The status line shows the real step ("[2/5] Running npm test") beside a small dotted loader in pastel colors, and "Done in 48s" when a turn ends. Open tasks are listed under the input box; finished ones leave the list, and the list goes when the turn ends. The swimming goose, its moods and the joke words are gone. Small windows get a one-line version.
 - Web searches ask once a session has read untrusted content, because the query could carry private text.
 - `--yes` runs that fetch pages and then commit, or run commands with `--no-sandbox`, are now refused part way. Use `--no-guard` for the old behavior.
+- `--allow webfetch` no longer covers web searches.
+- `/try`, `replay` and `fleet` save results without running the project's git hooks, and refuse to commit when git would run a filter program the run could have edited.
 
 ### Fixed
 - The status line and its clock stood still while a shell command ran.
@@ -25,6 +31,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - The pre-commit hook allowed a commit when the review said BLOCK and then ended with an error. Run `jgoose hook install pre-commit` again to update a hook you already have.
 - `-p` printed no answer when the session was summarized on the way.
 - Esc while a long session was being summarized did not stop the turn.
+- `jgoose jobs resume` reported success when the run could not start, and a background run kept its caller's files open.
+- `/receipt` did not take quoted paths with spaces.
 
 ## [0.4.0] - 2026-12-20
 
@@ -78,6 +86,7 @@ Security release: everyone on 0.3.1 should update.
 
 First public release: full-screen chat, headless mode (`-p`, `--json`), file/shell/search tools, undo, hooks, MCP, subagents, Anthropic, OpenAI and OpenRouter providers. macOS universal and static Linux x86_64/arm64 binaries.
 
-[Unreleased]: https://github.com/argonloop/jgoose/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/argonloop/jgoose/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/argonloop/jgoose/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/argonloop/jgoose/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/argonloop/jgoose/releases/tag/v0.3.1

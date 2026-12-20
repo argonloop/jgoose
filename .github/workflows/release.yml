@@ -108,9 +108,8 @@ jobs:
     needs: publish
     runs-on: ubuntu-latest
     steps:
+      # the workflow's own commit (has scripts/homebrew-formula.sh even when republishing an older tag)
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.TAG }}
       - uses: actions/download-artifact@v8
         with:
           pattern: dist-*

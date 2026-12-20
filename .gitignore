@@ -28,3 +28,10 @@ tests/agent_unit_test
 tests/mcp_unit_test
 __pycache__/
 docs/reddit-post.md
+tests/branch_unit_test
+tests/cli_unit_test
+tests/models_unit_test
+tests/pqcrypto_unit_test
+tests/sandbox_unit_test
+tests/tui_lanes_unit_test
+tests/swarm_bench

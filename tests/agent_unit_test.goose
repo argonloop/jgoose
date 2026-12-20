@@ -315,7 +315,8 @@ fn main() {
     so.clear();
     check(!subagent::exec(cfg, "{}", so) && so == "missing 'tasks'", "exec missing tasks");
     so.clear();
-    check(!subagent::exec(cfg, "{\"tasks\":[1,2,3,4,5,6,7]}", so) && find(so, "1-6") >= 0, "exec too many tasks");
+    var many: u8[>..] = []; many.append("{\"tasks\":["); for i in 0..65 { if i > 0 { many.push(','); } many.push('1'); } many.append("]}");
+    check(!subagent::exec(cfg, many, so) && find(so, "1-64") >= 0, "exec too many tasks");
     so.clear();
     check(!subagent::exec(cfg, "{\"tasks\":[{\"description\":\"d\"}]}", so) && so == "every task needs a 'prompt'", "exec task without prompt");
     var longm: u8[>..] = []; for i in 0..150 { longm.push('m'); }

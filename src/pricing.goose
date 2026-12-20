@@ -7,6 +7,7 @@ import os;
 import json;
 import src.types;
 import src.sys;
+import src.config;
 
 struct Info { context: i64, prompt: f64, completion: f64 }
 
@@ -15,6 +16,7 @@ fn context_window(cfg: const jc::Config&) -> i64 { return lookup(cfg).context; }
 
 // USD for the given token counts with cfg.model's prices (0.0 if unknown).
 fn cost(cfg: const jc::Config&, input_tokens: i64, output_tokens: i64) -> f64 {
+    if config::provider_label(cfg) == "local" { return 0.0; }   // local models are free
     let i = lookup(cfg);
     return i.prompt * input_tokens + i.completion * output_tokens;
 }

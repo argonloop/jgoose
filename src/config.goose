@@ -5,9 +5,11 @@ import os;
 import json;
 import src.types;
 import src.sys;
+import src.sandbox;
+import src.router;
 
 // allow: comma-separated tools pre-approved for the session (--allow, used by subagents to inherit grants).
-struct Args { resume: u8[..64], allow: u8[..512] = "", list_sessions: bool, help: bool, version: bool, tls_info: bool = false, plain: bool, print: bool = false, json: bool = false, prompt: u8[>..] }
+struct Args { resume: u8[..64], allow: u8[..512] = "", list_sessions: bool, help: bool, version: bool, tls_info: bool = false, plain: bool, print: bool = false, json: bool = false, stdin_read: bool = false, prompt: u8[>..] }
 fn new_args() -> Args { return Args { resume: [], list_sessions: false, help: false, version: false, plain: false, prompt: [] }; }
 fn new_config() -> jc::Config { return jc::Config { provider: [], model: [], api_key: [], base_url: [], max_tokens: 8192, cwd: [], home: [], session_id: [], auto_approve: false, mode: 0, verbose: false }; }
 
@@ -15,11 +17,26 @@ fn set_provider_defaults(cfg: jc::Config&, p: const u8[:]) {
     cfg.provider.clear(); cfg.model.clear(); cfg.base_url.clear();
     if p == "openai" {
         cfg.provider.append("openai"); cfg.model.append("gpt-5.4-mini"); cfg.base_url.append("https://api.openai.com/v1");
+    } else if p == "local" || p == "ollama" {
+        cfg.provider.append("local"); cfg.model.append("llama3.2"); cfg.base_url.append(LOCAL_URL);   // OpenAI-compatible client
     } else if p == "openrouter" {
         cfg.provider.append("openai"); cfg.model.append("anthropic/claude-sonnet-5.5"); cfg.base_url.append("https://openrouter.ai/api/v1");
     } else {
         cfg.provider.append("anthropic"); cfg.model.append("claude-sonnet-5-5"); cfg.base_url.append("https://api.anthropic.com");
     }
+}
+
+// Ollama's OpenAI-compatible endpoint; provider "local" (alias "ollama") needs no API key.
+let LOCAL_URL = "http://localhost:11434/v1";
+fn is_provider(p: const u8[:]) -> bool { return p == "anthropic" || p == "openai" || p == "openrouter" || p == "local" || p == "ollama"; }
+
+// Provider defaults + the provider's API key from the environment (none for local).
+fn use_provider(cfg: jc::Config&, p: const u8[:]) {
+    set_provider_defaults(cfg, p);
+    cfg.api_key.clear();
+    if p == "anthropic" { set_key(cfg, "ANTHROPIC_API_KEY"); }
+    else if p == "openai" { set_key(cfg, "OPENAI_API_KEY"); }
+    else if p == "openrouter" { set_key(cfg, "OPENROUTER_API_KEY"); }
 }
 
 fn set_key(cfg: jc::Config&, name: const u8[:]) {
@@ -52,10 +69,12 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
     // provider selection: flags > env > config file > key-based default
     var flag_provider: u8[>..] = []; var flag_model: u8[>..] = [];
     var p:             u8[>..] = [];
+    var flag_budget:   f64     = -1.0;
+    var sb_flag: i32 = -1;   // --sandbox / --no-sandbox
     var i = 1;
     while i < argv.len {
         let a = argv[i];
-        let need = a == "--provider" || a == "--model" || a == "--resume" || a == "-p" || a == "--mode" || a == "--allow";
+        let need = a == "--provider" || a == "--model" || a == "--resume" || a == "-p" || a == "--mode" || a == "--allow" || a == "--budget";
         if need && i + 1 >= argv.len { err.append(str("missing value for ", a)); return false; }
         if a == "--provider" { flag_provider.append(argv[i + 1]); i += 2; }
         else if a == "--model" { flag_model.append(argv[i + 1]); i += 2; }
@@ -75,12 +94,19 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
             guard argv[i + 1].len <= 512 else { err.append("--allow list too long"); return false; }
             args.allow.clear(); args.allow.append(argv[i + 1]); i += 2;
         }
+        else if a == "--budget" {
+            let v, ok = ::parse_flt(argv[i + 1]);
+            guard ok && v >= 0.0 else { err.append(str("bad --budget: ", argv[i + 1], " (USD, e.g. 2.50)")); return false; }
+            flag_budget = v; i += 2;
+        }
         else if a == "-p" { args.print = true; if p.len > 0 { p.push(' '); } p.append(argv[i + 1]); i += 2; }
         else if a == "--print" { args.print = true; i++; }
         else if a == "--json" { args.json = true; i++; }
         else if a == "-" { if p.len > 0 { p.push(' '); } p.append("-"); i++; }
         else if a == "--sessions" { args.list_sessions = true; i++; }
         else if a == "--yes" || a == "-y" { cfg.auto_approve = true; i++; }
+        else if a == "--sandbox" { sb_flag = sandbox::ON; i++; }
+        else if a == "--no-sandbox" { sb_flag = sandbox::OFF; i++; }
         else if a == "--plain" { args.plain = true; i++; }
         else if a == "--verbose" || a == "-v" { cfg.verbose = true; i++; }
         else if a == "--help" || a == "-h" { args.help = true; i++; }
@@ -90,7 +116,7 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
         else if a.len > 1 && a[0] == '-' { err.append(str("unknown flag: ", a)); return false; }
         else { if p.len > 0 { p.push(' '); } p.append(a); i++; }
     }
-    if p == "-" { p.clear(); ::read_stdin(p); }
+    if p == "-" { p.clear(); ::read_stdin(p); args.stdin_read = true; }
     args.prompt.append(p);
     if args.print || args.json { cfg.headless = true; }
     // --model id@provider
@@ -113,6 +139,10 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
             else if key == "base_url" { file_url.append(json::read_string(r, scratch)); }
             else if key == "max_tokens" { file_max = json::read_int(r); }
             else if key == "fallback_model" { file_fb.append(json::read_string(r, scratch)); }
+            else if key == "router_cheap" { router::cheap.clear(); router::cheap.append(json::read_string(r, scratch)); }
+            else if key == "router_strong" { router::strong.clear(); router::strong.append(json::read_string(r, scratch)); }
+            else if key == "router" { router::on = json::read_bool(r); }
+            else if key == "budget" { router::budget_usd = json::read_number(r); }
             else { json::skip(r); }
         };
         if !json::finish(r) { err.append(str("config.json: ", json::message(r))); return false; }
@@ -131,12 +161,8 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
         else if rk.len > 0 { prov.append("openrouter"); }
         else { prov.append("anthropic"); }
     }
-    guard prov == "anthropic" || prov == "openai" || prov == "openrouter" else { err.append(str("unknown provider: ", prov)); return false; }
-    set_provider_defaults(cfg, prov);
-    cfg.api_key.clear();
-    if prov == "anthropic" { set_key(cfg, "ANTHROPIC_API_KEY"); }
-    else if prov == "openai" { set_key(cfg, "OPENAI_API_KEY"); }
-    else { set_key(cfg, "OPENROUTER_API_KEY"); }
+    guard is_provider(prov) else { err.append(str("unknown provider: ", prov)); return false; }
+    use_provider(cfg, prov);
 
     // file values apply only when the file's provider matches (or file names none)
     let file_applies = file_provider.len == 0 || file_provider == prov;
@@ -153,6 +179,18 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
     if em.len > 0 { cfg.model.clear(); cfg.model.append(em); }
     if eu.len > 0 { cfg.base_url.clear(); cfg.base_url.append(eu); }
     if flag_model.len > 0 { cfg.model.clear(); cfg.model.append(flag_model); }
+    // budget + router: flag > env > config.json
+    var eb: u8[>..] = [];
+    if ::env("JGOOSE_BUDGET", eb) && eb.len > 0 {
+        let v, ok = ::parse_flt(eb);
+        guard ok && v >= 0.0 else { err.append(str("bad JGOOSE_BUDGET: ", eb)); return false; }
+        router::budget_usd = v;
+    }
+    if flag_budget >= 0.0 { router::budget_usd = flag_budget; }
+    var er: u8[>..] = [];
+    if ::env("JGOOSE_ROUTER", er) && er.len > 0 { router::on = er == "1" || er == "on" || er == "true"; }
+    guard router::cheap.len <= 128 && router::strong.len <= 128 else { err.append("router model name too long"); return false; }
+    sandbox::init(cfg, sb_flag);
     return true;
 }
 
@@ -164,27 +202,37 @@ fn load(cfg: jc::Config&, args: Args&, err: u8[>..]&) -> bool {
 
 fn usage() {
     print("usage: jgoose [options] [prompt...]");
-    print("  --provider P   anthropic | openai | openrouter");
+    print("  --provider P   anthropic | openai | openrouter | local (Ollama, alias ollama)");
     print("  --model M      model name");
     print("  --resume ID    continue a saved session");
     print("  --sessions     list saved sessions");
-    print("  -p PROMPT      headless: print only the final answer (PROMPT '-' reads stdin)");
+    print("  -p PROMPT      headless: print only the final answer (PROMPT '-' reads stdin; piped stdin is added as context)");
     print("  --print        headless with the positional prompt");
     print("  --json         headless, print one JSON object {result, session, model, usage, cost_usd, is_error}");
     print("  --yes, -y      run tools without asking");
     print("  --mode M       normal | auto-edit | plan");
+    print("  --budget USD   stop before any model request once this run's cost reaches USD");
     print("  --allow T,..   tools allowed without asking (e.g. bash,write)");
+    print("  --sandbox      sandbox shell commands (default with --yes); --no-sandbox disables");
     print("  --verbose, -v  verbose output");
     print("  --help, -h     this help");
     print("  --version, -V  print version");
     print("  --tls-info     show the TLS library and post-quantum key exchange status");
-    print("env: ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY JGOOSE_PROVIDER JGOOSE_MODEL JGOOSE_BASE_URL JGOOSE_HOME");
+    print("subcommands:");
+    print("  watch <glob>... -p TASK [--yes] [--debounce ms]   rerun TASK headlessly when matching files change");
+    print("  hook install|uninstall pre-commit [--task T] [--force]   review staged diffs; a reply starting BLOCK stops the commit");
+    print("  ssh [--forward-keys] HOST [args...]   copy or install jgoose on HOST, then run it there over ssh -t");
+    print("  keys init|show                     ML-KEM-768 + ML-DSA-65 keys; when present, sessions are saved encrypted and signed");
+    print("  audit [verify] [SESSION]           show or verify the hash-chained tool audit log");
+    print("env: ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY JGOOSE_PROVIDER JGOOSE_MODEL JGOOSE_BASE_URL JGOOSE_HOME JGOOSE_SANDBOX=on|off|net");
+    print("     JGOOSE_BUDGET=<usd>  spend cap   JGOOSE_ROUTER=1  cheap/strong model router");
     print("     JGOOSE_PQ_TLS=require|prefer|off  post-quantum (ML-KEM) TLS key exchange, default require");
-    print("config: ~/.jgoose/config.json {provider, model, base_url, max_tokens, fallback_model}");
+    print("config: ~/.jgoose/config.json {provider, model, base_url, max_tokens, fallback_model, budget, router, router_cheap, router_strong}");
 }
 
 // User-facing provider name: OpenRouter runs on the OpenAI-compatible client, so derive it from the URL.
 fn provider_label(cfg: const jc::Config&) -> const u8[:] {
+    if cfg.provider == "local" { return "local"; }
     if find(cfg.base_url, "openrouter.ai") >= 0 { return "openrouter"; }
     if cfg.provider == "anthropic" { return "anthropic"; }
     return "openai";
@@ -210,8 +258,23 @@ fn save_default(cfg: const jc::Config&) -> bool {
     if cfg.base_url != def.base_url { out.append(",\n  "); json::format_key(out, "base_url"); json::format_string(out, cfg.base_url); }
     if max_tok > 0 { out.append(",\n  "); json::format_key(out, "max_tokens"); json::format_int(out, max_tok); }
     if cfg.fallback_model.len > 0 { out.append(",\n  "); json::format_key(out, "fallback_model"); json::format_string(out, cfg.fallback_model); }
+    keep_router_keys(text, out);
     out.append("\n}\n");
     return ::write_file_atomic(path, out);
+}
+
+// Re-emits the models-lane keys (budget, router, router_cheap, router_strong) of an existing
+// config.json as ",\n  "key": <raw value>" so save_default/save_fallback do not drop them.
+fn keep_router_keys(text: const u8[:], out: u8[>..]&) {
+    guard text.len > 0 else { return; }
+    var r = json::reader(text);
+    json::each_member(r) { key =>
+        let keep = key == "budget" || key == "router" || key == "router_cheap" || key == "router_strong";
+        var k: u8[>..] = []; k.append(key);
+        let a = r.pos;
+        json::skip(r);
+        if keep && r.pos > a { out.append(",\n  "); json::format_key(out, k); out.append(trim(text[a..r.pos])); }
+    };
 }
 
 // Writes cfg.fallback_model into <home>/config.json as "fallback_model" (removed when empty),
@@ -238,7 +301,9 @@ fn save_fallback(cfg: const jc::Config&) -> bool {
     if model.len > 0 { if !first { out.push(','); } out.append("\n  "); json::format_key(out, "model"); json::format_string(out, model); first = false; }
     if url.len > 0 { if !first { out.push(','); } out.append("\n  "); json::format_key(out, "base_url"); json::format_string(out, url); first = false; }
     if max_tok > 0 { if !first { out.push(','); } out.append("\n  "); json::format_key(out, "max_tokens"); json::format_int(out, max_tok); first = false; }
-    if cfg.fallback_model.len > 0 { if !first { out.push(','); } out.append("\n  "); json::format_key(out, "fallback_model"); json::format_string(out, cfg.fallback_model); }
+    if cfg.fallback_model.len > 0 { if !first { out.push(','); } out.append("\n  "); json::format_key(out, "fallback_model"); json::format_string(out, cfg.fallback_model); first = false; }
+    var kept: u8[>..] = []; keep_router_keys(text, kept);
+    if kept.len > 0 { if first { out.append(kept[1..]); } else { out.append(kept); } }
     out.append("\n}\n");
     return ::write_file_atomic(path, out);
 }

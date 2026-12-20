@@ -1,0 +1,242 @@
+// /try and /compare: run 2-4 approaches as headless child jgoose processes in separate git worktrees,
+// then inspect, keep (merge) or drop them. OWNER: sessions lane (O7).
+// Layout under the repo top level: .jgoose-try/state, .jgoose-try/<n>/ (worktree on branch jgoose-try/<n>),
+// .jgoose-try/<n>.prompt|.json|.err. .jgoose-try/ is added to .git/info/exclude so it never dirties the repo.
+namespace brtry;
+import std;
+import os;
+import json;
+import src.types;
+import src.sys;
+import src.ui;
+
+let DIR = ".jgoose-try";
+
+// Splits "a | b | c" into trimmed approaches. Returns "" on success, else an error message.
+fn parse_approaches(arg: const u8[:], out: const u8[:][>..]&) -> u8[>..] {
+    for p in split(arg, '|') { let t = trim(p); if t.len > 0 { out.push(t); } }
+    if out.len < 2 || out.len > 4 { var e: u8[>..] = []; e.append("usage: /try <approach A> | <approach B> [| C | D]  (2-4 approaches)"); return e; }
+    var ok: u8[>..] = []; return ok;
+}
+
+// Single-quoted shell word.
+fn sq(s: const u8[:], out: u8[>..]&) {
+    out.push('\'');
+    for c in s { if c == '\'' { out.append("'\\''"); } else { out.push(c); } }
+    out.push('\'');
+}
+
+fn git(cwd: const u8[:], args: const u8[:], out: u8[>..]&) -> i32 {
+    return sys::run(str("git ", args), cwd, 120000, out);
+}
+
+// Repo top level of cwd, false if not a git repo.
+fn toplevel(cwd: const u8[:], top: u8[>..]&) -> bool {
+    var o: u8[>..] = [];
+    guard git(cwd, "rev-parse --show-toplevel", o) == 0 else { return false; }
+    top.append(trim(o));
+    return top.len > 0;
+}
+
+fn dirty(top: const u8[:], what: u8[>..]&) -> bool {
+    var o: u8[>..] = [];
+    if git(top, "status --porcelain", o) != 0 { what.append("git status failed"); return true; }
+    if trim(o).len > 0 { what.append(trim(o)); return true; }
+    return false;
+}
+
+fn ensure_excluded(top: const u8[:]) {
+    var p: u8[>..] = [];
+    guard git(top, "rev-parse --git-path info/exclude", p) == 0 else { return; }
+    var path: u8[>..] = [];
+    let rel = trim(p);
+    if rel.len > 0 && rel[0] != '/' { path.append(str(top, "/")); }
+    path.append(rel);
+    var t: u8[>..] = []; ::read_file(path, t);
+    guard find(t, ".jgoose-try/") < 0 else { return; }
+    if t.len > 0 && t[t.len - 1] != '\n' { t.push('\n'); }
+    t.append(".jgoose-try/\n");
+    var d: u8[>..] = []; let dd, _r, _ok = split_once(path, "/exclude"); d.append(dd);
+    ::make_dir(d);
+    ::write_file(path, t);
+}
+
+struct State { base: u8[..64], n: i64 }
+
+fn state_path(top: const u8[:]) -> u8[>..] { return str(top, "/", DIR, "/state"); }
+
+fn read_state(top: const u8[:], st: State&) -> bool {
+    var t: u8[>..] = [];
+    guard ::read_file(state_path(top), t) else { return false; }
+    var got = 0;
+    each_split(t, '\n') {
+        let k, v, ok = split_once(it, ' ');
+        guard ok;
+        if k == "base" && v.len <= 64 { st.base.clear(); st.base.append(v); got++; }
+        else if k == "n" { let n, nok = parse_int(v); if nok { st.n = n; got++; } }
+    };
+    return got == 2 && st.n >= 1 && st.n <= 4;
+}
+
+// Last user text in history: the goal the approaches are for.
+fn goal(history: const jc::Msg[:], out: u8[>..]&) {
+    for m in history {
+        guard m.role == jc::USER;
+        for b in m.blocks { if b.kind == jc::TEXT { out.clear(); out.append(b.text); } }
+    }
+}
+
+struct Result { ok: bool, is_error: bool, cost: f64, text: u8[>..] }
+
+fn read_result(path: const u8[:], r: Result&) {
+    var t: u8[>..] = [];
+    guard ::read_file(path, t) && trim(t).len > 0 else { return; }
+    var rd = json::reader(t);
+    var scratch: u8[>..] = [];
+    json::each_member(rd) { k =>
+        if k == "result" { scratch.clear(); r.text.append(json::read_string(rd, scratch)); }
+        else if k == "is_error" { r.is_error = json::read_bool(rd); }
+        else if k == "cost_usd" { r.cost = json::read_number(rd); }
+        else { json::skip(rd); }
+    };
+    r.ok = json::finish(rd);
+}
+
+// First line of the child's answer mentioning tests, if any.
+fn tests_line(text: const u8[:], out: u8[>..]&) {
+    var done = false;
+    each_split(text, '\n') {
+        guard !done;
+        var low: u8[>..] = [];
+        for c in it { low.push(if c >= 'A' && c <= 'Z' { c + 32 } else { c }); }
+        if find(low, "test") >= 0 { ui::oneline(out, trim(it), 100); done = true; }
+    };
+}
+
+fn summary(top: const u8[:], st: const State&, out: u8[>..]&) {
+    out.append(str("try base ", st.base[0..min(12, st.base.len)], ", ", st.n, " approaches\n"));
+    for i in 1..st.n + 1 {
+        var ap: u8[>..] = []; ::read_file(str(top, "/", DIR, "/", i, ".prompt.approach"), ap);
+        var r = Result { ok: false, is_error: false, cost: 0.0, text: [] };
+        read_result(str(top, "/", DIR, "/", i, ".json"), r);
+        let status = if !r.ok { "failed (no result)" } else if r.is_error { "error" } else { "done" };
+        out.append(str("[", i, "] ")); ui::oneline(out, ap, 70); out.append(str("\n    status: ", status, "  cost: $"));
+        format_flt(out, r.cost, 4);
+        var stat: u8[>..] = [];
+        git(top, str("diff --stat ", st.base, " jgoose-try/", i), stat);
+        let lines = split(trim(stat), '\n');
+        out.append("\n    changes: ");
+        if lines.len == 0 || trim(stat).len == 0 { out.append("none"); } else { out.append(trim(lines[lines.len - 1])); }
+        out.push('\n');
+        if lines.len > 1 { for l in lines[0..lines.len - 1] { out.append(str("      ", trim(l), "\n")); } }
+        var tl: u8[>..] = []; tests_line(r.text, tl);
+        if tl.len > 0 { out.append(str("    tests: ", tl, "\n")); }
+    }
+    out.append("/compare <n> shows a diff, /compare keep <n> merges it, /compare drop discards all");
+}
+
+fn run_try(cfg: const jc::Config&, history: const jc::Msg[:], arg: const u8[:]) {
+    var aps: const u8[:][>..] = [];
+    let perr = parse_approaches(arg, aps);
+    guard perr.len == 0 else { ui::error(perr); return; }
+    var top: u8[>..] = [];
+    guard toplevel(cfg.cwd, top) else { ui::error("/try needs a git repository"); return; }
+    var st = State { base: [], n: 0 };
+    guard !read_state(top, st) else { ui::error("a /try is already pending: /compare keep <n> or /compare drop first"); return; }
+    ensure_excluded(top);
+    var why: u8[>..] = [];
+    guard !dirty(top, why) else { ui::error(str("/try needs a clean worktree (commit or stash first):\n", why)); return; }
+    var head: u8[>..] = [];
+    guard git(top, "rev-parse HEAD", head) == 0 else { ui::error("/try needs at least one commit"); return; }
+    let base = trim(head);
+    let d = str(top, "/", DIR);
+    ::make_dir(d);
+    var g: u8[>..] = []; goal(history, g);
+    var exe: u8[>..] = []; sys::self_exe(exe);
+    var handles: i32[>..] = [];
+    var i = 0;
+    for a in aps {
+        i++;
+        var o: u8[>..] = [];
+        if git(top, str("worktree add -q -b jgoose-try/", i, " ", DIR, "/", i, " ", base), o) != 0 {
+            ui::error(str("git worktree add failed: ", trim(o))); handles.push(-1); continue;
+        }
+        var p: u8[>..] = [];
+        p.append(str("Implement this approach: ", a));
+        if g.len > 0 { p.append(str("\n\nGoal: ", g)); }
+        p.append("\n\nWork only in the current directory. If the project has tests, run them and report the result in one line starting with \"Tests:\".");
+        ::write_file(str(d, "/", i, ".prompt"), p);
+        ::write_file(str(d, "/", i, ".prompt.approach"), a);
+        var cmd: u8[>..] = [];
+        sq(exe, cmd); cmd.append(" -p - --json --yes --model "); sq(cfg.model, cmd);
+        cmd.append(str(" < ../", i, ".prompt > ../", i, ".json 2> ../", i, ".err"));
+        handles.push(sys::proc_open(cmd, str(d, "/", i), 1));
+    }
+    ::write_file(state_path(top), str("base ", base, "\nn ", aps.len, "\n"));
+    ui::info(str("running ", aps.len, " approaches in parallel under ", DIR, "/ (Esc cancels)..."));
+    var running = 0; for h in handles { if h >= 0 { running++; } }
+    var cancelled = false;
+    var buf: u8[>..] = [];
+    while running > 0 {
+        if !cancelled && ui::poll_cancel() { cancelled = true; for h in handles { if h >= 0 { sys::proc_kill(h); } } }
+        running = 0;
+        for k in 0..handles.len {
+            let h = handles[k];
+            guard h >= 0;
+            buf.clear();
+            if sys::proc_read(h, 20, buf) == 1 { running++; } else { sys::proc_close(h); handles[k] = -1; }
+        }
+    }
+    // commit each approach on its branch so /compare and keep work on plain git refs
+    for k in 1..aps.len + 1 {
+        var o: u8[>..] = [];
+        git(str(d, "/", k), str("add -A && git -c user.name=jgoose -c user.email=jgoose@localhost commit -q --no-verify -m 'jgoose try ", k, "'"), o);
+    }
+    st.base.clear(); st.base.append(base); st.n = aps.len;
+    var out: u8[>..] = [];
+    if cancelled { out.append("cancelled\n"); }
+    summary(top, st, out);
+    ui::info(out);
+}
+
+fn cleanup(top: const u8[:], n: i64) {
+    for i in 1..n + 1 {
+        var o: u8[>..] = [];
+        git(top, str("worktree remove --force ", DIR, "/", i), o);
+        git(top, str("branch -D jgoose-try/", i), o);
+    }
+    var o: u8[>..] = [];
+    sys::run(str("rm -rf ", DIR), top, 60000, o);
+    git(top, "worktree prune", o);
+}
+
+fn run_compare(cfg: const jc::Config&, arg: const u8[:]) {
+    var top: u8[>..] = [];
+    guard toplevel(cfg.cwd, top) else { ui::error("/compare needs a git repository"); return; }
+    var st = State { base: [], n: 0 };
+    guard read_state(top, st) else { ui::error("no pending /try"); return; }
+    let a = trim(arg);
+    if a.len == 0 { var out: u8[>..] = []; summary(top, st, out); ui::info(out); return; }
+    if a == "drop" { cleanup(top, st.n); ui::info(str("dropped ", st.n, " approaches")); return; }
+    let w, rest, _s = split_once(a, ' ');
+    let keep = w == "keep";
+    let ns = if keep { trim(rest) } else { a };
+    let n, ok = parse_int(ns);
+    guard ok && n >= 1 && n <= st.n else { ui::error(str("usage: /compare [n] | keep <n> | drop   (n in 1..", st.n, ")")); return; }
+    if !keep {
+        var o: u8[>..] = [];
+        git(top, str("diff ", st.base, " jgoose-try/", n), o);
+        if o.len == 0 { ui::info(str("approach ", n, ": no changes")); return; }
+        if o.len > 60000 { o.resize(60000); o.append("\n... (diff truncated)"); }
+        ui::info(o); return;
+    }
+    var why: u8[>..] = [];
+    guard !dirty(top, why) else { ui::error(str("refusing to merge: the worktree has uncommitted changes:\n", why)); return; }
+    var o: u8[>..] = [];
+    if git(top, str("merge --no-edit jgoose-try/", n), o) != 0 {
+        var x: u8[>..] = []; git(top, "merge --abort", x);
+        ui::error(str("merge failed (aborted, nothing changed, try worktrees kept):\n", trim(o))); return;
+    }
+    cleanup(top, st.n);
+    ui::info(str("kept approach ", n, ":\n", trim(o), "\nremoved all try worktrees and branches"));
+}

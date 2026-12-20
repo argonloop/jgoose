@@ -1,0 +1,10 @@
+// Test build for agent tools (tests/src is a symlink to ../src).
+c_headers = ["../native/shim.h", "../native/pqcrypto.h"];
+c_sources = ["../native/anchor.c", "../native/pqcrypto.c"];
+c_libs = ["curl"];
+// macOS: link Homebrew curl (OpenSSL >= 3.5, ML-KEM) like jgoose.build does.
+c_libs_macos = ["curl -L/opt/homebrew/opt/curl/lib -L/usr/local/opt/curl/lib", "crypto -L/opt/homebrew/opt/openssl@3/lib -L/usr/local/opt/openssl@3/lib"];
+output = "sandbox_unit_test";
+// Post-quantum crypto (native/pqcrypto.c): libcrypto from OpenSSL >= 3.5 (older builds compile to stubs).
+c_libs_linux = ["crypto"];
+c_include_macos = ["/opt/homebrew/opt/openssl@3/include", "/usr/local/opt/openssl@3/include"];

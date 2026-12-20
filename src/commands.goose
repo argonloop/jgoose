@@ -23,6 +23,7 @@ import src.clipboard;
 import src.cmd_sandbox;
 import src.cmd_audit;
 import src.cmd_models;
+import src.router;
 import src.cmd_branch;
 
 // What the caller (TUI or plain REPL) does after dispatch.
@@ -309,6 +310,12 @@ fn model_items(cfg: const jc::Config&, out: u8[>..]&) -> bool {
             any = true;
         };
     }
+    block {   // local models (Ollama), when the server answers
+        var base: u8[>..] = []; cmdmd::local_base(cfg, base);
+        var ids:  u8[>..] = [];
+        guard cmdmd::local_models(base, ids) else { break; }
+        each_split(ids, '\n') { guard it.len > 0; out.append(str(it, "@local\tlocal model · free\n")); any = true; };
+    }
     for prov in ["anthropic", "openai"] {
         var k: u8[>..] = [];
         guard ::env(if prov == "anthropic" { "ANTHROPIC_API_KEY" } else { "OPENAI_API_KEY" }, k) && k.len > 0;
@@ -333,15 +340,11 @@ fn select_model(cfg: jc::Config&, spec: const u8[:]) { switch_model(cfg, spec); 
 fn switch_model(cfg: jc::Config&, arg: const u8[:]) {
     let name, prov, has = split_once(arg, '@');
     if has {
-        guard prov == "anthropic" || prov == "openai" || prov == "openrouter" else {
-            ui::error(str("unknown provider: ", prov, " (anthropic | openai | openrouter)")); return;
+        guard config::is_provider(prov) else {
+            ui::error(str("unknown provider: ", prov, " (anthropic | openai | openrouter | local)")); return;
         }
-        config::set_provider_defaults(cfg, prov);
-        cfg.api_key.clear();
-        if prov == "anthropic" { config::set_key(cfg, "ANTHROPIC_API_KEY"); }
-        else if prov == "openai" { config::set_key(cfg, "OPENAI_API_KEY"); }
-        else { config::set_key(cfg, "OPENROUTER_API_KEY"); }
-        if cfg.api_key.len == 0 { ui::error(str("warning: no API key set for ", prov)); }
+        if config::provider_label(cfg) != "local" || (prov != "local" && prov != "ollama") { config::use_provider(cfg, prov); }
+        if cfg.api_key.len == 0 && prov != "local" && prov != "ollama" { ui::error(str("warning: no API key set for ", prov)); }
     }
     if name.len > 0 {
         guard name.len <= 128 else { ui::error("model name too long"); return; }
@@ -632,7 +635,8 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
         if usage.last_input_tokens > 0 && win > 0 { ctx.append(str(usage.last_input_tokens, " / ", win, " tokens (", usage.last_input_tokens * 100 / win, "%)")); }
         else if usage.last_input_tokens > 0 { ctx.append(str(usage.last_input_tokens, " tokens (context window unknown)")); }
         else { ctx.append("no request yet"); }
-        ui::info(str("cost:    $", c, "\ntokens:  ", usage.input_tokens, " in, ", usage.output_tokens, " out\ncontext: ", ctx, "\nmodel:   ", cfg.model));
+        var bud: u8[>..] = []; router::budget_status(usage.cost_usd, bud);
+        ui::info(str("cost:    $", c, "\ntokens:  ", usage.input_tokens, " in, ", usage.output_tokens, " out\ncontext: ", ctx, "\nmodel:   ", cfg.model, "\nbudget:  ", bud));
         return NONE;
     }
     if cmd == "fallback" {

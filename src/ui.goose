@@ -4,6 +4,7 @@ import std;
 import os;
 import src.sys;
 import src.tui_view;
+import src.tui_lanes;
 import src.tools;
 
 // Headless (-p): the final answer alone goes to stdout (printed by the caller); streamed text is
@@ -127,7 +128,11 @@ fn stream_thinking(s: const u8[:]) {
 fn tool_start(name: const u8[:], input_json: const u8[:]) {
     var l: u8[>..] = [];
     if !summarize_tool(l, name, input_json) { summarize(l, input_json); }
-    if tv::active { tv::add(tv::K_RUN, str(name, "\x1f", l)); tv::draw(); return; }
+    if tv::active {
+        if name == "bash" { var cv: u8[>..] = []; field_values(input_json, "command", cv, " "); tlane::tool_start(name, cv); }
+        else { tlane::tool_start(name, ""); }
+        tv::add(tv::K_RUN, str(name, "\x1f", l)); tv::draw(); return;
+    }
     in_thinking = false;
     if headless { w(str("> ", name, " ", l, "\n")); return; }
     ::write_stdout("\n"); esc(DIM); ::write_stdout(str("> ", name, " ", l)); esc(RESET); ::write_stdout("\n"); ::flush_stdout();
@@ -141,6 +146,7 @@ fn tool_end(name: const u8[:], output: const u8[:], is_error: bool) {
     each_split(output, '\n') { if lines < cap && it.len > 0 { prev.append("  "); oneline(prev, it, 120); prev.push('\n'); lines++; } total++; };
     if tv::active {
         tv::finish_tool(!is_error);
+        tlane::tool_end(name, output, is_error, ::clock());
         if name == "todo" { tv::todo.clear(); tools::todo_lines(tv::todo); }
         if name == "subagent" && find(output, "## Subagent ") >= 0 {
             var sp: u8[>..] = []; subagent_preview(output, sp);

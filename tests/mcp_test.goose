@@ -84,6 +84,24 @@ fn main() {
     check("subagent beta error", find(so2, "beta") >= 0 && find(so2, "error") >= 0 && find(so2, "boom") >= 0, so2);
     var so3: u8[>..] = [];
     check("subagent bad input", !subagent::exec(cfg, "{\"tasks\":[]}", so3), so3);
+    // queue: 5 one-second tasks, 2 at a time -> 3 waves
+    subagent::par_override = 2;
+    var q: u8[>..] = []; q.append("{\"tasks\":[");
+    for i in 0..5 { if i > 0 { q.push(','); } q.append(str("{\"description\":\"q", i, "\",\"prompt\":\"do ", i, "\"}")); }
+    q.append("]}");
+    let tq = ::time();
+    var so4: u8[>..] = [];
+    let okq = subagent::exec(cfg, q, so4);
+    let dq = ::time() - tq;
+    check("subagent queue ok", okq && find(so4, "## Subagent 5: q4") >= 0 && find(so4, "did: do 4") >= 0, so4);
+    check("subagent queue limits parallelism", dq >= 2.9 && dq < 4.8, str(dq));
+    subagent::par_override = 0;
+    var big: u8[>..] = []; big.append("{\"tasks\":[");
+    for i in 0..65 { if i > 0 { big.push(','); } big.append("{\"prompt\":\"x\"}"); }
+    big.append("]}");
+    var so5: u8[>..] = [];
+    check("subagent rejects 65 tasks", !subagent::exec(cfg, big, so5) && find(so5, "1-64") >= 0, so5);
+    check("subagent max_parallel default", subagent::max_parallel() == 12 || ::env("JGOOSE_MAX_PARALLEL", so5), "");
     print(if fails == 0 { "ALL PASS" } else { "FAIL" });
     if fails > 0 { exit(1); }
 }

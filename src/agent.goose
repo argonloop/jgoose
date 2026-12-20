@@ -11,6 +11,7 @@ import src.agent_memory;
 import src.config;
 import src.undo;
 import src.hooks;
+import src.audit;
 import src.mcp;
 import src.agent_compact;
 import src.subagent;
@@ -84,6 +85,7 @@ fn exec_tool(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out:
     if !hooks::pre_tool(cfg, name, input, reason) { out.append(reason); return false; }
     let ok = tools::exec(cfg, name, input, out);
     hooks::post_tool(cfg, name, input, out, ok);
+    audit::record(cfg, name, input, out, !ok);   // O6 hash-chained audit log
     return ok;
 }
 

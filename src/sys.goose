@@ -27,7 +27,11 @@ extern fn proc_exit_code(h: i32) -> i32 = "jc_proc_exit_code";
 extern fn proc_kill(h: i32) = "jc_proc_kill";
 extern fn proc_term(h: i32) = "jc_proc_term";
 extern fn proc_close(h: i32) = "jc_proc_close";
+extern fn sandbox_set(spec: const u8[:], hint: const u8[:]) = "jc_sandbox_set"; // NUL-separated jc_run prefix argv, "" = off
+extern fn is_macos() -> i32 = "jc_is_macos";
+extern fn setenv(name: const u8[:], val: const u8[:]) -> i32 = "jc_setenv";     // "" val unsets
 extern fn self_exe(out: u8[>..]&) = "jc_self_exe";                            // absolute path of this binary
 extern fn realpath_raw(path: const u8[:], out: u8[>..]&) -> i32 = "jc_realpath";
 // Canonical absolute path with symlinks resolved; false if path does not exist.
 fn realpath(path: const u8[:], out: u8[>..]&) -> bool { return realpath_raw(path, out) != 0; }
+extern fn system(cmd: const u8[:]) -> i32 = "jc_system";   // /bin/sh -c cmd, stdio inherited; exit code or 128+signal

@@ -12,6 +12,7 @@ import src.tools;
 import src.session;
 import src.commands;
 import src.tui_view;
+import src.tui_lanes;
 import src.tui_attach;
 import src.pricing;
 import src.hooks;
@@ -133,6 +134,7 @@ fn turn(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, msg: const 
     agent::run_turn(cfg, history, tv::live);
     usage = tv::live;
     tv::busy = false;
+    tlane::turn_end(::clock());
     tv::lc_dirty = true;   // segments rendered as "live" (streaming reasoning) get their final form
     cfg.mode = tv::mode;   // Shift+Tab pressed during the turn
     if keep { session::save(cfg, history); return; }
@@ -191,6 +193,7 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
     if hn.len > 0 { ui::info(trim_end(hn)); }
     var armed = false;   // Ctrl+C pressed once on an empty composer
     var last_size = 0;
+    var last_mood = tlane::M_NONE;
     loop {
         update_status(cfg, history, usage);
         tv::draw();
@@ -200,6 +203,10 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
             k = tv::read_key(200);
             let sz = sys::term_size();
             if sz != last_size { last_size = sz; tv::full_clear = true; tv::draw(); }
+            else {   // the idle goose animates (honk/cheer fading, then asleep)
+                let md = tlane::mood(::clock(), false, 0);
+                if md != last_mood || md != tlane::M_NONE { last_mood = md; tv::draw(); }
+            }
         }
         if k == tv::KEY_EOF { break; }
         if k != 3 { armed = false; tv::note.clear(); }

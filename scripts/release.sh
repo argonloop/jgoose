@@ -18,8 +18,8 @@ rm -rf "$B"; mkdir -p "$B" "$D"
 # 1. One portable C file (program + Goose runtime), next to the native shim.
 echo "== goose -> C (v$VER)"
 goose -o "$B/jgoose.c" jgoose.goose --standalone
-sed -i.bak 's|#include ".*native/shim.h"|#include "shim.h"|' "$B/jgoose.c" && rm -f "$B/jgoose.c.bak"
-cp native/shim.h native/anchor.c "$B/"
+sed -i.bak 's|#include ".*native/shim.h"|#include "shim.h"|; s|#include ".*native/pqcrypto.h"|#include "pqcrypto.h"|' "$B/jgoose.c" && rm -f "$B/jgoose.c.bak"
+cp native/shim.h native/anchor.c native/pqcrypto.h native/pqcrypto.c "$B/"
 
 pack() {  # pack <name> <binary>
     dir="$B/$1"; mkdir -p "$dir"
@@ -37,7 +37,7 @@ macos)
     scripts/build-tls-deps.sh arm64 x86_64
     for arch in arm64 x86_64; do
         T="$ROOT/build/tlsdeps/$arch"
-        cc -O2 -arch $arch -mmacosx-version-min=12.0 -w -DCURL_STATICLIB -I"$T/include" "$B/jgoose.c" "$B/anchor.c" \
+        cc -O2 -arch $arch -mmacosx-version-min=12.0 -w -DCURL_STATICLIB -I"$T/include" "$B/jgoose.c" "$B/anchor.c" "$B/pqcrypto.c" \
             -o "$B/jgoose-$arch" "$T/lib/libcurl.a" "$T/lib/libssl.a" "$T/lib/libcrypto.a" -lz -lm -pthread \
             -framework CoreFoundation -framework CoreServices -framework SystemConfiguration -framework Security
         if otool -L "$B/jgoose-$arch" | grep -Eq 'libcurl|libssl|libcrypto'; then
@@ -54,7 +54,7 @@ linux)
         docker run --rm --platform "linux/$plat" -v "$B:/src" -w /src alpine:3.23 sh -ec '
             apk add -q build-base pkgconf curl-dev curl-static openssl-libs-static nghttp2-static \
                 zlib-static brotli-static zstd-static c-ares-dev libidn2-static libunistring-static libpsl-static >/dev/null
-            gcc -O2 -static -w jgoose.c anchor.c -o jgoose-linux-'"$name"' $(pkg-config --static --libs libcurl) -lm -pthread
+            gcc -O2 -static -w jgoose.c anchor.c pqcrypto.c -o jgoose-linux-'"$name"' $(pkg-config --static --libs libcurl) -lcrypto -lm -pthread
             strip jgoose-linux-'"$name"''
         pack "jgoose-$VER-linux-$name" "$B/jgoose-linux-$name"
     done

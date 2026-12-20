@@ -1,0 +1,230 @@
+// Scripting subcommands: `jgoose watch`, `jgoose hook`, `jgoose ssh`. OWNER: cli lane.
+namespace clicmd;
+import std;
+import os;
+import src.sys;
+
+let HOOK_MARK = "# jgoose-hook: pre-commit";
+let DEFAULT_HOOK_TASK = "Review this staged git diff (in <stdin>) for bugs, leaked secrets and broken code. Reply BLOCK on the first line followed by the reasons if this commit must not go in; otherwise reply OK on the first line with a one-line summary.";
+let INSTALL_URL = "https://raw.githubusercontent.com/argonloop/jgoose/master/install.sh";
+
+fn err(msg: const u8[:]) { ::write_stderr(str("jgoose: ", msg, "\n")); }
+
+// Shell single-quote: abc -> 'abc', it's -> 'it'\''s'.
+fn sq(out: u8[>..]&, s: const u8[:]) {
+    out.push('\'');
+    for c in s { if c == '\'' { out.append("'\\''"); } else { out.push(c); } }
+    out.push('\'');
+}
+
+// Runs a command line through /bin/sh with the terminal inherited (stdin/stdout/stderr). Returns exit code.
+fn shell(cmd: const u8[:]) -> i32 { return sys::system(cmd); }
+
+// Captures a command's stdout+stderr. Returns exit code.
+fn capture(cmd: const u8[:], out: u8[>..]&) -> i32 { return sys::run(cmd, "", 120000, out); }
+
+fn maybe_run() -> i32 {
+    let a = ::args();
+    guard a.len >= 2 else { return -1; }
+    if a[1] == "watch" { return watch(a); }
+    if a[1] == "hook" { return hook(a); }
+    if a[1] == "ssh" { return ssh(a); }
+    return -1;
+}
+
+fn self_path(out: u8[>..]&) { sys::self_exe(out); if out.len == 0 { out.append("jgoose"); } }
+
+// ---- watch ----
+fn watch<A>(argv: const A&) -> i32 {
+    var globs: u8[>..] = []; var task: u8[>..] = []; var extra: u8[>..] = [];
+    var debounce: i64 = 300;
+    var i = 2;
+    while i < argv.len {
+        let x = argv[i];
+        let need = x == "-p" || x == "--debounce" || x == "--model" || x == "--provider" || x == "--mode";
+        if need && i + 1 >= argv.len { err(str("missing value for ", x)); return 2; }
+        if x == "-p" { task.clear(); task.append(argv[i + 1]); i += 2; }
+        else if x == "--debounce" {
+            let n, ok = parse_int(argv[i + 1]);
+            guard ok && n >= 0 else { err("--debounce needs milliseconds"); return 2; }
+            debounce = n; i += 2;
+        }
+        else if need { extra.push(' '); extra.append(x); extra.push(' '); sq(extra, argv[i + 1]); i += 2; }
+        else if x == "--yes" || x == "-y" || x == "--json" { extra.push(' '); extra.append(x); i++; }
+        else if x.len > 1 && x[0] == '-' { err(str("watch: unknown flag: ", x)); return 2; }
+        else { globs.push(' '); globs.append(x); i++; }
+    }
+    guard globs.len > 0 && task.len > 0 else { err("usage: jgoose watch <glob>... -p <task> [--yes] [--debounce ms]"); return 2; }
+    var tmp: u8[>..] = [];
+    if !::env("TMPDIR", tmp) || tmp.len == 0 { tmp.clear(); tmp.append("/tmp"); }
+    var stamp: u8[>..] = [];
+    stamp.append(trim_end(tmp)); if stamp[stamp.len - 1] != '/' { stamp.push('/'); }
+    stamp.append(str("jgoose-watch-", ::time_ns()));
+    var qs: u8[>..] = []; sq(qs, stamp);
+    var o: u8[>..] = [];
+    capture(str("touch ", qs), o);
+    var exe: u8[>..] = []; self_path(exe);
+    var run: u8[>..] = []; sq(run, exe); run.append(" -p "); sq(run, task); run.append(extra); run.append(" </dev/null");
+    // globs are shell patterns, expanded by sh on each poll so new files count
+    let probe = str("find", globs, " -newer ", qs, " -type f -print 2>/dev/null | grep -v '/\\.git/' | head -1");
+    print(str("watching", globs, " (Ctrl+C stops)"));
+    var n = 0;
+    loop {
+        ::sleep_ms(250);
+        o.clear();
+        capture(probe, o);
+        guard trim(o).len > 0 else { continue; }
+        var f: u8[>..] = []; f.append(trim(o));
+        if debounce > 0 { ::sleep_ms(debounce); }
+        o.clear(); capture(str("touch ", qs), o);
+        n++;
+        print(str("── run ", n, ": ", f, " changed ──"));
+        ::flush_stdout();
+        let rc = shell(run);
+        print(str("── run ", n, " exit ", rc, " ──"));
+        ::flush_stdout();
+        if rc == 130 { break; }
+    }
+    ::delete_file(stamp);
+    return 0;
+}
+
+// ---- hook ----
+fn hook_script(out: u8[>..]&, exe: const u8[:], task: const u8[:]) {
+    out.append("#!/bin/sh\n"); out.append(HOOK_MARK);
+    out.append("\n# Installed by `jgoose hook install pre-commit`. Blocks the commit only when the reply starts with BLOCK.\n");
+    out.append("diff=$(git diff --cached)\n[ -z \"$diff\" ] && exit 0\n");
+    out.append("out=$(printf '%s\\n' \"$diff\" | "); sq(out, exe); out.append(" -p "); sq(out, task); out.append(" 2>/dev/null)\n");
+    out.append("rc=$?\n");
+    out.append("if [ $rc -ne 0 ]; then echo \"jgoose pre-commit: review failed (exit $rc), allowing commit\" >&2; exit 0; fi\n");
+    out.append("case \"$out\" in\n  BLOCK*) printf '%s\\n' \"$out\" >&2; exit 1;;\nesac\n");
+    out.append("printf '%s\\n' \"$out\"\nexit 0\n");
+}
+
+fn hook<A>(argv: const A&) -> i32 {
+    var action: u8[>..] = []; var name: u8[>..] = []; var task: u8[>..] = []; var force = false;
+    var i = 2;
+    while i < argv.len {
+        let x = argv[i];
+        if x == "--task" { guard i + 1 < argv.len else { err("missing value for --task"); return 2; } task.append(argv[i + 1]); i += 2; }
+        else if x == "--force" { force = true; i++; }
+        else if action.len == 0 { action.append(x); i++; }
+        else if name.len == 0 { name.append(x); i++; }
+        else { err(str("hook: unexpected argument: ", x)); return 2; }
+    }
+    guard (action == "install" || action == "uninstall") && name == "pre-commit" else {
+        err("usage: jgoose hook install pre-commit [--task \"...\"] [--force] | jgoose hook uninstall pre-commit"); return 2;
+    }
+    var dir: u8[>..] = [];
+    guard capture("git rev-parse --git-path hooks 2>/dev/null", dir) == 0 else { err("not inside a git repository"); return 1; }
+    var path: u8[>..] = []; path.append(trim(dir)); path.append("/pre-commit");
+    var old: u8[>..] = [];
+    let exists = ::read_file(path, old);
+    let ours = exists && find(old, HOOK_MARK) >= 0;
+    if action == "uninstall" {
+        guard exists else { print("no pre-commit hook installed"); return 0; }
+        guard ours || force else { err(str(path, " was not installed by jgoose (use --force to remove it)")); return 1; }
+        ::delete_file(path);
+        print(str("removed ", path));
+        return 0;
+    }
+    guard !exists || ours || force else { err(str(path, " already exists and was not installed by jgoose (use --force to overwrite)")); return 1; }
+    var o: u8[>..] = []; var qd: u8[>..] = []; sq(qd, trim(dir));
+    capture(str("mkdir -p ", qd), o);
+    var exe: u8[>..] = []; self_path(exe);
+    var s: u8[>..] = [];
+    hook_script(s, exe, if task.len > 0 { task } else { DEFAULT_HOOK_TASK });
+    guard ::write_file(path, s) else { err(str("cannot write ", path)); return 1; }
+    var qp: u8[>..] = []; sq(qp, path);
+    o.clear(); capture(str("chmod +x ", qp), o);
+    print(str("installed ", path, " (a reply starting with BLOCK stops the commit; skip once with git commit --no-verify)"));
+    return 0;
+}
+
+// ---- ssh ----
+// Normalizes `uname -sm` output ("Linux aarch64") to "linux-arm64".
+fn platform(uname: const u8[:], out: u8[>..]&) {
+    let t = trim(uname);
+    let sp = find(t, " ");
+    guard sp > 0 else { out.append(t); return; }
+    let os = t[0..sp]; let m = trim(t[sp + 1..]);
+    if os == "Darwin" { out.append("darwin"); } else if os == "Linux" { out.append("linux"); } else { out.append(os); }
+    out.push('-');
+    if m == "aarch64" || m == "arm64" { out.append("arm64"); }
+    else if m == "x86_64" || m == "amd64" { out.append("x64"); }
+    else { out.append(m); }
+}
+
+fn same_platform(local_uname: const u8[:], remote_uname: const u8[:]) -> bool {
+    var a: u8[>..] = []; var b: u8[>..] = [];
+    platform(local_uname, a); platform(remote_uname, b);
+    return a.len > 0 && a == b;
+}
+
+let KEY_VARS = "ANTHROPIC_API_KEY,OPENAI_API_KEY,OPENROUTER_API_KEY";
+
+// The final interactive command: ssh -t host '[K=V ...] ~/.jgoose/bin/jgoose args...'. keys: "K=V\n" lines.
+fn ssh_command<A>(out: u8[>..]&, host: const u8[:], args: const A&, from: i64, keys: const u8[:]) {
+    var remote: u8[>..] = [];
+    each_split(keys, '\n') {
+        let eq = find(it, "=");
+        if eq > 0 { remote.append(it[0..eq]); remote.push('='); sq(remote, it[eq + 1..]); remote.push(' '); }
+    };
+    remote.append("$HOME/.jgoose/bin/jgoose");
+    var i = from;
+    while i < args.len { remote.push(' '); sq(remote, args[i]); i++; }
+    out.append("ssh -t "); sq(out, host); out.push(' '); sq(out, remote);
+}
+
+fn sha_cmd(path: const u8[:]) -> u8[>..] {
+    return str("(sha256sum ", path, " 2>/dev/null || shasum -a 256 ", path, " 2>/dev/null) | cut -d' ' -f1");
+}
+
+fn ssh<A>(argv: const A&) -> i32 {
+    var host: u8[>..] = []; var fwd = false;
+    var i = 2;
+    while i < argv.len && host.len == 0 {
+        if argv[i] == "--forward-keys" { fwd = true; } else { host.append(argv[i]); }
+        i++;
+    }
+    guard host.len > 0 else { err("usage: jgoose ssh [--forward-keys] <host> [jgoose args...]"); return 2; }
+    var qh: u8[>..] = []; sq(qh, host);
+    let pre = str("ssh -o BatchMode=yes ", qh, " ");
+    var ru: u8[>..] = [];
+    guard capture(str(pre, "uname -sm"), ru) == 0 else { err(str("cannot reach ", host, " non-interactively: ", trim(ru))); return 1; }
+    var lu: u8[>..] = []; capture("uname -sm", lu);
+    if same_platform(lu, ru) {
+        var exe: u8[>..] = []; self_path(exe);
+        var qe: u8[>..] = []; sq(qe, exe);
+        var ls: u8[>..] = []; capture(sha_cmd(qe), ls);
+        var rs: u8[>..] = []; var rq: u8[>..] = []; sq(rq, sha_cmd("$HOME/.jgoose/bin/jgoose"));
+        capture(str(pre, rq), rs);
+        if trim(ls).len == 0 || trim(ls) != trim(rs) {
+            ::write_stderr(str("jgoose: copying ", exe, " to ", host, ":~/.jgoose/bin/jgoose\n"));
+            var o: u8[>..] = [];
+            guard capture(str(pre, "'mkdir -p $HOME/.jgoose/bin'"), o) == 0 else { err(str("mkdir failed: ", trim(o))); return 1; }
+            o.clear();
+            var dst: u8[>..] = []; sq(dst, str(host, ":.jgoose/bin/jgoose"));
+            guard capture(str("scp -q -o BatchMode=yes ", qe, " ", dst), o) == 0 else { err(str("scp failed: ", trim(o))); return 1; }
+            o.clear(); capture(str(pre, "'chmod +x $HOME/.jgoose/bin/jgoose'"), o);
+        }
+    } else {
+        var o: u8[>..] = [];
+        if capture(str(pre, "'test -x $HOME/.jgoose/bin/jgoose'"), o) != 0 {
+            ::write_stderr(str("jgoose: ", host, " is ", trim(ru), ", installing with install.sh\n"));
+            var cmd: u8[>..] = []; sq(cmd, str("curl -fsSL ", INSTALL_URL, " | JGOOSE_INSTALL_DIR=$HOME/.jgoose/bin sh"));
+            guard shell(str(pre, cmd)) == 0 else { err("remote install failed"); return 1; }
+        }
+    }
+    var keys: u8[>..] = [];
+    if fwd {
+        each_split(KEY_VARS, ',') {
+            var v: u8[>..] = [];
+            if ::env(it, v) && v.len > 0 { keys.append(it); keys.push('='); keys.append(v); keys.push('\n'); }
+        };
+        ::write_stderr("jgoose: warning: forwarding API keys over ssh (visible to the remote host and its process list)\n");
+    }
+    var cmd: u8[>..] = [];
+    ssh_command(cmd, host, argv, i, keys);
+    return shell(cmd);
+}

@@ -7,6 +7,7 @@ import src.sys;
 import src.ui;
 import src.pricing;
 import src.config;
+import src.router;
 
 // Sends system + history + tools to cfg.provider, streams text via ui::stream_text,
 // and pushes exactly one ASSISTANT jc::Msg (text + tool_use blocks) onto history.
@@ -29,7 +30,7 @@ fn complete_once(cfg: const jc::Config&, system: const u8[:], tools_json: const 
         anthropic_body(cfg, system, tools_json, history, body);
     } else {
         url.append("/chat/completions");
-        format(headers, "Authorization: Bearer ", cfg.api_key, "\n");
+        if cfg.api_key.len > 0 { format(headers, "Authorization: Bearer ", cfg.api_key, "\n"); }   // local models: no key
         var terr: u8[>..] = [];
         guard openai_body(cfg, system, tools_json, history, body, terr) else { err.append(terr); return false; }
     }
@@ -96,7 +97,8 @@ fn complete_once(cfg: const jc::Config&, system: const u8[:], tools_json: const 
     usage.output_tokens += p.out_tok;
     usage.last_input_tokens = p.in_tok;
     // OpenRouter's exact usage.cost when present, else catalog prices.
-    usage.cost_usd += if p.has_cost { p.cost } else { pricing::cost(cfg, p.in_tok, p.out_tok) };
+    // Local models are free whatever the server reports.
+    usage.cost_usd += if config::provider_label(cfg) == "local" { 0.0 } else if p.has_cost { p.cost } else { pricing::cost(cfg, p.in_tok, p.out_tok) };
     history.push(jc::Msg { role: jc::ASSISTANT, blocks: copy(blocks) });
     return true;
 }
@@ -494,7 +496,29 @@ fn retryable(err: const u8[:]) -> bool {
 // complete_once with retries on rate limits, overload and transient network errors
 // (4 attempts, 2s/4s/8s backoff; Esc during the wait cancels). If it still fails with a
 // retryable error and cfg.fallback_model is set ("id" or "id@provider"), retries once with it.
+// Before sending: refuses once the session cost reached router::budget_usd (no request is made),
+// and with the router on swaps cfg.model for the cheap or strong model (announced via ui::info on change).
 fn complete(cfg: const jc::Config&, system: const u8[:], tools_json: const u8[:], history: jc::Msg[>..]&, usage: jc::Usage&, err: u8[>..]&) -> bool {
+    guard router::budget_ok(usage.cost_usd, err) else { return false; }
+    var pick: u8[>..] = [];
+    router::choose(cfg.model, config::provider_label(cfg), history, pick);
+    if pick.len > 0 && pick.len <= 128 && pick != cfg.model {
+        var rc = copy(cfg);
+        rc.model.clear(); rc.model.append(pick);
+        announce(pick, "cheap");
+        return complete_model(rc, system, tools_json, history, usage, err);
+    }
+    if pick.len > 0 { announce(cfg.model, "strong"); }
+    return complete_model(cfg, system, tools_json, history, usage, err);
+}
+
+fn announce(model: const u8[:], tier: const u8[:]) {
+    guard model != router::last_shown else { return; }
+    router::last_shown.clear(); router::last_shown.append(model);
+    ui::info(str("router: ", tier, " model ", model));
+}
+
+fn complete_model(cfg: const jc::Config&, system: const u8[:], tools_json: const u8[:], history: jc::Msg[>..]&, usage: jc::Usage&, err: u8[>..]&) -> bool {
     var e: u8[>..] = [];
     if complete_retry(cfg, system, tools_json, history, usage, e) { return true; }
     guard cfg.fallback_model.len > 0 && retryable(e) else { err.append(e); return false; }
@@ -503,11 +527,7 @@ fn complete(cfg: const jc::Config&, system: const u8[:], tools_json: const u8[:]
     let at = find(spec, "@");
     if at >= 0 {
         let prov = spec[at + 1..];
-        config::set_provider_defaults(fb, prov);
-        fb.api_key.clear();
-        if prov == "openai" { config::set_key(fb, "OPENAI_API_KEY"); }
-        else if prov == "openrouter" { config::set_key(fb, "OPENROUTER_API_KEY"); }
-        else { config::set_key(fb, "ANTHROPIC_API_KEY"); }
+        config::use_provider(fb, if config::is_provider(prov) { prov } else { "anthropic" });
         fb.model.clear(); fb.model.append(spec[..at]);
     } else {
         fb.model.clear(); fb.model.append(spec);

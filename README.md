@@ -104,6 +104,17 @@ git diff | jgoose -p - --model anthropic/claude-sonnet-5.5@openrouter
 | `--allow T,..` | tools allowed without asking, e.g. `bash,write` |
 | `--resume ID`, `--sessions` | continue or list saved sessions |
 
+### Scripting
+
+```sh
+git diff | jgoose -p "review this" --json          # piped stdin (up to 200 KB) is attached to the task
+jgoose watch 'src/*.goose' -p "run the tests and fix failures" --yes   # rerun on every change, Ctrl+C stops
+jgoose hook install pre-commit                      # review `git diff --cached`; a reply starting with BLOCK stops the commit
+jgoose hook uninstall pre-commit                    # never touches a hook jgoose did not write (unless --force)
+jgoose ssh devbox -p "check disk usage"             # copies (same OS/arch) or installs jgoose on devbox, runs it there
+jgoose ssh --forward-keys devbox                    # also sends your API key env vars (they travel over ssh)
+```
+
 ## Features
 
 **Chat window.** Markdown with syntax-highlighted code, colored diffs for every edit, a live spinner with token count and cost, and an exact context-usage meter. It handles wide characters (CJK, emoji) and resizes live. Esc or Ctrl+C stops a turn, including a running shell command.
@@ -150,6 +161,24 @@ Type `/help` for the full list, or `/help <command>` for details.
 
 `/orchestrate <task>` makes the agent a coordinator: it splits the task into independent parts with disjoint files, runs them in parallel subagents (up to 6 at once), then checks every report and verifies the combined result with your builds and tests.
 
+### Branching and trying approaches
+
+- `/branch [N]` forks the session at user message N (default: the latest) into a new session and switches to it. `/resume <old id>` goes back. `/branch list` shows the branch tree.
+- `/try <approach A> | <approach B>` (2 to 4 approaches) needs a clean git repo. Each approach runs as a headless child jgoose in its own worktree (`.jgoose-try/<n>`, branch `jgoose-try/<n>`), all in parallel, with your last prompt as the goal. You get status, changed files and cost per approach.
+- `/compare` shows that summary again, `/compare <n>` the diff of approach n, `/compare keep <n>` merges it into the current branch (never forced, refused if you have uncommitted work) and removes all try worktrees, `/compare drop` removes them without merging.
+
+## Sandbox
+
+Shell commands run by the bash tool can be sandboxed. It is on by default with `--yes` (auto-approve) and off otherwise.
+
+- `--sandbox` / `--no-sandbox`, or `JGOOSE_SANDBOX=on|off|net` (`net` = sandbox with network allowed). Flag beats env beats the default.
+- `/sandbox on|off|net|status` changes the mode for the session and shows the backend.
+- When on, commands may write only under the project dir, the temp dirs and the jgoose home (`~/.jgoose`), and IP networking is blocked. Reads are allowed everywhere.
+- Backends: macOS `sandbox-exec` (generated SBPL profile), Linux `bwrap` (read-only `/`, writable binds, `--unshare-net`), else `unshare -rn` (network only), else a warning and no sandbox.
+- Subagents inherit the mode through `JGOOSE_SANDBOX`. A blocked command's output ends with a `[sandbox]` note saying how to allow it.
+
+Not covered: reads (secrets in `~/.ssh` etc. are readable), MCP servers, hooks and subagent processes themselves (only bash-tool style `jc_run` commands are wrapped), the built-in write/edit tools (they run in-process), unix-socket access (e.g. a Docker socket), and data sent through allowed writable dirs. With the `unshare` fallback file writes are not restricted.
+
 ## Configuration
 
 `~/.jgoose/config.json` (written by `/model` and `/fallback`):
@@ -165,6 +194,12 @@ Type `/help` for the full list, or `/help <command>` for details.
 
 Environment variables: `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` for keys. `JGOOSE_PROVIDER`, `JGOOSE_MODEL` and `JGOOSE_BASE_URL` override the config file, with any OpenAI-compatible endpoint accepted as the base URL. `JGOOSE_HOME` changes the data directory, which defaults to `~/.jgoose`. `SSL_CERT_FILE` points to a custom CA bundle. `JGOOSE_PQ_TLS` sets the post-quantum TLS policy (see below).
 
+### Local models, spend cap and model router
+
+- **Local models.** `--provider local` (alias `ollama`) talks to Ollama's OpenAI-compatible API at `http://localhost:11434/v1` (`JGOOSE_BASE_URL` overrides). No API key is needed and the cost is 0. `/local` lists the installed models, `/local <model>` switches to one, and the `/model` picker includes them when the server answers.
+- **Budget.** `--budget <usd>`, `JGOOSE_BUDGET=<usd>` or `"budget": <usd>` in config.json caps the session's spend. Once the cost reaches the cap, jgoose stops the turn before sending another request. `/budget <usd> | off | status` changes it, and `/cost` shows what is left.
+- **Router.** `/router on|off`, `JGOOSE_ROUTER=1` or `"router": true` sends short, simple prompts to a cheap model and everything else to the strong one. "Everything else" means prompts over 400 characters, prompts that mention plan, design, debug, refactor or architect, any request after a tool error in the turn, and contexts over about 24k characters. `router_cheap` and `router_strong` in config.json pick the models. The defaults are `deepseek/deepseek-v4-flash` on OpenRouter, `claude-haiku-5-5` on Anthropic, `gpt-5.4-nano` on OpenAI, and the current model as the strong one. Local models have no cheap tier. jgoose prints the model it switches to.
+
 ## Post-quantum TLS
 
 Every HTTPS connection jgoose makes (model providers, MCP over HTTP, web fetch and search, pricing) agrees its session keys with a hybrid post-quantum key exchange: X25519MLKEM768, which pairs classical X25519 with ML-KEM-768 (FIPS 203). Prompts, code and API keys recorded in transit today stay unreadable even to a future quantum computer ("harvest now, decrypt later").
@@ -177,7 +212,21 @@ JGOOSE_PQ_TLS=prefer jgoose      # offer ML-KEM first, accept classical key exch
 JGOOSE_PQ_TLS=off jgoose         # TLS library defaults, plain http allowed
 ```
 
-Server certificates are still the classical WebPKI chain (RSA or ECDSA), because public CAs do not issue ML-DSA certificates yet. That only matters to an attacker who can break those keys during the connection, not to one decrypting recordings later. Sessions in `~/.jgoose` are stored unencrypted, protected by file permissions like other local tool state.
+Server certificates are still the classical WebPKI chain (RSA or ECDSA), because public CAs do not issue ML-DSA certificates yet. That only matters to an attacker who can break those keys during the connection, not to one decrypting recordings later. Sessions are stored unencrypted unless you create keys (below).
+
+### Sessions at rest, signatures and the audit log
+
+```sh
+jgoose keys init        # or /keys init: ML-KEM-768 + ML-DSA-65 keys in ~/.jgoose/keys (dir 0700, private keys 0600)
+jgoose keys show        # or /keys: algorithms, SHA-256 fingerprints of the public keys, paths
+jgoose audit verify     # or /audit verify [session]: recompute the tool-call hash chain
+```
+
+Once keys exist (or with `JGOOSE_ENCRYPT=1`, which creates them), every saved session is written as `<id>.json.pqe` instead of plain JSON: a fresh ML-KEM-768 encapsulation, HKDF-SHA256 to derive an AES-256-GCM key, and the JSON sealed under it. The versioned header (magic, KEM ciphertext, IV) is bound as associated data, so flipping any byte makes the load fail. Each saved file also gets a detached ML-DSA-65 signature (`.sig`), and loading warns when it does not verify. Plain `.json` sessions still load, and `--sessions` and `/resume` work with both.
+
+Every tool call is appended to `~/.jgoose/audit/<session>.jsonl` as `{ts, tool, input_sha256, output_sha256, is_error, prev, hash}` with `hash = SHA-256(prev || line)`. `/audit` shows the last entries, and `/audit verify` reports the first modified, removed or reordered record. With keys, the chain head is signed with ML-DSA, which also catches records cut off the end.
+
+Caveats. The private keys live on the same disk, unencrypted, under the same account. The encryption therefore protects session files that are copied, synced or backed up without `~/.jgoose/keys`; it does not protect against anyone who can read your account's files. The same holds for signatures and the audit log: they detect accidental or third-party edits, but someone with your account can re-sign. Only file contents are encrypted, not names, sizes or timestamps. `/keys init --force` replaces keys and leaves older sealed sessions unreadable. These features need OpenSSL 3.5 or newer; a build against an older libcrypto reports them as unavailable and keeps plain sessions.
 
 ## Building from source
 

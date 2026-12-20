@@ -1,12 +1,14 @@
 // Native parts of jgoose.
-c_headers = ["native/shim.h"];
-c_sources = ["native/anchor.c"];
+c_headers = ["native/shim.h", "native/pqcrypto.h"];
+c_sources = ["native/anchor.c", "native/pqcrypto.c"];
 c_libs = ["curl"];
 // macOS: system libcurl uses LibreSSL, which has no post-quantum (ML-KEM) key exchange.
 // Prefer Homebrew's curl (OpenSSL >= 3.5) when installed: its headers come first, and the
 // -L rides along in the link response file. Without it the build falls back to system
 // libcurl and https is refused unless JGOOSE_PQ_TLS=prefer|off. Release builds link static
 // OpenSSL + libcurl instead (scripts/release.sh).
-c_include_macos = ["/opt/homebrew/opt/curl/include", "/usr/local/opt/curl/include"];
-c_libs_macos = ["curl -L/opt/homebrew/opt/curl/lib -L/usr/local/opt/curl/lib"];
+c_include_macos = ["/opt/homebrew/opt/curl/include", "/usr/local/opt/curl/include", "/opt/homebrew/opt/openssl@3/include", "/usr/local/opt/openssl@3/include"];
+c_libs_macos = ["curl -L/opt/homebrew/opt/curl/lib -L/usr/local/opt/curl/lib", "crypto -L/opt/homebrew/opt/openssl@3/lib -L/usr/local/opt/openssl@3/lib"];
 output = "jgoose";
+// Post-quantum crypto (native/pqcrypto.c): libcrypto from OpenSSL >= 3.5 (older builds compile to stubs).
+c_libs_linux = ["crypto"];

@@ -4,6 +4,7 @@ import std;
 import os;
 import json;
 import src.types;
+import src.pqcrypto;
 
 fn pad2(out: u8[>..]&, v: i64) { format_int(out, v, 10, 2, '0'); }
 
@@ -87,11 +88,55 @@ fn decode(text: const u8[:], history: jc::Msg[>..]&, err: u8[>..]&) -> bool {
     return true;
 }
 
-// Saves history as JSON to <cfg.home>/sessions/<cfg.session_id>.json. Returns false on IO error.
+// True when sessions should be sealed: keys exist, or JGOOSE_ENCRYPT=1 (keys are then created).
+fn want_encrypt(cfg: const jc::Config&) -> bool {
+    if pq::have_keys(cfg) { return true; }
+    var e: u8[>..] = [];
+    guard ::env("JGOOSE_ENCRYPT", e) && e == "1" else { return false; }
+    var m: u8[>..] = [];
+    return pq::init_keys(cfg, false, m);
+}
+
+// Saves history to <cfg.home>/sessions/<cfg.session_id>.json, or .json.pqe (ML-KEM + AES-256-GCM)
+// when keys exist. With keys the written file also gets a detached ML-DSA signature (<file>.sig).
+// Returns false on IO error.
 fn save(cfg: const jc::Config&, history: const jc::Msg[:]) -> bool {
     var out: u8[>..] = []; encode(history, out);
     var p:   u8[>..] = []; path_of(cfg, cfg.session_id, p);
-    return ::write_file_atomic(p, out);
+    if want_encrypt(cfg) {
+        var blob: u8[>..] = [];
+        if pq::seal(cfg, out, blob) {
+            let pe = str(p, ".pqe");
+            guard ::write_file_atomic(pe, blob) else { return false; }
+            pq::sign_file(cfg, blob, str(pe, ".sig"));
+            if ::file_exists(p) { ::delete_file(p); ::delete_file(str(p, ".sig")); }   // no plaintext copy left behind
+            return true;
+        }
+    }
+    guard ::write_file_atomic(p, out) else { return false; }
+    if pq::have_keys(cfg) { pq::sign_file(cfg, out, str(p, ".sig")); }
+    return true;
+}
+
+// Reads a session file (sealed .json.pqe preferred, else plain .json) and returns its JSON in text.
+// Checks a detached .sig when present; a bad signature is reported in warn, the session still loads.
+fn read_session(cfg: const jc::Config&, id: const u8[:], text: u8[>..]&, err: u8[>..]&, warn: u8[>..]&) -> bool {
+    var p: u8[>..] = []; path_of(cfg, id, p);
+    let pe = str(p, ".pqe");
+    var raw: u8[>..] = [];
+    let sealed = ::file_exists(pe);
+    let file = if sealed { copy(pe) } else { copy(p) };
+    guard ::read_file(file, raw) else { err.append(str("session not found: ", id)); return false; }
+    var sig: u8[>..] = [];
+    if ::read_file(str(file, ".sig"), sig) {
+        let v = pq::verify(cfg, raw, sig);
+        if v == 0 { warn.append(str("warning: session ", id, " has a BAD ML-DSA signature (modified outside jgoose?)")); }
+    }
+    if sealed {
+        var e: u8[>..] = [];
+        guard pq::open(cfg, raw, text, e) else { err.append(str("session ", id, ": ", e)); return false; }
+    } else { text.append(raw); }
+    return true;
 }
 
 // True for a plain session id: non-empty, no '/', '\\', '..', and not starting with '.' or '~'.
@@ -105,9 +150,9 @@ fn valid_id(id: const u8[:]) -> bool {
 // Loads a session by id into history (appends). Returns false + err if missing/corrupt/invalid id.
 fn load(cfg: const jc::Config&, id: const u8[:], history: jc::Msg[>..]&, err: u8[>..]&) -> bool {
     guard valid_id(id) else { err.append(str("invalid session id: ", id)); return false; }
-    var p:    u8[>..] = []; path_of(cfg, id, p);
-    var text: u8[>..] = [];
-    guard ::read_file(p, text) else { err.append(str("session not found: ", id)); return false; }
+    var text: u8[>..] = []; var warn: u8[>..] = [];
+    guard read_session(cfg, id, text, err, warn) else { return false; }
+    if warn.len > 0 { ::write_stderr(str(warn, "\n")); }
     var e: u8[>..] = [];
     guard decode(text, history, e) else { err.append(str("session ", id, " corrupt: ", e)); return false; }
     return true;
@@ -138,11 +183,12 @@ fn list(cfg: const jc::Config&, out: u8[>..]&) {
     while i >= 0 {   // ids start with a timestamp, so reverse bytewise order is newest first
         let n = parts[i]; i--;
         guard n.len > 5;
-        let ext = n[n.len - 5..n.len];
-        guard ext == ".json";
-        let id = n[0..n.len - 5];
-        var text: u8[>..] = [];
-        guard ::read_file(str(dir, "/", n), text);
+        let sealed = n.len > 9 && n[n.len - 9..n.len] == ".json.pqe";
+        guard sealed || n[n.len - 5..n.len] == ".json";
+        let id = n[0..n.len - (if sealed { 9 } else { 5 })];
+        if !sealed && ::file_exists(str(dir, "/", n, ".pqe")) { continue; }   // listed via its sealed twin
+        var text: u8[>..] = []; var e: u8[>..] = []; var w: u8[>..] = [];
+        if !read_session(cfg, id, text, e, w) { out.append(id); out.append("\t(sealed, cannot decrypt)\n"); continue; }
         out.append(id); out.push('\t'); preview(text, out); out.push('\n');
     }
 }

@@ -13,6 +13,9 @@ import src.tui_attach;
 import src.mcp;
 import src.hooks;
 import json;
+import src.cli_pipe;
+import src.cli_cmds;
+import src.cmd_audit;
 
 fn user_msg(text: const u8[:]) -> jc::Msg {
     var bs: jc::Block[>..] = [];
@@ -21,6 +24,10 @@ fn user_msg(text: const u8[:]) -> jc::Msg {
 }
 
 fn main() {
+    let rc = clicmd::maybe_run();
+    if rc >= 0 { exit(rc); }
+    let kc = cmdau::cli();
+    if kc >= 0 { exit(kc); }
     var cfg = config::new_config();
     var args = config::new_args();
     var err: u8[>..] = [];
@@ -43,6 +50,12 @@ fn main() {
     mcp::start(cfg);
     if cfg.headless || args.prompt.len > 0 {
         guard args.prompt.len > 0 else { ui::error("no prompt (use -p \"task\" or -p - to read stdin)"); mcp::stop(); exit(2); }
+        if args.print && !args.stdin_read {
+            var piped: u8[>..] = [];
+            let tr = clipipe::read(piped, 1000);
+            clipipe::attach(args.prompt, piped, tr);
+            if tr { ui::error("stdin truncated to 200 KB"); }
+        }
         var notes: u8[>..] = [];
         history.push(att::build(cfg, args.prompt, notes));
         if notes.len > 0 { ui::error(trim_end(notes)); }

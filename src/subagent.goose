@@ -9,10 +9,13 @@ import src.ui;
 import src.config;
 import src.mcp_rpc;
 
-let MAX_TASKS:   i64         = 6;
-let TIMEOUT_S:   f64         = 600.0;
-let OUT_CAP:     i64         = 200000;
-let INSTRUCTION: const u8[:] = "\n\nYou are a subagent running non-interactively. Work autonomously to complete the task without asking questions. End with a concise report of what you did and found.";
+let MAX_TASKS:    i64         = 64;
+let DEF_PARALLEL: i64         = 12;
+let MAX_PARALLEL: i64         = 24;
+let CMD_CAP:      i64         = 65536;
+let TIMEOUT_S:    f64         = 600.0;
+let OUT_CAP:      i64         = 200000;
+let INSTRUCTION:  const u8[:] = "\n\nYou are a subagent running non-interactively. Work autonomously to complete the task without asking questions. End with a concise report of what you did and found.";
 
 // Comma-separated tools the user allowed for this session (kept in sync by agent::allow); children inherit them.
 var grants: u8[>..] = [];
@@ -20,13 +23,14 @@ var grants: u8[>..] = [];
 // Test hook: when non-empty, used instead of self_exe.
 var exe_override: u8[>..] = [];
 
-struct Child { h: i32, done: bool, timed_out: bool, code: i32, desc: u8[..256], out: u8[..200000] }
+struct Child { h: i32, started: bool, done: bool, timed_out: bool, is_err: bool, code: i32, t0: f64, t1: f64, cost: f64,
+               desc: u8[..256], cmd: u8[..65536], out: u8[..200000] }
 
 // Appends ",{tool}" for the "subagent" tool (Anthropic tool shape).
 fn schema_json(out: u8[>..]&) {
     out.append(",{\"name\":\"subagent\",\"description\":");
-    json::format_string(out, "Run 1-6 independent tasks in parallel, each in its own autonomous child agent (same working directory and the same permission mode as you; actions that would need user approval are refused in the child). Each child gets only its prompt, so make prompts self-contained. Returns each task's final report, error status and cost.");
-    out.append(""","input_schema":{"type":"object","properties":{"tasks":{"type":"array","minItems":1,"maxItems":6,"items":{"type":"object","properties":{"description":{"type":"string","description":"Short label (3-8 words)"},"prompt":{"type":"string","description":"Full self-contained task for the child agent"}},"required":["description","prompt"]}},"model":{"type":"string","description":"Optional model id (default: current model)"}},"required":["tasks"]}}""");
+    json::format_string(out, "Run 1-64 independent tasks in parallel (at most 12 at once by default, the rest queue), each in its own autonomous child agent (same working directory and the same permission mode as you; actions that would need user approval are refused in the child). Each child gets only its prompt, so make prompts self-contained. Returns each task's final report, error status and cost.");
+    out.append(""","input_schema":{"type":"object","properties":{"tasks":{"type":"array","minItems":1,"maxItems":64,"items":{"type":"object","properties":{"description":{"type":"string","description":"Short label (3-8 words)"},"prompt":{"type":"string","description":"Full self-contained task for the child agent"}},"required":["description","prompt"]}},"model":{"type":"string","description":"Optional model id (default: current model)"}},"required":["tasks"]}}""");
 }
 
 fn put(dst: u8[..200000]&, s: const u8[:]) {
@@ -37,8 +41,9 @@ fn put(dst: u8[..200000]&, s: const u8[:]) {
 
 fn kill_all(kids: Child[>..<]&) {
     // SIGTERM first so each child jgoose kills its own bash/MCP process groups, then SIGKILL.
-    for &k in kids { if !k.done { sys::proc_term(k.h); } }
+    for &k in kids { if k.started && !k.done { sys::proc_term(k.h); } }
     for &k in kids {
+        if !k.done && !k.started { k.done = true; }
         if !k.done {
             var junk: u8[>..] = [];
             var n = 0;
@@ -57,7 +62,7 @@ fn exec(cfg: const jc::Config&, input: const u8[:], out: u8[>..]&) -> bool {
     var n: i64 = 0;
     guard tasks else { out.append("missing 'tasks'"); return false; }
     json::each(tasks) { t => n++; };
-    if n < 1 || n > MAX_TASKS { out.append("'tasks' must be an array of 1-6 {description, prompt} objects"); return false; }
+    if n < 1 || n > MAX_TASKS { out.append("'tasks' must be an array of 1-64 {description, prompt} objects"); return false; }
     let m0, hm = json::as_string(json::member(root, "model"));
     var model: u8[>..] = [];
     model.append(if hm && m0.len > 0 { m0 } else { cfg.model[..] });
@@ -80,65 +85,80 @@ fn exec(cfg: const jc::Config&, input: const u8[:], out: u8[>..]&) -> bool {
         let p, hp = json::as_string(json::member(t, "prompt"));
         if !hp || p.len == 0 { bad.append("every task needs a 'prompt'"); }
         else {
-            var k = Child { h: -1, done: false, timed_out: false, code: -1, desc: [], out: [] };
+            var k = Child { h: -1, started: false, done: false, timed_out: false, is_err: false, code: -1, t0: 0.0, t1: 0.0, cost: 0.0, desc: [], cmd: [], out: [] };
             let dd = if hd && d.len > 0 { d } else { p };
-            k.desc.append(if dd.len > 256 { dd[..256] } else { dd[..] });
+            lane_desc(k.desc, dd);
             var cmd: u8[>..] = [];
             mcprpc::shell_quote(cmd, exe);
             cmd.append(" -p "); mcprpc::shell_quote(cmd, str(p, INSTRUCTION));
             cmd.append(" --json"); cmd.append(perm); cmd.append(" --model "); mcprpc::shell_quote(cmd, model);
             cmd.append(" </dev/null");
-            k.h = sys::proc_open(cmd, cfg.cwd, 0);
-            if k.h < 0 { k.done = true; put(k.out, "failed to spawn child process"); }
-            kids.push(k);
+            if cmd.len > CMD_CAP { bad.append("task prompt too long (max ~60 KB)"); }
+            else { k.cmd.append(cmd); kids.push(k); }
         }
     };
     if bad.len > 0 { kill_all(kids); out.append(bad); return false; }
 
     let total = kids.len;
+    let par = max_parallel();
     var finished: i64 = 0;
-    for k in kids { if k.done { finished++; } }
-    ui::info(str("⤷ running ", total, " subagent", if total == 1 { "" } else { "s" }, " (", model, ")"));
-    let t0 = ::time();
+    ui::info(str("⤷ running ", total, " subagent", if total == 1 { "" } else { "s" }, " (", model, ", ", min(par, total), " at once)"));
+    var last_pub = -1.0;
     while finished < total {
         if ui::poll_cancel() {
             kill_all(kids);
+            ui::lanes_set("");
             out.append("cancelled by user; all subagents killed");
             return false;
         }
-        let expired = ::time() - t0 > TIMEOUT_S;
+        // start queued tasks up to the parallel limit
+        var running: i64 = 0;
+        for k in kids { if k.started && !k.done { running++; } }
         for &k in kids {
-            if !k.done {
+            if running < par && !k.started && !k.done {
+                k.started = true; k.t0 = ::time();
+                k.h = sys::proc_open(k.cmd, cfg.cwd, 0);
+                if k.h < 0 && running > 0 { k.started = false; running = par; }   // process table full: retry when one exits
+                else if k.h < 0 { k.done = true; k.is_err = true; k.t1 = k.t0; put(k.out, "failed to spawn child process"); finished++; }
+                else { running++; }
+            }
+        }
+        let poll = (if running > 0 { max(2, 40 / running) } else { 20 }) as i32;
+        for &k in kids {
+            if k.started && !k.done {
                 var chunk: u8[>..] = [];
-                let rc = sys::proc_read(k.h, 20, chunk);
+                let rc = sys::proc_read(k.h, poll, chunk);
                 put(k.out, chunk);
+                let expired = ::time() - k.t0 > TIMEOUT_S;
                 if rc != 1 || expired {
                     if rc == 1 { sys::proc_kill(k.h); k.timed_out = true; }
                     k.code = sys::proc_exit_code(k.h);
                     sys::proc_close(k.h);
-                    k.done = true;
+                    k.done = true; k.t1 = ::time();
+                    var res: u8[>..] = [];
+                    var c = 0.0;
+                    k.is_err = !outcome(k.out, res, c) || k.timed_out;
+                    k.cost = c;
                     finished++;
-                    ui::info(str("⤷ subagent ", finished, "/", total, " done: ", k.desc));
+                    ui::info(str("⤷ subagent ", finished, "/", total, " ", if k.is_err { "failed" } else { "done" }, ": ", k.desc));
+                    last_pub = -1.0;
                 }
             }
         }
+        let now = ::time();
+        if last_pub < 0.0 || now - last_pub >= 0.5 { last_pub = now; publish(kids); }
     }
+    ui::lanes_set("");
 
     var any_ok = false;
     var total_cost = 0.0;
     var i = 0;
     for k in kids {
         i++;
-        // the JSON object is the last line starting with '{'
-        var line: u8[>..] = [];
-        each_split(k.out, '\n') { l => let tl = trim(l); if tl.len > 0 && tl[0] == '{' { line.clear(); line.append(tl); } };
-        var d2: json::Node[>..] = []; var dc2: u8[>..] = [];
-        let r, pe = json::parse(if line.len > 0 { line[..] } else { "null" }, d2, dc2);
-        let res, hr = json::as_string(json::member(r, "result"));
-        let ie, hie = json::as_bool(json::member(r, "is_error"));
-        var cost, hc = json::as_f64(json::member(r, "cost_usd"));
-        if !hc { cost = 0.0; }
-        let is_err = k.timed_out || !hr || (hie && ie);
+        var res: u8[>..] = [];
+        var cost = 0.0;
+        let hr = outcome(k.out, res, cost);
+        let is_err = k.is_err;
         if !is_err { any_ok = true; }
         total_cost += cost;
         out.append(str("## Subagent ", i, ": ", k.desc, "\n"));
@@ -156,4 +176,48 @@ fn exec(cfg: const jc::Config&, input: const u8[:], out: u8[>..]&) -> bool {
     }
     out.append("total cost: $"); format(out, total_cost);
     return any_ok;
+}
+
+// JGOOSE_MAX_PARALLEL, default 12, capped at MAX_PARALLEL (the native process table has 32 slots, shared with MCP servers).
+var par_override: i64 = 0;   // test hook
+fn max_parallel() -> i64 {
+    if par_override > 0 { return par_override; }
+    var v: u8[>..] = [];
+    if ::env("JGOOSE_MAX_PARALLEL", v) {
+        let n, ok = parse_int(trim(v));
+        if ok && n >= 1 { return min(n, MAX_PARALLEL); }
+    }
+    return DEF_PARALLEL;
+}
+
+// One-line lane label: tabs/newlines become spaces.
+fn lane_desc(dst: u8[..256]&, s: const u8[:]) {
+    for c in (if s.len > 256 { s[..256] } else { s[..] }) { dst.push(if c == '\t' || c == '\n' || c == '\r' { ' ' } else { c }); }
+}
+
+// Parses a child's --json output (last line starting with '{'). Returns true when it reported a result without is_error.
+fn outcome(raw: const u8[:], res: u8[>..]&, cost: f64&) -> bool {
+    var line: u8[>..] = [];
+    each_split(raw, '\n') { l => let tl = trim(l); if tl.len > 0 && tl[0] == '{' { line.clear(); line.append(tl); } };
+    var d2: json::Node[>..] = []; var dc2: u8[>..] = [];
+    let r, pe = json::parse(if line.len > 0 { line[..] } else { "null" }, d2, dc2);
+    let rs, hr = json::as_string(json::member(r, "result"));
+    let ie, hie = json::as_bool(json::member(r, "is_error"));
+    let c, hc = json::as_f64(json::member(r, "cost_usd"));
+    cost = if hc { c } else { 0.0 };
+    if hr { res.append(rs); }
+    return hr && !(hie && ie);
+}
+
+// Publishes "state\tdesc\tseconds\tcost_usd\n" per task to the TUI dashboard.
+fn publish(kids: const Child[:]) {
+    var t: u8[>..] = [];
+    let now = ::time();
+    for k in kids {
+        t.append(if !k.started { "wait" } else if !k.done { "run" } else if k.is_err { "err" } else { "ok" });
+        t.push('\t'); t.append(k.desc); t.push('\t');
+        let secs = if !k.started { 0.0 } else if k.done { k.t1 - k.t0 } else { now - k.t0 };
+        t.append(str(secs as i64)); t.push('\t'); format(t, k.cost); t.push('\n');
+    }
+    ui::lanes_set(t);
 }

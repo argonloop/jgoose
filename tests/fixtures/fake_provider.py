@@ -2,7 +2,11 @@
 # Fake provider server for offline end-to-end tests (tests/cli_test.sh). Usage: fake_provider.py PORT LOGFILE
 # OpenAI-compatible POST .../chat/completions (SSE), scripted by the last user message text:
 #   contains "WRITE"   -> tool call write(out.txt, "hello from tool"); after the tool result: text "done writing"
+#   contains "BASHCMD: <cmd>" -> tool call bash(<cmd>); after the tool result: text "bash said: <output>"
 #   contains "FAIL500" -> HTTP 500 with an error body
+#   contains "COSTLY"  -> usage also carries "cost": 0.5 (USD, like OpenRouter)
+# GET .../api/tags and .../models list local models (fake-local:7b, other:latest).
+#   contains "SAYBLOCK" -> text "BLOCK: <last user text>"
 #   anything else      -> text "pong: <last user text>"
 # Anthropic POST /v1/messages (SSE): "WRITE" -> tool_use write(a.txt, "anthropic tool") then "anthropic done",
 #   else "claude: <last user text>".
@@ -78,6 +82,23 @@ class H(BaseHTTPRequestHandler):
         ev("message_delta", {"type": "message_delta", "delta": {"stop_reason": stop}, "usage": {"output_tokens": 9}})
         ev("message_stop", {"type": "message_stop"})
 
+    def do_GET(self):
+        # Local model listing: Ollama /api/tags and OpenAI-style /v1/models.
+        if self.path.endswith("/api/tags"):
+            data = {"models": [{"name": "fake-local:7b"}, {"name": "other:latest"}]}
+        elif self.path.endswith("/models"):
+            data = {"object": "list", "data": [{"id": "fake-local:7b"}]}
+        else:
+            self.send_response(404)
+            self.end_headers()
+            return
+        out = json.dumps(data).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
         with open(LOG, "a") as f:
@@ -92,6 +113,8 @@ class H(BaseHTTPRequestHandler):
         last_user = max([i for i, m in enumerate(msgs) if m.get("role") == "user"], default=-1)
         has_tool_result = any(m.get("role") == "tool" for m in msgs[last_user + 1:])
         usage = {"choices": [], "usage": {"prompt_tokens": 100, "completion_tokens": 7}}
+        if "COSTLY" in text:  # OpenRouter-style exact cost, for budget tests
+            usage["usage"]["cost"] = 0.5
         if "FAIL500" in text:
             data = b'{"error":{"message":"boom from fake"}}'
             self.send_response(500)
@@ -99,6 +122,22 @@ class H(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
+            return
+        if "BASHCMD:" in text:
+            # bash tool call with the text after BASHCMD:, then reply "bash said: <tool output>"
+            if has_tool_result:
+                res = [m for m in msgs[last_user + 1:] if m.get("role") == "tool"][-1].get("content")
+                if isinstance(res, list):
+                    res = "".join(p.get("text", "") for p in res if isinstance(p, dict))
+                self.sse([{"choices": [{"index": 0, "delta": {"content": "bash said: " + str(res)}, "finish_reason": "stop"}]}, usage])
+                return
+            args = json.dumps({"command": text.split("BASHCMD:", 1)[1].strip()})
+            self.sse([
+                {"choices": [{"index": 0, "delta": {"role": "assistant", "tool_calls": [
+                    {"index": 0, "id": "call_b", "type": "function", "function": {"name": "bash", "arguments": args}}]}}]},
+                {"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]},
+                usage,
+            ])
             return
         if "WRITE" in text and not has_tool_result:
             args = json.dumps({"file_path": "out.txt", "content": "hello from tool"})
@@ -112,6 +151,8 @@ class H(BaseHTTPRequestHandler):
             ])
             return
         reply = "done writing" if has_tool_result else "pong: " + text
+        if "SAYBLOCK" in text and not has_tool_result:
+            reply = "BLOCK: " + text  # pre-commit hook test: a reply that starts with BLOCK
         self.sse([
             {"choices": [{"index": 0, "delta": {"role": "assistant", "content": reply[:3]}}]},
             {"choices": [{"index": 0, "delta": {"content": reply[3:]}}]},

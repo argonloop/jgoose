@@ -9,6 +9,7 @@ import src.markdown;
 import src.diff;
 import src.tui_files;
 import src.clipboard;
+import src.tui_lanes;
 
 // Transcript segment kinds.
 let K_USER: u8 = 1; let K_TEXT: u8 = 2; let K_THINK: u8 = 3;
@@ -846,8 +847,12 @@ fn draw() {
             }
         };
     }
+    // subagent dashboard rows sit above the todo strip, under the status line
+    var dl: u8[>..] = [];
+    let ndash = if lanes.len > 0 { min(tlane::dash(lanes, w, ::clock(), dl), max(h - 12, 0)) } else { 0 };
     let strip_top = box_top - ntodo;
-    let status_row = strip_top - 1;
+    let dash_top = strip_top - ndash;
+    let status_row = dash_top - 1;
     let t_rows = max(status_row - 1, 1);   // transcript rows 1..status_row-1
 
     // transcript
@@ -877,13 +882,20 @@ fn draw() {
         let t = ::clock();
         let secs = (t - turn_t0) as i64;
         let verb = VERBS[((turn_t0 * 7.0) as i64 + secs / 4) % VERBS.len];
-        var swim: u8[>..] = []; pond(t, swim);
+        let lr, _lo, _le, _lw = tlane::counts(lanes);
+        let md0 = tlane::mood(t, true, lr);
+        var swim: u8[>..] = [];
+        if md0 == tlane::M_SWIM { pond(t, swim); } else { tlane::frame(md0, t, swim); }
         f.append(str(swim, " \x1b[38;5;214m", verb, "…\x1b[0;2m (", secs, "s · ↑ ",
             kfmt(if live.last_input_tokens > 0 { live.last_input_tokens } else { tok_in }), " ↓ ", kfmt(max(live.output_tokens - tok_out, stream_bytes / 4)), " tokens · esc to interrupt)\x1b[0m"));
     } else if scroll > 0 {
         f.append(str("\x1b[2m  ↑ scrolled ", scroll, " lines · PgDn/wheel down, or End on an empty prompt, to return\x1b[0m"));
     }
     f.append("\x1b[K");
+
+    // dashboard rows
+    var di = 0;
+    each_split(dl, '\n') { if di < ndash { goto(f, dash_top + di, 1); f.append(it); f.append("\x1b[K"); di++; } };
 
     // todo strip rows
     var ti = 0;
@@ -947,7 +959,12 @@ fn draw() {
     // footer
     goto(f, h, 1);
     var ft: u8[>..] = [];
-    ft.append("  "); mode_badge(ft);
+    ft.append("  ");
+    if !busy {   // idle goose: a short honk/cheer after the turn, then asleep after a minute
+        let im = tlane::mood(::clock(), false, 0);
+        if im != tlane::M_NONE { tlane::frame(im, ::clock(), ft); ft.append("  "); }
+    }
+    mode_badge(ft);
     if model_label.len > 0 {   // the model in use, without the provider and vendor prefixes
         var m = model_label[..];
         let ms = rfind(m, " · "); if ms >= 0 { m = m[ms + 4..]; }

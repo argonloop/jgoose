@@ -361,6 +361,47 @@ static void jc_install_cleanup(void);
 static volatile sig_atomic_t jc_run_sigint = 0;
 static void jc_run_on_sigint(int sig) { (void)sig; jc_run_sigint = 1; }
 
+/* Sandbox (O5): while jc_sb_argv is set, jc_run execs  <prefix...> /bin/sh -c cmd  instead of /bin/sh -c cmd.
+   spec = NUL-separated prefix args (empty disables); hint is appended to the output of a failed command
+   whose output looks like a sandbox denial. jc_proc_open is never wrapped. */
+static char **jc_sb_argv = NULL;
+static int jc_sb_argc = 0;
+static char *jc_sb_hint = NULL;
+static void jc_sandbox_set(sl_u8 spec, sl_u8 hint) {
+    if (jc_sb_argv) { for (int i = 0; i < jc_sb_argc; i++) free(jc_sb_argv[i]); free(jc_sb_argv); }
+    jc_sb_argv = NULL; jc_sb_argc = 0;
+    free(jc_sb_hint); jc_sb_hint = jc_cstr(hint);
+    if (spec.len == 0) return;
+    int n = 1; for (int64_t i = 0; i < spec.len; i++) if (spec.data[i] == 0) n++;
+    jc_sb_argv = calloc((size_t)n + 4, sizeof(char *));
+    int64_t st = 0;
+    for (int64_t i = 0; i <= spec.len; i++) {
+        if (i == spec.len || spec.data[i] == 0) {
+            if (i > st) { char *a = malloc((size_t)(i - st) + 1); memcpy(a, spec.data + st, (size_t)(i - st)); a[i - st] = 0; jc_sb_argv[jc_sb_argc++] = a; }
+            st = i + 1;
+        }
+    }
+}
+static int32_t jc_is_macos(void) {
+#ifdef __APPLE__
+    return 1;
+#else
+    return 0;
+#endif
+}
+static int32_t jc_setenv(sl_u8 name, sl_u8 val) {
+    char *n = jc_cstr(name), *v = jc_cstr(val);
+    int r = val.len ? setenv(n, v, 1) : unsetenv(n);
+    free(n); free(v); return r;
+}
+static int jc_sb_denied(const char *o, size_t n) {
+    static const char *pats[] = { "Operation not permitted", "Read-only file system", "Could not resolve host",
+        "Network is unreachable", "Temporary failure in name resolution", "Failed to connect", "Couldn't connect",
+        "Permission denied", "sandbox", NULL };
+    for (int k = 0; pats[k]; k++) { size_t m = strlen(pats[k]); for (size_t i = 0; i + m <= n; i++) if (!memcmp(o + i, pats[k], m)) return 1; }
+    return 0;
+}
+
 /* Run `/bin/sh -c cmd` in cwd (empty = current), stdout+stderr merged into out.
    timeout_ms <= 0 means none. Returns exit code, 124 on timeout, -1 on spawn failure. */
 static int32_t jc_run(sl_u8 cmd, sl_u8 cwd, int64_t timeout_ms, gs_rref out) {
@@ -377,9 +418,15 @@ static int32_t jc_run(sl_u8 cmd, sl_u8 cwd, int64_t timeout_ms, gs_rref out) {
         close(fds[0]); close(fds[1]);
         int devnull = open("/dev/null", O_RDONLY); if (devnull >= 0) { dup2(devnull, 0); close(devnull); }
         if (d[0]) { if (chdir(d) != 0) _exit(127); }
-        execl("/bin/sh", "sh", "-c", c, (char *)NULL);
+        if (jc_sb_argv) {
+            jc_sb_argv[jc_sb_argc] = "/bin/sh"; jc_sb_argv[jc_sb_argc + 1] = "-c";
+            jc_sb_argv[jc_sb_argc + 2] = c; jc_sb_argv[jc_sb_argc + 3] = NULL;
+            execvp(jc_sb_argv[0], jc_sb_argv);
+            dprintf(2, "sandbox: cannot start %s\n", jc_sb_argv[0]);
+        } else execl("/bin/sh", "sh", "-c", c, (char *)NULL);
         _exit(127);
     }
+    int64_t jc_out0 = out.hdr->len;
     close(fds[1]);
     free(c); free(d);
     struct timespec t0; clock_gettime(CLOCK_MONOTONIC, &t0);
@@ -425,6 +472,9 @@ static int32_t jc_run(sl_u8 cmd, sl_u8 cwd, int64_t timeout_ms, gs_rref out) {
     jc_run_pgid = 0;
     if (cancelled) { const char *m = "\n[cancelled by user]"; gs_bld_append(out, m, strlen(m)); return 130; }
     if (timed_out) return 124;
+    if (jc_sb_argv && jc_sb_hint && jc_sb_hint[0] && !(WIFEXITED(status) && WEXITSTATUS(status) == 0)
+        && jc_sb_denied((const char *)out.hdr->base + jc_out0, (size_t)(out.hdr->len - jc_out0)))
+        gs_bld_append(out, jc_sb_hint, strlen(jc_sb_hint));
     if (WIFEXITED(status)) return WEXITSTATUS(status);
     return 128 + (WIFSIGNALED(status) ? WTERMSIG(status) : 0);
 }
@@ -648,4 +698,6 @@ static void jc_self_exe(gs_rref out) {
 }
 #endif
 
+/* Run `/bin/sh -c cmd` with stdio inherited (interactive children, cli lane). Exit code, 128+signal, 127 on failure. */
+static int32_t jc_system(sl_u8 cmd) { char *c = jc_cstr(cmd); int st = system(c); free(c); if (st < 0) return 127; if (WIFSIGNALED(st)) return 128 + WTERMSIG(st); return WEXITSTATUS(st); }
 #endif

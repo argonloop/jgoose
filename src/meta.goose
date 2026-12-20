@@ -40,19 +40,27 @@ fn load(cfg: const jc::Config&, id: const u8[:], m: M&) -> bool {
     return json::finish(r);
 }
 
-fn save(cfg: const jc::Config&) {
-    guard sid.len > 0 else { return; }
+fn write(cfg: const jc::Config&, id: const u8[:], m: const M&) -> bool {
     var o: u8[>..] = []; o.push('{');
-    json::format_key(o, "head"); json::format_string(o, cur.head); o.push(',');
-    json::format_key(o, "dirty"); json::format_bool(o, cur.dirty); o.push(',');
-    json::format_key(o, "cwd"); json::format_string(o, cur.cwd); o.push(',');
-    json::format_key(o, "model"); json::format_string(o, cur.model); o.push(',');
-    json::format_key(o, "until"); json::format_string(o, cur.until); o.push(',');
-    json::format_key(o, "cost_usd"); format_flt(o, cur.cost, 6); o.push(',');
-    json::format_key(o, "seconds"); format_flt(o, cur.secs, 1); o.push(',');
-    json::format_key(o, "untrusted"); json::format_string(o, cur.taint); o.append("}\n");
-    var p: u8[>..] = []; path_of(cfg, sid, p);
-    ::write_file_atomic(p, o);
+    json::format_key(o, "head"); json::format_string(o, m.head); o.push(',');
+    json::format_key(o, "dirty"); json::format_bool(o, m.dirty); o.push(',');
+    json::format_key(o, "cwd"); json::format_string(o, m.cwd); o.push(',');
+    json::format_key(o, "model"); json::format_string(o, m.model); o.push(',');
+    json::format_key(o, "until"); json::format_string(o, m.until); o.push(',');
+    json::format_key(o, "cost_usd"); format_flt(o, m.cost, 6); o.push(',');
+    json::format_key(o, "seconds"); format_flt(o, m.secs, 1); o.push(',');
+    json::format_key(o, "untrusted"); json::format_string(o, m.taint); o.append("}\n");
+    var p: u8[>..] = []; path_of(cfg, id, p);
+    return ::write_file_atomic(p, o);
+}
+fn save(cfg: const jc::Config&) { if sid.len > 0 { write(cfg, sid, cur); } }
+
+// A session that continues a copy of another one: same start and same untrusted state, its own cost.
+fn inherit(cfg: const jc::Config&, from: const u8[:], id: const u8[:]) -> bool {
+    var m = M {};
+    if sid == from { m = copy(cur); } else if !load(cfg, from, m) { return true; }
+    m.cost = 0.0; m.secs = 0.0;
+    return write(cfg, id, m);
 }
 
 // Start of a turn. The first one of a session records the commit it starts from. spent = this process' cost so far.

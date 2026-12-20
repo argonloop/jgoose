@@ -171,6 +171,15 @@ class H(BaseHTTPRequestHandler):
         if text.startswith("[jgoose] Your reply was cut off"):
             self.sse([{"choices": [{"index": 0, "delta": {"content": "second half"}, "finish_reason": "stop"}]}, usage])
             return
+        if "PAIDSLOW" in text:  # reports its cost at once, then takes 4s to answer
+            usage["usage"]["cost"] = 0.5
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            self.wfile.write(b"data: " + json.dumps(usage).encode() + b"\n\n")
+            self.wfile.flush()
+            time.sleep(4)
+            return
         if "DELAY1" in text:
             time.sleep(1)
         if "FAIL500" in text:

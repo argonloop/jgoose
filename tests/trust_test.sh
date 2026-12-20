@@ -33,6 +33,7 @@ done
 fresh mcphome
 printf '{"mcpServers":{"x":{"command":"/usr/bin/touch","args":["%s/started"]}}}' "$PWD" > "$HOME/.jgoose/mcp.json"
 "$bin" -p hello >/dev/null 2>&1 </dev/null; [ -e started ]; check $? "the user's own ~/.jgoose/mcp.json needs no trust"
+rm started; "$bin" -p hello --continue >/dev/null 2>&1 </dev/null; rc=$?; [ $rc = 2 ] && [ ! -e started ]; check $? "a wrong --continue starts no MCP server" "rc=$rc"
 
 # 2. the user's own hooks in ~/.jgoose/hooks.json always run
 fresh hooks

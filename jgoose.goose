@@ -60,9 +60,9 @@ fn main() {
     }
     var usage = jc::Usage { 0, 0 };
     ui::headless = cfg.headless;
+    guard !args.go_on || (args.resume.len > 0 && cfg.headless) else { ui::error("--continue needs --resume ID and -p or --json"); exit(2); }
     mcp::start(cfg);
     if args.go_on {   // an interrupted unattended run: the cost so far counts against the budget
-        guard args.resume.len > 0 && cfg.headless else { ui::error("--continue needs --resume ID and -p or --json"); exit(2); }
         var m = meta::M {}; if meta::load(cfg, cfg.session_id, m) { usage.cost_usd = m.cost; }
         args.prompt.clear();
         args.prompt.append("[jgoose] The run was interrupted and has been restarted. The last step may have been done only partly, so check the current state first. Then finish the task.");

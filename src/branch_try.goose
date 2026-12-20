@@ -11,6 +11,7 @@ import src.sys;
 import src.ui;
 import src.sandbox;
 import src.proof;
+import src.inj;
 
 let DIR = ".jgoose-try";
 
@@ -31,6 +32,14 @@ fn sq(s: const u8[:], out: u8[>..]&) {
 fn git(cwd: const u8[:], args: const u8[:], out: u8[>..]&) -> i32 {
     return sys::run(str(sys::GIT, " ", args), cwd, 120000, out);
 }
+
+// git for a worktree whose files nobody looked at: names its git dir instead of trusting the .git file in there.
+fn git_in(gd: const u8[:], wt: const u8[:], args: const u8[:], out: u8[>..]&) -> i32 {
+    var c: u8[>..] = []; c.append(sys::GIT);
+    c.append(" -c core.fsmonitor=false -c diff.ignoreSubmodules=dirty --git-dir="); sq(gd, c); c.append(" --work-tree="); sq(wt, c); c.push(' '); c.append(args);
+    return sys::run(c, wt, 120000, out);
+}
+let AS_JGOOSE = "-c user.name=jgoose -c user.email=jgoose@localhost -c commit.gpgsign=false ";
 
 // Repo top level of cwd, false if not a git repo.
 fn toplevel(cwd: const u8[:], top: u8[>..]&) -> bool {
@@ -97,7 +106,8 @@ fn goal(history: const jc::Msg[:], out: u8[>..]&) {
     }
 }
 
-struct Result { ok: bool, is_error: bool, cost: f64, text: u8[>..] }
+struct GitDir { p: u8[..1024] }   // empty = the worktree could not be made
+struct Result { ok: bool, is_error: bool, untrusted: bool = false, cost: f64, text: u8[>..] }
 
 fn read_result(path: const u8[:], r: Result&) {
     var t: u8[>..] = [];
@@ -108,6 +118,7 @@ fn read_result(path: const u8[:], r: Result&) {
         if k == "result" { scratch.clear(); r.text.append(json::read_string(rd, scratch)); }
         else if k == "is_error" { r.is_error = json::read_bool(rd); }
         else if k == "cost_usd" { r.cost = json::read_number(rd); }
+        else if k == "untrusted" { r.untrusted = json::read_bool(rd); }
         else { json::skip(rd); }
     };
     r.ok = json::finish(rd);
@@ -151,34 +162,49 @@ fn best(top: const u8[:], st: const State&) -> i64 {
     return b;
 }
 // Runs the check in every worktree. The code there was written without anyone looking, so it is sandboxed like the runs were.
-fn run_checks(cfg: const jc::Config&, d: const u8[:], n: i64, check: const u8[:]) {
+// False when the user cancelled.
+fn run_checks(cfg: const jc::Config&, d: const u8[:], gds: const GitDir[:], check: const u8[:]) -> bool {
     let m = if sandbox::mode == sandbox::OFF && !sandbox::chosen { sandbox::ON } else { sandbox::mode };
-    let old = sandbox::mode;
-    var w: u8[>..] = [];
-    for i in 1..n + 1 {
+    let old = sandbox::mode; let old_strict = sandbox::strict;
+    var w: u8[>..] = []; var go = true; var i = 0;
+    for gd in gds {
+        i++;
         let wt = str(d, "/", i);
-        guard ::is_dir(wt) && wt.len <= 1024;
+        ::delete_file(str(wt, ".check"));
+        guard go && gd.p.len > 0 && ::is_dir(wt) && wt.len <= 1024;
+        var r = Result { ok: false, is_error: false, cost: 0.0, text: [] }; read_result(str(wt, ".json"), r);
+        let wary = !inj::off && (r.untrusted || inj::active());   // what it read may have told it to change what the check runs
         var c2 = copy(cfg); c2.cwd.clear(); c2.cwd.append(wt);
+        sandbox::strict = old_strict || wary;
         sandbox::apply(c2, m, w);
+        if wary && !(sandbox::mode == sandbox::ON && sandbox::enforced && (sandbox::backend() != "bwrap" || !sandbox::host_socket(c2))) {
+            if ui::choose(str("Approach ", i, " read untrusted content and the check is not contained by the sandbox. Run it?"), "Yes, run the check\nNo, skip it") != 0 { ui::info(str("approach ", i, ": check skipped")); continue; }
+        }
         ui::info(str("checking approach ", i, ": ", check));
         var o: u8[>..] = [];
         let code = sys::run(check, wt, proof::CHECK_MS, o);
-        // what the check changed in tracked files belongs to the version that passed
+        if sys::run_cancelled() != 0 { go = false; continue; }
+        // What the check changed in tracked files belongs to the version that passed. The sandbox keeps the check away
+        // from the repository, so this part runs outside it.
+        sandbox::apply(cfg, sandbox::OFF, w);
         var ch: u8[>..] = []; var tip: u8[>..] = []; var saved = true;
-        git(wt, "status --porcelain --untracked-files=no", ch);
+        git_in(gd.p, wt, "status --porcelain --untracked-files=no --ignore-submodules=dirty", ch);
         if trim(ch).len > 0 {
             ch.clear();
-            saved = git(wt, str("-c user.name=jgoose -c user.email=jgoose@localhost -c commit.gpgsign=false commit -q -a --no-verify -m 'jgoose try ", i, ": changes made by the check'"), ch) == 0;
+            saved = git_in(gd.p, wt, str(AS_JGOOSE, "commit -q -a --no-verify -m 'jgoose try ", i, ": changes made by the check'"), ch) == 0;
         }
-        git(wt, "rev-parse HEAD", tip);
+        git_in(gd.p, wt, "rev-parse HEAD", tip);
         ::write_file(str(wt, ".check"), str(if saved { code } else { 1 }, " ", trim(tip), "\n"));
         ::write_file(str(wt, ".check.out"), o);
     }
+    sandbox::strict = old_strict;
     w.clear(); sandbox::apply(cfg, old, w);
+    return go;
 }
 
 fn summary(top: const u8[:], st: const State&, out: u8[>..]&) {
     out.append(str("try base ", st.base[0..min(12, st.base.len)], ", ", st.n, " approaches\n"));
+    var checked = false;
     for i in 1..st.n + 1 {
         var ap: u8[>..] = []; ::read_file(str(top, "/", DIR, "/", i, ".prompt.approach"), ap);
         var r = Result { ok: false, is_error: false, cost: 0.0, text: [] };
@@ -196,11 +222,11 @@ fn summary(top: const u8[:], st: const State&, out: u8[>..]&) {
         if lines.len > 1 { for l in lines[0..lines.len - 1] { out.append(str("      ", trim(l), "\n")); } }
         var tl: u8[>..] = []; tests_line(r.text, tl);
         if tl.len > 0 { out.append(str("    tests: ", tl, "\n")); }
-        if chk >= 0 { out.append(str("    check: ", if chk == 0 { "passed" } else { "FAILED" }, "\n")); }
+        if chk >= 0 { checked = true; out.append(str("    check: ", if chk == 0 { "passed" } else { "FAILED" }, "\n")); }
     }
     let b = best(top, st);
     if b > 0 { out.append(str("suggested: [", b, "], the cheapest that passed the check (/compare keep best)\n")); }
-    else if check_result(top, 1) >= 0 { out.append("no approach passed the check\n"); }
+    else if checked { out.append("no approach passed the check\n"); }
     out.append("/compare <n> shows a diff, /compare keep <n> merges it, /compare drop discards all");
 }
 
@@ -234,16 +260,19 @@ fn run_try(cfg: const jc::Config&, history: const jc::Msg[:], arg0: const u8[:])
     let base = trim(head);
     let d = str(top, "/", DIR);
     ::make_dir(d);
-    var g:       u8[>..]  = []; goal(history, g);
-    var exe:     u8[>..]  = []; sys::self_exe(exe);
-    var handles: i32[>..] = [];
+    var g:       u8[>..]     = []; goal(history, g);
+    var exe:     u8[>..]     = []; sys::self_exe(exe);
+    var handles: i32[>..]    = [];
+    var gds:     GitDir[>..] = []; // git dir of each worktree, read before anything runs in it
     var i = 0;
     for a in aps {
         i++;
         var o: u8[>..] = [];
         if git(top, str("worktree add -q -b jgoose-try/", i, " ", DIR, "/", i, " ", base), o) != 0 {
-            ui::error(str("git worktree add failed: ", trim(o))); handles.push(-1); continue;
+            ui::error(str("git worktree add failed: ", trim(o))); handles.push(-1); gds.push(GitDir { p: [] }); continue;
         }
+        o.clear(); git(str(d, "/", i), "rev-parse --absolute-git-dir", o);
+        let gp = trim(o); gds.push(GitDir { p: if gp.len <= 1024 { gp } else { "" } });
         var p: u8[>..] = [];
         p.append(str("Implement this approach: ", a));
         if g.len > 0 { p.append(str("\n\nGoal: ", g)); }
@@ -273,12 +302,18 @@ fn run_try(cfg: const jc::Config&, history: const jc::Msg[:], arg0: const u8[:])
         }
     }
     // commit each approach on its branch so /compare and keep work on plain git refs
-    for k in 1..aps.len + 1 {
-        var o: u8[>..] = [];
-        git(str(d, "/", k), str("add -A && git -c user.name=jgoose -c user.email=jgoose@localhost commit -q --no-verify -m 'jgoose try ", k, "'"), o);
+    let old = sandbox::mode; var sw: u8[>..] = [];
+    sandbox::apply(cfg, sandbox::OFF, sw);
+    var k = 0;
+    for gd in gds {
+        k++;
+        guard gd.p.len > 0;
+        var o: u8[>..] = []; let wt = str(d, "/", k);
+        if git_in(gd.p, wt, "add -A", o) == 0 { git_in(gd.p, wt, str(AS_JGOOSE, "commit -q --no-verify -m 'jgoose try ", k, "'"), o); }
     }
+    sandbox::apply(cfg, old, sw);
     st.base.clear(); st.base.append(base); st.n = aps.len;
-    if check.len > 0 && !cancelled { run_checks(cfg, d, st.n, check); }
+    if check.len > 0 && !cancelled { cancelled = !run_checks(cfg, d, gds, check); }
     var out: u8[>..] = [];
     if cancelled { out.append("cancelled\n"); }
     summary(top, st, out);

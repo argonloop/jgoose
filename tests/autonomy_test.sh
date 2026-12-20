@@ -51,6 +51,8 @@ if on guard; then
     out=$("$bin" -p "SEQ: [$W,[\"subagent\",{\"tasks\":[{\"description\":\"d\",\"prompt\":\"hi\"}]}]]" --yes --no-sandbox --allow webfetch 2>&1 </dev/null); has "$out" "'subagent' needs a person"; check $? "subagents are covered" "$out"
     out=$("$bin" -p "SEQ: [[\"subagent\",{\"tasks\":[{\"description\":\"d\",\"prompt\":$(printf 'SEQ: [%s]' "$W" | python3 -c 'import json,sys;print(json.dumps(sys.stdin.read()))')}]}],[\"bash\",{\"command\":\"touch viachild\"}]]" --yes --no-sandbox 2>&1 </dev/null)
     [ ! -e viachild ] && has "$out" "untrusted content (subagent)"; check $? "a subagent that read a page makes its parent careful" "$out"
+    out=$(printf 'SEQ: [["read",{"file_path":"../other/a"}]]\n/branch\nSEQ: [["bash",{"command":"touch branched"}]]\n/quit\n' | "$bin" --plain --yes --no-sandbox 2>&1); has "$out" "branched at" && [ ! -e branched ] && has "$out" "Allow bash"; check $? "/branch keeps the untrusted state" "$out"
+    out=$(printf '/guard off\nSEQ: [["read",{"file_path":"../other/a"}]]\n/guard on\nSEQ: [["bash",{"command":"echo v=[$JGOOSE_UNTRUSTED]"}]]\n1\n/quit\n' | "$bin" --plain --yes --no-sandbox 2>&1); has "$out" "v=[read"; check $? "/guard on passes the untrusted state to subagents" "$out"
     : > "$work/requests.log"
     out=$("$bin" -p "SEQ: [$W,[\"websearch\",{\"query\":\"private text\"}]]" --yes --no-sandbox --allow "webfetch:http://127.0.0.1:$port" 2>&1 </dev/null); has "$out" "refused: 'websearch'" || grep -q "refused: 'websearch'" "$work/requests.log"; check $? "a web search asks too, its query could carry private text" "$out"
     out=$("$bin" -p "SEQ: [$W]" --yes --no-sandbox --allow webfetch --until 'touch checkran' 2>&1 </dev/null); rc=$?; [ $rc != 0 ] && [ ! -e checkran ] && has "$out" "check was not run"; check $? "an unsandboxed --until check needs a person after untrusted content" "$out"
@@ -146,6 +148,10 @@ if on try; then
     out=$(printf '/try --check "echo fixed >> out.txt; grep -q fixed out.txt" WRITE a | plain b\n/compare keep 1\n/quit\n' | "$bin" --plain 2>&1); grep -q fixed out.txt; check $? "what the check changed is kept with the approach" "$out"
     git rm -q out.txt; git commit -qm rm2
     out=$(printf '/try --check "test -f out.txt" WRITE a | plain b\n!git -C .jgoose-try/1 commit -q --allow-empty -m later\n1\n/compare keep best\n/compare drop\n/quit\n' | "$bin" --plain --no-sandbox 2>&1); has "$out" "changed after" && [ ! -e out.txt ]; check $? "keep best refuses an approach that changed after its check" "$out"
+    out=$(printf '/try --check "touch %s/ran-$(basename $PWD)" SEQ: [%s] a | plain b\n2\n/compare drop\n/quit\n' "$work" "$W" | "$bin" --plain --no-sandbox 2>&1); [ ! -e "$work/ran-1" ] && [ -e "$work/ran-2" ]; check $? "an unsandboxed check asks first for an approach that read a web page" "$out"
+    here=$PWD; mkdir -p "$root/build/try_$$"; cd "$root/build/try_$$"; repo   # not in a temp dir: those are writable in the sandbox
+    out=$(printf '/try --check "echo fixed >> README" plain a | plain b\n/compare keep best\n/quit\n' | "$bin" --plain 2>&1); has "$out" "check: passed" && grep -q fixed README; check $? "a sandboxed check that changes a file still passes" "$out"
+    cd "$here"; rm -rf "$root/build/try_$$"
     out=$(printf '/until test -f out.txt\n/try COSTLY WRITE a | WRITE b\n/compare drop\n/quit\n' | "$bin" --plain 2>&1); has "$out" "suggested: [2]"; check $? "the cheapest passing one wins, /until is the default check" "$out"
     if [ $sandbox = 0 ]; then
         out=$(printf '/try --check "touch %s/evil; true" WRITE a | WRITE b\n/compare drop\n/quit\n' "$root/build" | "$bin" --plain 2>&1); [ ! -e "$root/build/evil" ]; check $? "the check is sandboxed" "$out"; rm -f "$root/build/evil"
@@ -215,7 +221,7 @@ case "$host $*" in
 esac
 [ "$host" = down ] && { echo "connection refused" >&2; exit 255; }
 mkdir -p "$FAKE_SSH/$host"; cd "$FAKE_SSH/$host" || exit 255
-unset OPENAI_API_KEY JGOOSE_PROVIDER JGOOSE_MODEL JGOOSE_BASE_URL; export HOME="$PWD"
+unset OPENAI_API_KEY JGOOSE_PROVIDER JGOOSE_MODEL JGOOSE_BASE_URL JGOOSE_UNTRUSTED; export HOME="$PWD"
 exec /bin/sh -c "$*"
 SH
     printf '#!/bin/bash\nwhile [ $# -gt 2 ]; do shift; done\nh=${2%%%%:*}; mkdir -p "$(dirname "$FAKE_SSH/$h/${2#*:}")"; cp "$1" "$FAKE_SSH/$h/${2#*:}"\n' > "$work/fakebin/scp"
@@ -235,6 +241,7 @@ SH
     mkdir -p "$FAKE_SSH/old/.jgoose/bin"; printf '#!/bin/sh\necho "jgoose 0.4.0"\n' > "$FAKE_SSH/old/.jgoose/bin/jgoose"; chmod +x "$FAKE_SSH/old/.jgoose/bin/jgoose"
     out=$("$bin" fleet --hosts old --forward-keys --task hi 2>&1); [ $? = 1 ] && has "$out" "too old" && has "$out" "no host could be used"; check $? "a host whose jgoose has no injection guard is not used" "$out"
     : > "$work/requests.log"; "$bin" fleet --hosts alpha --forward-keys --model m-plan --split 2 -p SPLITJOB >/dev/null 2>&1; grep 'Split the job below' "$work/requests.log" | grep -q '"model": "m-plan"'; check $? "the planner uses the chosen model"
+    out=$(JGOOSE_UNTRUSTED=web "$bin" fleet --hosts alpha --forward-keys --no-sandbox --task "SEQ: [[\"bash\",{\"command\":\"touch $work/remote_ran\"}]]" 2>&1); [ ! -e "$work/remote_ran" ]; check $? "fleet tasks inherit the untrusted state" "$out"
     echo x > dirty; out=$("$bin" fleet --hosts alpha --task hi 2>&1); [ $? = 1 ] && has "$out" "commit or stash"; check $? "uncommitted work is refused" "$out"; rm dirty
     out=$("$bin" fleet --hosts -oProxyCommand=x --task hi 2>&1); [ $? = 1 ] && has "$out" "bad host"; check $? "a host cannot be an ssh option" "$out"
 fi

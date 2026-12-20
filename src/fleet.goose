@@ -71,6 +71,7 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
     guard brtry::git(top, "rev-parse --verify HEAD", head) == 0 else { out.append("fleet needs at least one commit\n"); return false; }
     let base = trim(head);
     var run: u8[>..] = []; session::new_id(run);
+    var e:   u8[>..] = []; var wary = ::env("JGOOSE_UNTRUSTED", e) && e.len > 0; // started by a session that read untrusted content
     if want > 0 {
         ::write_stderr("planning the split...\n");
         var exe: u8[>..] = []; sys::self_exe(exe);
@@ -85,6 +86,7 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
         let tmp = str(cfg.home, "/fleet-", run, "-plan.json"); ::write_file(tmp, t);
         var r = brtry::Result { ok: false, is_error: false, cost: 0.0, text: [] }; brtry::read_result(tmp, r); ::delete_file(tmp);
         guard r.ok && !r.is_error && parse_tasks(r.text, tasks) && tasks.len <= want else { out.append(str("could not split the job; give the tasks yourself with --task\n", r.text, "\n")); return false; }
+        wary = wary || r.untrusted;   // the tasks may carry what the planner read
     }
     let rdir = str(".jgoose-fleet/", run);   // in the remote home; not under ~/.jgoose, which the sandbox protects
     // set up every host
@@ -111,6 +113,7 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
         var v: u8[>..] = [];
         if fwd && ::env(k, v) && v.len > 0 { keys.append(str("export ", k, "=")); mcprpc::shell_quote(keys, v); keys.push('\n'); }
     }
+    if wary { keys.append("export JGOOSE_UNTRUSTED='the tasks of this fleet run'\n"); }
     var left = tasks.len;
     while left > 0 {
         var n = 0;

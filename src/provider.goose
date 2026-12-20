@@ -53,7 +53,7 @@ fn complete_once(cfg: const jc::Config&, system: const u8[:], tools_json: const 
     while rc == 1 {
         var chunk: u8[>..] = [];
         rc = sys::stream_poll(h, 50, chunk);
-        if ui::poll_cancel() { stopped = true; sys::stream_close(h); err.append("cancelled"); return false; }
+        if ui::poll_cancel() { stopped = true; sys::stream_close(h); if p.in_tok + p.out_tok > 0 { add_usage(cfg, p, usage); } err.append("cancelled"); return false; }
         guard rc >= 0 else { sys::stream_close(h); format(err, "provider: transport error: ", chunk); return false; }
         let status = sys::stream_status(h);
         if raw.len < 65536 { raw.append(chunk); }
@@ -93,15 +93,19 @@ fn complete_once(cfg: const jc::Config&, system: const u8[:], tools_json: const 
     guard status >= 200 && status < 300 else { format(err, "provider: HTTP ", status, ": "); short_error(raw, err); return false; }
     guard !p.failed else { format(err, "provider: stream error: ", perr); return false; }
     flush(p, cur_id, cur_name, cur_text, blocks);
+    add_usage(cfg, p, usage);
+    history.push(jc::Msg { role: jc::ASSISTANT, blocks: copy(blocks) });
+    cut = p.cut;
+    return true;
+}
+
+fn add_usage(cfg: const jc::Config&, p: const Parser&, usage: jc::Usage&) {
     usage.input_tokens += p.in_tok;
     usage.output_tokens += p.out_tok;
     usage.last_input_tokens = p.in_tok;
     // OpenRouter's exact usage.cost when present, else catalog prices.
     // Local models are free whatever the server reports.
     usage.cost_usd += if config::provider_label(cfg) == "local" { 0.0 } else if p.has_cost { p.cost } else { pricing::cost(cfg, p.in_tok, p.out_tok) };
-    history.push(jc::Msg { role: jc::ASSISTANT, blocks: copy(blocks) });
-    cut = p.cut;
-    return true;
 }
 
 fn sse_dispatch(anthropic: bool, data: const u8[:], p: Parser&, id: u8[>..]&, name: u8[>..]&, text: u8[>..]&, blocks: jc::Block[>..]&, perr: u8[>..]&) {

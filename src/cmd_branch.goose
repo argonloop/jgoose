@@ -6,6 +6,7 @@ import std;
 import src.types;
 import src.ui;
 import src.session;
+import src.meta;
 import src.branch_tree;
 import src.branch_try;
 
@@ -28,7 +29,7 @@ fn branch(cfg: jc::Config&, history: jc::Msg[>..]&, arg: const u8[:]) -> i32 {
     var kept: jc::Msg[>..] = []; brtree::cut(history, n, kept);
     var id:   u8[>..]      = []; session::new_id(id);
     cfg.session_id.clear(); cfg.session_id.append(id);
-    if !session::save(cfg, kept) || !brtree::write_link(cfg, id, old, n) {
+    if !session::save(cfg, kept) || !meta::inherit(cfg, old, id) || !brtree::write_link(cfg, id, old, n) {
         cfg.session_id.clear(); cfg.session_id.append(old);
         ui::error("cannot save the branch"); return 0;
     }

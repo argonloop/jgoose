@@ -66,6 +66,19 @@ compact_case() {
     say comp "hello DELAY1"; wait_for comp "pong: hello" 6; sleep 0.5
     say comp "second question"; wait_for comp "compacting" 4; sleep 0.3; hex comp 1b; sleep 2
     cap comp | grep -q "compacting" && cap comp | grep -q "cancelled" && ! cap comp | grep -q "pong: second"; report comp $? "Esc while summarizing stops the turn"; }
+# What a stopped reply already cost still counts, for /cost and --budget.
+paid_case() {
+    open_win paid --yes
+    say paid "PAIDSLOW"; sleep 1.5; hex paid 1b; wait_for paid "cancelled" 3; sleep 0.5
+    cap paid | grep -qF '$0.5'; report paid $? "the cost of a reply stopped with Esc is counted"; }
+# Esc during a /try check stops all checks and does not commit what it left behind.
+trycheck_case() { local p="$work/tryc/proj"
+    mkdir -p "$p"; (cd "$p" && git init -q -b main . && echo base > README && git add README && git -c user.name=t -c user.email=t@t commit -q -m base)
+    open_win tryc ""
+    say tryc "/try --check \"echo part >> README; echo x >> $work/tryc/started; sleep 5\" plain a | plain b"
+    for _ in $(seq 120); do [ -e "$work/tryc/started" ] && break; sleep 0.1; done
+    sleep 0.3; hex tryc 1b; wait_for tryc "cancelled" 4; sleep 0.5
+    [ "$(grep -c x "$work/tryc/started")" = 1 ] && ! git -C "$p" log --format=%s jgoose-try/1 | grep -q "changes made by the check"; report tryc $? "Esc during a /try check stops the checks and commits nothing"; }
 # Keys typed just before the permission box opens must not answer it.
 prompt_case() { local s=$1 keys=$2 label=$3
     open_win "$s" ""
@@ -87,6 +100,8 @@ prompt_case() { local s=$1 keys=$2 label=$3
     cancels  mixed  "Esc after a wheel event cancels"    1b 5b 3c 36 34 3b 31 30 3b 31 30 4d 1b &
     marker_case &
     compact_case &
+    paid_case &
+    trycheck_case &
     typeahead_case &
     tty_case &
     prompt_case yes1 "1" "typed '1' does not approve a command before the box is shown" &

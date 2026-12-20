@@ -40,7 +40,6 @@ fn mark(cfg: const jc::Config&, what: const u8[:], tell: bool) {
     if source.len == 0 { source.append("outside content"); }
     meta::put(meta::cur.taint, source, 256);
     guard !off else { return; }
-    sys::setenv("JGOOSE_UNTRUSTED", source);   // subagents and /try children start with it
     harden(cfg);
     if tell && cfg.auto_approve && !cfg.headless {
         ui::info(str("guard: read untrusted content (", source, "). ", if contained(cfg) { "Sandboxed commands keep running; other risky actions ask first." } else { "Risky actions ask first from now on." }, " /guard off disables this."));
@@ -50,6 +49,7 @@ fn mark(cfg: const jc::Config&, what: const u8[:], tell: bool) {
 // Switches the sandbox's strict rules with the guard.
 fn harden(cfg: const jc::Config&) {
     let want = active();
+    if want { sys::setenv("JGOOSE_UNTRUSTED", source); }   // subagents and /try children start with it
     guard sandbox::strict != want else { return; }
     sandbox::strict = want;
     var w: u8[>..] = [];

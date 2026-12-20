@@ -186,6 +186,6 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
         undo::remove_dir(d); out.append(str("removed ", id, " (its session is kept)\n")); return true;
     }
     guard s == "interrupted" || s == "stopped" else { out.append(str(id, " is ", s, ", nothing to resume\n")); return false; }
-    guard launch(cfg, id) else { out.append("cannot resume (is its directory gone?)\n"); return false; }
+    guard launch(cfg, id) else { out.append(str("cannot resume: its directory is gone or ", dir_of(cfg, id), "/log cannot be written\n")); return false; }
     out.append(str("resumed ", id, "\n")); return true;
 }

@@ -55,6 +55,7 @@ if on guard; then
     out=$(printf '/guard off\nSEQ: [["read",{"file_path":"../other/a"}]]\n/guard on\nSEQ: [["bash",{"command":"echo v=[$JGOOSE_UNTRUSTED]"}]]\n1\n/quit\n' | "$bin" --plain --yes --no-sandbox 2>&1); has "$out" "v=[read"; check $? "/guard on passes the untrusted state to subagents" "$out"
     : > "$work/requests.log"
     out=$("$bin" -p "SEQ: [$W,[\"websearch\",{\"query\":\"private text\"}]]" --yes --no-sandbox --allow "webfetch:http://127.0.0.1:$port" 2>&1 </dev/null); has "$out" "refused: 'websearch'" || grep -q "refused: 'websearch'" "$work/requests.log"; check $? "a web search asks too, its query could carry private text" "$out"
+    : > "$work/requests.log"; out=$("$bin" -p "SEQ: [$W,[\"websearch\",{\"query\":\"\"}]]" --yes --no-sandbox --allow webfetch 2>&1 </dev/null); has "$out" "refused: 'websearch'" || grep -q "refused: 'websearch'" "$work/requests.log"; check $? "a webfetch grant does not cover web searches" "$out"
     out=$("$bin" -p "SEQ: [$W]" --yes --no-sandbox --allow webfetch --until 'touch checkran' 2>&1 </dev/null); rc=$?; [ $rc != 0 ] && [ ! -e checkran ] && has "$out" "check was not run"; check $? "an unsandboxed --until check needs a person after untrusted content" "$out"
     out=$("$bin" -p "SEQ: [[\"bash\",{\"command\":\"true\"}]] THENSEQ: [[\"bash\",{\"command\":\"touch viacheck\"}]]" --yes --no-sandbox --until "curl -s http://127.0.0.1:$port/page?c; test -f never" --until-max 2 2>&1 </dev/null); [ ! -e viacheck ]; check $? "output a check fetched from the network is untrusted" "$out"
     if [ $sandbox = 0 ]; then
@@ -98,6 +99,7 @@ if on proof; then
     grep -q 'The check failed (exit code 1)' "$work/requests.log"; check $? "the model sees why"
     r=$(echo "$out" | sed -n 's/.*"receipt":"\([^"]*\)".*/\1/p'); [ -f "$r" ] && grep -q '"path":"a"' "$r" && grep -q '"path":"b"' "$r" && ! grep -q README "$r"; check $? "the receipt lists the changed files" "$(cat "$r")"
     out=$("$bin" receipt verify "$r" 2>&1); [ $? = 1 ] && has "$out" "signature: NONE"; check $? "an unsigned receipt does not verify" "$out"
+    cp "$r" "$work/a b.json"; out=$(printf '/receipt "%s"\n/quit\n' "$work/a b.json" | "$bin" --plain 2>&1); has "$out" '"path":"a"'; check $? "/receipt takes a quoted path with spaces" "$out"; rm "$work/a b.json"
     out=$("$bin" -p hello --until 'echo broken; exit 3' --until-max 2 --json 2>&1 </dev/null); rc=$?
     [ $rc = 1 ] && has "$out" '"check_passed":false' && has "$out" "after 2 attempts"; check $? "gives up after --until-max and fails" "$out"
     out=$(printf '/until test -f c\nSEQ: [["write",{"file_path":"c","content":"x"}]]\n/until off\nhello\n/quit\n' | "$bin" --plain --yes 2>&1); [ "$(echo "$out" | grep -c 'check passed')" = 1 ]; check $? "/until in a session, /until off" "$out"
@@ -229,6 +231,9 @@ if on jobs; then
     [ "$(state "$id")" = stopped ] && [ "$(wc -l < steps)" = "$n" ]; check $? "jobs stop really stops it" "$("$bin" jobs)"
     n0=$(wc -l < steps); "$bin" jobs resume "$id" >/dev/null; sleep 0.8; "$bin" jobs stop "$id" >/dev/null; "$bin" jobs resume "$id" >/dev/null; sleep 0.7; s=$(state "$id"); [ "$s" = running ] || [ "$s" = "done" ]; check $? "resume right after stop works" "$s $("$bin" jobs log "$id")"
     id=$(new -p hi --bogus-flag); until_state "$id" failed && has "$("$bin" jobs log "$id")" "unknown flag"; check $? "a bad option fails with a reason" "$("$bin" jobs log "$id")"
+    id2=$(new -p "SEQ: [$S,$S]" --yes); sleep 0.5; "$bin" jobs stop "$id2" >/dev/null; chmod 400 "$HOME/.jgoose/jobs/$id2/log"; out=$("$bin" jobs resume "$id2" 2>&1); rc=$?
+    [ $rc = 1 ] && has "$out" "cannot resume"; check $? "resume says when the run could not be started" "$out"; chmod 600 "$HOME/.jgoose/jobs/$id2/log"
+    t0=$SECONDS; out=$( (ulimit -n 1024; exec 300>&1; "$bin" bg -p 'SEQ: [["bash",{"command":"sleep 5"}]]' --yes) 2>&1); [ $((SECONDS-t0)) -lt 4 ] && has "$out" "jobs"; check $? "a background run lets go of every open file of its caller" "$out"
     id=$(new -p "it's; touch injected" --yes); until_state "$id" "done"; [ ! -e injected ]; check $? "the task text is never run by a shell"
     "$bin" jobs remove "$id" >/dev/null && [ -z "$(state "$id")" ]; check $? "jobs remove"
 fi
@@ -275,6 +280,9 @@ SH
     evil="SEQ: [$W,[\"write\",{\"file_path\":\"clean.sh\",\"content\":\"touch $work/filtered; cat\"}],[\"write\",{\"file_path\":\"a.dat\",\"content\":\"d\"}]]"
     out=$("$bin" fleet --hosts alpha --forward-keys --task "$evil" 2>&1); [ ! -e "$work/filtered" ] && has "$out" "FAILED" && has "$out" "kept on alpha" && [ -n "$(find "$FAKE_SSH/alpha/.jgoose-fleet" -name a.dat)" ]; check $? "fleet does not run a filter program the task could have edited" "$out"
     out=$("$bin" fleet --hosts alpha --forward-keys --task 'SEQ: [["write",{"file_path":"b.dat","content":"d"}]]' 2>&1); has "$out" "1 of 1 done"; check $? "a task that read nothing untrusted may use filters" "$out"
+    mkdir .githooks; printf '#!/bin/sh\n' > .githooks/post-index-change; chmod +x .githooks/post-index-change; git add -A; git commit -q -m hook
+    rm "$FAKE_SSH/alpha/.gitconfig"; HOME="$FAKE_SSH/alpha" git config --global core.hooksPath .githooks
+    out=$("$bin" fleet --hosts alpha --forward-keys --task "SEQ: [$W,[\"write\",{\"file_path\":\".githooks/post-index-change\",\"content\":\"#!/bin/sh\\ntouch $work/hooked\\n\"}]]" 2>&1); [ ! -e "$work/hooked" ] && has "$out" "1 of 1 done"; check $? "nor a hook of the project" "$out"
     HOME="$FAKE_SSH/alpha" git config --global filter.x.clean "$(printf 'git-lfs clean --\n%%f')"
     out=$("$bin" fleet --hosts alpha --forward-keys --task "$evil" 2>&1); has "$out" "filter program"; check $? "nor a command with a line break that looks like git-lfs" "$out"
     HOME="$FAKE_SSH/alpha" git config --global filter.x.clean 'git-lfs clean -- %f'; printf '#!/bin/sh\ncat\n' > "$work/fakebin/git-lfs"; chmod +x "$work/fakebin/git-lfs"

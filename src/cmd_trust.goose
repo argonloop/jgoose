@@ -35,6 +35,18 @@ fn cli() -> i32 {
     return if ok { 0 } else { 1 };
 }
 
+// Splits at spaces. A word in quotes keeps its spaces, for paths.
+fn words(s: const u8[:], out: const u8[:][>..]&) {
+    var i = 0;
+    while i < s.len {
+        if s[i] == ' ' { i++; continue; }
+        let q = s[i] == '"' || s[i] == '\'';
+        let end: u8 = if q { s[i] } else { ' ' };
+        if q { i++; }
+        var e = i; while e < s.len && s[e] != end { e++; }
+        out.push(s[i..e]); i = e + 1;
+    }
+}
 fn run(cfg: jc::Config&, cmd: const u8[:], arg: const u8[:]) -> i32 {
     var out: u8[>..] = []; var ok = true;
     if cmd == "until" {
@@ -57,7 +69,7 @@ fn run(cfg: jc::Config&, cmd: const u8[:], arg: const u8[:]) -> i32 {
         }
     } else {
         var rest: const u8[:][>..] = [];
-        for p in split(arg, ' ') { if p.len > 0 { rest.push(p); } }
+        words(arg, rest);
         ok = if cmd == "receipt" { proof::cmd(cfg, rest, out) } else { jobs::cmd(cfg, rest, out) };
     }
     while out.len > 0 && out[out.len - 1] == '\n' { out.pop(); }

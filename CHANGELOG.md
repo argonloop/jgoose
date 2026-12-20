@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- `/themes`: six color sets and seven moving shapes for the status line, with a live preview. The choice is saved.
+
 ### Changed
 - The status line shows the real step ("[2/5] Running npm test") beside a small dotted loader in pastel colors, and "Done in 48s" when a turn ends. The swimming goose, its moods and the joke words are gone. Small windows get a one-line version.
 

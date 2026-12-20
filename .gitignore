@@ -35,3 +35,4 @@ tests/pqcrypto_unit_test
 tests/sandbox_unit_test
 tests/tui_lanes_unit_test
 tests/swarm_bench
+tests/theme_unit_test

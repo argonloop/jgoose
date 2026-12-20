@@ -13,6 +13,7 @@ import src.session;
 import src.commands;
 import src.tui_view;
 import src.tui_lanes;
+import src.theme;
 import src.tui_attach;
 import src.pricing;
 import src.hooks;
@@ -162,6 +163,25 @@ fn model_picker(cfg: jc::Config&) {
     tv::mode = cfg.mode;
 }
 
+// /themes with no argument: pick the colours, then the moving shape. The status line previews the highlighted one.
+// Esc on the colours changes nothing, Esc on the shapes keeps the old shape.
+fn theme_picker(cfg: jc::Config&) {
+    let c0 = theme::color; let s0 = theme::shape;
+    tv::turn_t0 = ::clock(); tlane::set_step("Running", "npm test");
+    var rows: u8[>..] = []; theme::color_rows(rows);
+    tv::pk_preview = 1;
+    let c = tv::pick("Colors", rows, '\n', false, true);
+    theme::color = if c >= 0 { c } else { c0 };
+    if c >= 0 {
+        rows.clear(); theme::shape_rows(rows);
+        tv::pk_preview = 2;
+        let s = tv::pick("Moving shape", rows, '\n', false, true);
+        theme::shape = if s >= 0 { s } else { s0 };
+    }
+    tv::pk_preview = 0; tlane::set_step("", "");
+    if c >= 0 { commands::save_theme(cfg); }
+}
+
 // /resume with no argument: interactive session picker.
 fn resume_picker(cfg: jc::Config&, history: jc::Msg[>..]&) {
     var l: u8[>..] = []; session::list(cfg, l);
@@ -248,6 +268,7 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
             var text: u8[>..] = []; tv::expand_pastes(shown, text);
             if text[0] == '/' {
                 if trim(text) == "/resume" { tv::add(tv::K_USER, shown); resume_picker(cfg, history); continue; }
+                if trim(text) == "/themes" || trim(text) == "/theme" { tv::add(tv::K_USER, shown); theme_picker(cfg); continue; }
                 if trim(text) == "/model" { tv::add(tv::K_USER, shown); model_picker(cfg); update_status(cfg, history, usage); continue; }
                 var p: u8[>..] = [];
                 tv::add(tv::K_USER, shown); tv::draw();

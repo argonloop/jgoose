@@ -7,6 +7,7 @@ import src.types;
 import src.sys;
 import src.sandbox;
 import src.router;
+import src.theme;
 
 // allow: comma-separated tools pre-approved for the session (--allow, used by subagents to inherit grants).
 struct Args { resume: u8[..64], allow: u8[..512] = "", list_sessions: bool, help: bool, version: bool, tls_info: bool = false, plain: bool, print: bool = false, json: bool = false, stdin_read: bool = false, prompt: u8[>..] }
@@ -143,6 +144,8 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
             else if key == "router_strong" { router::strong.clear(); router::strong.append(json::read_string(r, scratch)); }
             else if key == "router" { router::on = json::read_bool(r); }
             else if key == "budget" { router::budget_usd = json::read_number(r); }
+            else if key == "theme" { theme::color = max(theme::index_color(json::read_string(r, scratch)), 0); }
+            else if key == "spinner" { theme::shape = max(theme::index_shape(json::read_string(r, scratch)), 0); }
             else { json::skip(r); }
         };
         if !json::finish(r) { err.append(str("config.json: ", json::message(r))); return false; }
@@ -263,18 +266,40 @@ fn save_default(cfg: const jc::Config&) -> bool {
     return ::write_file_atomic(path, out);
 }
 
-// Re-emits the models-lane keys (budget, router, router_cheap, router_strong) of an existing
+// Re-emits the models-lane keys (budget, router, router_cheap, router_strong) and the /themes keys of an existing
 // config.json as ",\n  "key": <raw value>" so save_default/save_fallback do not drop them.
 fn keep_router_keys(text: const u8[:], out: u8[>..]&) {
     guard text.len > 0 else { return; }
     var r = json::reader(text);
     json::each_member(r) { key =>
-        let keep = key == "budget" || key == "router" || key == "router_cheap" || key == "router_strong";
+        let keep = key == "budget" || key == "router" || key == "router_cheap" || key == "router_strong"
+            || key == "theme" || key == "spinner";
         var k: u8[>..] = []; k.append(key);
         let a = r.pos;
         json::skip(r);
         if keep && r.pos > a { out.append(",\n  "); json::format_key(out, k); out.append(trim(text[a..r.pos])); }
     };
+}
+
+// Writes the /themes choice into <home>/config.json and keeps every other key as it is. False when the file is broken.
+fn save_theme(cfg: const jc::Config&) -> bool {
+    let path = str(cfg.home, "/config.json");
+    var text: u8[>..] = [];
+    var out:  u8[>..] = []; out.append("{\n  ");
+    if ::read_file(path, text) && trim(text).len > 0 {
+        var r = json::reader(text);
+        json::each_member(r) { key =>
+            var k: u8[>..] = []; k.append(key);
+            let a = r.pos;
+            json::skip(r);
+            if k != "theme" && k != "spinner" && r.pos > a { json::format_key(out, k); out.append(trim(text[a..r.pos])); out.append(",\n  "); }
+        };
+        if !json::finish(r) { return false; }
+    }
+    json::format_key(out, "theme"); json::format_string(out, theme::COLORS[theme::color]);
+    out.append(",\n  "); json::format_key(out, "spinner"); json::format_string(out, theme::SHAPES[theme::shape]);
+    out.append("\n}\n");
+    return ::write_file_atomic(path, out);
 }
 
 // Writes cfg.fallback_model into <home>/config.json as "fallback_model" (removed when empty),

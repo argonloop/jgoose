@@ -1,9 +1,9 @@
 // Subagent dashboard rows, the loader and the current step of the status line. Pure helpers, used by src/tui_view.goose.
 namespace tlane;
 import std;
+import src.theme;
 
 let MAX_ROWS: i64 = 8;
-let SPIN = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 // Counts lanes in tv::lanes text ("state\tdesc\tseconds\tcost_usd\n" per lane) by state.
 fn counts(text: const u8[:]) -> i64, i64, i64, i64 {
@@ -20,7 +20,7 @@ fn row(out: u8[>..]&, line: const u8[:], w: i64, t: f64) {
     let desc, r2, _b = split_once(r1, '\t');
     let secs, cost, _c = split_once(r2, '\t');
     out.append("  ");
-    if st == "run" { out.append("\x1b[38;5;223m"); out.append(SPIN[((t * 10.0) as i64) % SPIN.len]); }
+    if st == "run" { theme::spin(t, out); }
     else if st == "ok" { out.append("\x1b[32m✓"); }
     else if st == "err" { out.append("\x1b[31m✗"); }
     else { out.append("\x1b[2m·"); }
@@ -53,7 +53,8 @@ fn dash(text: const u8[:], w: i64, t: f64, out: u8[>..]&) -> i64 {
         return n;
     }
     let run, ok, err, wait = counts(text);
-    out.append(str("  \x1b[38;5;223m", run, " running\x1b[0;2m · ", ok + err, " done"));
+    out.append("  "); theme::paint(theme::SPINNER, out);
+    out.append(str(run, " running\x1b[0;2m · ", ok + err, " done"));
     if err > 0 { out.append(str(" (\x1b[0;31m", err, " failed\x1b[0;2m)")); }
     out.append(str(" · ", wait, " queued\x1b[0m\n"));
     var rows = 1;

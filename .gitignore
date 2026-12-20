@@ -27,3 +27,4 @@ tests/tools_unit_test
 tests/agent_unit_test
 tests/mcp_unit_test
 __pycache__/
+docs/reddit-post.md

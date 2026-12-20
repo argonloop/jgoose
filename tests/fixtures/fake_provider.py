@@ -171,6 +171,16 @@ class H(BaseHTTPRequestHandler):
         if text.startswith("[jgoose] Your reply was cut off"):
             self.sse([{"choices": [{"index": 0, "delta": {"content": "second half"}, "finish_reason": "stop"}]}, usage])
             return
+        if "TODOSEQ" in text:  # two tasks, the first one finished after a while, the second one left open
+            done = len([m for m in msgs[last_user + 1:] if m.get("role") == "tool"])
+            seq = [("todo", {"action": "add", "content": "first task"}), ("todo", {"action": "add", "content": "second task"}), ("bash", {"command": "sleep 2"}),
+                   ("todo", {"action": "update", "id": 1, "status": "completed"}), ("bash", {"command": "sleep 2.1"})]
+            if done < len(seq):
+                self.sse([{"choices": [{"index": 0, "delta": {"role": "assistant", "tool_calls": [{"index": 0, "id": "call_o%d" % done, "type": "function",
+                    "function": {"name": seq[done][0], "arguments": json.dumps(seq[done][1])}}]}}]}, usage])
+            else:
+                self.sse([{"choices": [{"index": 0, "delta": {"content": "all finished"}, "finish_reason": "stop"}]}, usage])
+            return
         if "PAIDSLOW" in text:  # reports its cost at once, then takes 4s to answer
             usage["usage"]["cost"] = 0.5
             self.send_response(200)

@@ -99,6 +99,9 @@ fn main() {
     }
     check(tlane::loader_pos(0.0) == 0 && tlane::loader_pos(1.0) == 16 && tlane::loader_pos(2.0) == 0, "one lap takes 2 seconds");
 
+    check(tlane::status_h(40, 30) == 3 && tlane::status_h(18, 14) == 1, "the loader needs 20 rows");
+    check(tlane::status_h(20, 3) == 1 && tlane::status_h(20, 6) == 1 && tlane::status_h(20, 7) == 3, "and gives way when tasks and subagents take the space");
+
     // ---- current step ----
     check(tlane::is_test_cmd("cd x && scripts/test.sh tui") && tlane::is_test_cmd("pytest -q") && tlane::is_test_cmd("cargo test --lib")
           && tlane::is_test_cmd("go test ./...") && tlane::is_test_cmd("npm test") && !tlane::is_test_cmd("ls -la") && !tlane::is_test_cmd("cargo build"),

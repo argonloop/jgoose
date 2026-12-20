@@ -47,7 +47,7 @@ let NAMES = ["help", "quit", "exit", "version", "id", "info", "context", "usage"
              "commit", "commit-push", "merge", "plan", "improve", "refactor", "orchestrate", "review", "fix", "triage", "btw", "compact",
              "effort", "fast", "init", "memory", "permissions", "plan-mode",
              "export", "copy", "undo", "cost", "fallback", "mcp", "hooks",
-             "sandbox", "audit", "keys", "budget", "router", "local", "branch", "try", "compare",
+             "sandbox", "audit", "keys", "budget", "router", "local", "branch", "try", "compare", "themes",
              "until", "guard", "rules", "receipt", "jobs"];
 let SHORT = ["Show commands, or /help <command>", "Exit jgoose", "Exit jgoose", "Show jgoose version", "Show session ID and version",
              "Show session metadata and token usage", "Show provider/model/cwd and context size", "Show session token usage",
@@ -68,6 +68,7 @@ let SHORT = ["Show commands, or /help <command>", "Exit jgoose", "Exit jgoose", 
              "Sandbox for tools (/sandbox on|off|status)", "Tamper-evident activity log (/audit verify)", "Post-quantum keys (/keys init|show)",
              "Session spending cap (/budget <usd>|off)", "Pick cheap or strong model per turn (/router on|off)", "Use a local model (/local [model])",
              "Branch the session at a message (/branch [N])", "Try two approaches in parallel worktrees (/try a | b)", "Compare /try results",
+             "Colors and moving shape of the status line (/themes [color] [shape])",
              "A turn is done only when this command passes (/until <command>|off)", "Injection guard (/guard on|off|trust)",
              "Commands always allowed in this project (/rules remove <n>)", "Receipts of checked work (/receipt verify <file>)",
              "Background runs (/jobs show|log|stop|resume <id>)"];

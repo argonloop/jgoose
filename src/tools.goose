@@ -16,9 +16,10 @@ import src.tools_path;
 
 let MAX_OUT: i64 = 30000;
 
-struct Todo { id: i64, status: u8[..16], content: u8[..1024] }
+struct Todo { id: i64, turn: i64, status: u8[..16], content: u8[..1024] }
 var todos:     Todo[>..<] = [];
 var todo_next: i64        = 1;
+var todo_turn: i64        = 0;   // counted up by the chat window at each turn
 
 fn tool(out: u8[>..]&, first: bool, name: const u8[:], desc: const u8[:], schema: const u8[:]) {
     if !first { out.push(','); }
@@ -404,7 +405,7 @@ fn t_todo(root: json::Node?, out: u8[>..]&) -> bool {
     }
     if action == "add" {
         if !hc || content.len == 0 { out.append("missing 'content'"); return false; }
-        var t = Todo { id: todo_next, status: [], content: [] };
+        var t = Todo { id: todo_next, turn: todo_turn, status: [], content: [] };
         todo_next++;
         t.status.append(if hs { status } else { "pending" });
         t.content.append(content[..utf8_cut(content, 0, min(1024, content.len))]);
@@ -415,7 +416,7 @@ fn t_todo(root: json::Node?, out: u8[>..]&) -> bool {
         var found = false;
         for &t in todos {
             if t.id == id {
-                found = true;
+                found = true; t.turn = todo_turn;
                 if hs { t.status.clear(); t.status.append(status); }
                 if hc && content.len > 0 { t.content.clear(); t.content.append(content[..utf8_cut(content, 0, min(1024, content.len))]); }
             }
@@ -606,9 +607,11 @@ fn t_webfetch(root: json::Node?, out: u8[>..]&) -> bool {
     return true;
 }
 
-// TUI todo strip: one "[ ] / [~] / [x] text" line per todo.
+// TUI todo strip: one "[ ] / [~] / [x] text" line per todo added or updated in this turn. Models often leave the last
+// tasks of a turn unticked, and those must not come back later.
 fn todo_lines(out: u8[>..]&) {
     for t in todos {
+        guard t.turn == todo_turn else { continue; }
         out.append(if t.status == "completed" { "[x] " } else if t.status == "in_progress" { "[~] " } else { "[ ] " });
         out.append(t.content); out.push('\n');
     }

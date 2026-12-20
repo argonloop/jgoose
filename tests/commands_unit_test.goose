@@ -29,6 +29,7 @@ fn main() {
     cfg.home.append(home); cfg.cwd.append(home); cfg.session_id.append("20260101-000000-aaaa");
 
     // ---------- config ----------
+    check(commands::NAMES.len == commands::SHORT.len, "every command has a description");
     check(cfg.provider == "anthropic" && cfg.model == "claude-sonnet-5-5" && cfg.base_url == "https://api.anthropic.com" && cfg.max_tokens == 8192, "new_config + anthropic defaults");
     { var c = config::new_config(); config::set_provider_defaults(c, "openai");
         check(c.provider == "openai" && c.model == "gpt-5.4-mini" && c.base_url == "https://api.openai.com/v1", "openai defaults");

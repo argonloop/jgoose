@@ -130,8 +130,10 @@ fn tool_start(name: const u8[:], input_json: const u8[:]) {
     if !summarize_tool(l, name, input_json) { summarize(l, input_json); }
     if tv::active {
         var about: u8[>..] = [];
-        if name == "bash" { var cv: u8[>..] = []; field_values(input_json, "command", cv, " "); oneline(about, cv, 200); } else { about.append(l); }
+        var cv:    u8[>..] = [];
+        if name == "bash" { field_values(input_json, "command", cv, " "); oneline(about, cv, 200); } else { about.append(l); }
         tlane::tool_start(name, about);
+        if name == "bash" { tlane::testing = tlane::is_test_cmd(cv); }
         tv::add(tv::K_RUN, str(name, "\x1f", l)); tv::draw(); return;
     }
     in_thinking = false;

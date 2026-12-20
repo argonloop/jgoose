@@ -88,7 +88,8 @@ fn main() {
         // final assistant text: text blocks of the last assistant message
         var result: u8[>..] = [];
         var idx = 0;
-        for m in history { idx++; guard idx > n0 && m.role == jc::ASSISTANT;
+        let from = if agent::compact_len > 0 { agent::compact_len } else { n0 };   // a summary replaced the older messages
+        for m in history { idx++; guard idx > from && m.role == jc::ASSISTANT;
             var t: u8[>..] = [];
             for b in m.blocks { if b.kind == jc::TEXT { t.append(b.text); } }
             if t.len > 0 { result.clear(); result.append(t); } }

@@ -96,8 +96,9 @@ fn hook_script(out: u8[>..]&, exe: const u8[:], task: const u8[:]) {
     out.append("diff=$(git diff --cached)\n[ -z \"$diff\" ] && exit 0\n");
     out.append("out=$(printf '%s\\n' \"$diff\" | "); sq(out, exe); out.append(" -p "); sq(out, task); out.append(" 2>/dev/null)\n");
     out.append("rc=$?\n");
-    out.append("if [ $rc -ne 0 ]; then echo \"jgoose pre-commit: review failed (exit $rc), allowing commit\" >&2; exit 0; fi\n");
+    // the verdict first: a review can say BLOCK and then end with an error (cut off, over budget)
     out.append("case \"$out\" in\n  BLOCK*) printf '%s\\n' \"$out\" >&2; exit 1;;\nesac\n");
+    out.append("if [ $rc -ne 0 ]; then echo \"jgoose pre-commit: review failed (exit $rc), allowing commit\" >&2; exit 0; fi\n");
     out.append("printf '%s\\n' \"$out\"\nexit 0\n");
 }
 

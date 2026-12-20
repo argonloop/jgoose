@@ -232,6 +232,8 @@ Not covered: reads (secrets in `~/.ssh` etc. are readable), MCP servers, hooks a
 }
 ```
 
+`max_tokens` is the reply limit a session starts with. When a reply is cut off at it, which is common with models that think first, jgoose raises the limit (up to 65,536) for the rest of the session and repeats or continues the reply.
+
 Environment variables: `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` for keys. `JGOOSE_PROVIDER`, `JGOOSE_MODEL` and `JGOOSE_BASE_URL` override the config file, with any OpenAI-compatible endpoint accepted as the base URL. `JGOOSE_HOME` changes the data directory, which defaults to `~/.jgoose`. `SSL_CERT_FILE` points to a custom CA bundle. `JGOOSE_PQ_TLS` sets the post-quantum TLS policy (see below).
 
 ### Local models, spend cap and model router

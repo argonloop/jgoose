@@ -100,7 +100,7 @@ fn complete_once(cfg: const jc::Config&, system: const u8[:], tools_json: const 
     // Local models are free whatever the server reports.
     usage.cost_usd += if config::provider_label(cfg) == "local" { 0.0 } else if p.has_cost { p.cost } else { pricing::cost(cfg, p.in_tok, p.out_tok) };
     history.push(jc::Msg { role: jc::ASSISTANT, blocks: copy(blocks) });
-    if p.cut { ui::info("the reply was cut off at the output token limit (raise max_tokens in config.json, or ask jgoose to continue)"); }
+    cut = p.cut;
     return true;
 }
 
@@ -132,7 +132,7 @@ fn begin(p: Parser&, kind: u8, id: u8[>..]&, name: u8[>..]&, text: u8[>..]&, blo
 fn anthropic_body(cfg: const jc::Config&, system: const u8[:], tools_json: const u8[:], history: jc::Msg[>..]&, out: u8[>..]&) {
     out.push('{');
     json::format_key(out, "model"); json::format_string(out, cfg.model);
-    out.push(','); json::format_key(out, "max_tokens"); json::format_int(out, if cfg.max_tokens > 0 { cfg.max_tokens } else { 8192 });
+    out.push(','); json::format_key(out, "max_tokens"); json::format_int(out, out_limit(cfg));
     out.append(",\"stream\":true");
     if system.len > 0 { out.push(','); json::format_key(out, "system"); json::format_string(out, system); }
     if trim(tools_json).len > 2 { out.append(",\"tools\":"); out.append(tools_json); }
@@ -241,9 +241,9 @@ fn anthropic_event(data: const u8[:], p: Parser&, id: u8[>..]&, name: u8[>..]&, 
 fn openai_body(cfg: const jc::Config&, system: const u8[:], tools_json: const u8[:], history: jc::Msg[>..]&, out: u8[>..]&, err: u8[>..]&) -> bool {
     out.push('{');
     json::format_key(out, "model"); json::format_string(out, cfg.model);
-    if cfg.max_tokens > 0 {
+    if cfg.max_tokens > 0 || raised > 0 {
         // api.openai.com rejects max_tokens for newer models (gpt-5+, o-series); OpenRouter etc. take max_tokens.
-        out.push(','); json::format_key(out, if cfg.base_url.len == 0 || find(cfg.base_url, "api.openai.com") >= 0 { "max_completion_tokens" } else { "max_tokens" }); json::format_int(out, cfg.max_tokens);
+        out.push(','); json::format_key(out, if cfg.base_url.len == 0 || find(cfg.base_url, "api.openai.com") >= 0 { "max_completion_tokens" } else { "max_tokens" }); json::format_int(out, out_limit(cfg));
     }
     out.append(",\"stream\":true,\"stream_options\":{\"include_usage\":true}");
     if find(cfg.base_url, "openrouter.ai") >= 0 { out.append(",\"usage\":{\"include\":true}"); }
@@ -498,23 +498,131 @@ fn retryable(err: const u8[:]) -> bool {
     return false;
 }
 
+// ---------- Replies cut off at the output token limit ----------
+// Models that think first can spend the whole limit before they answer. max_tokens is where a session starts: a cut-off
+// reply raises it (kept for the session) and the request is repeated. Half an answer is kept and continued; half a tool
+// call is dropped, never run.
+
+let LIMIT_FIRST: i64 = 32768;
+let LIMIT_TOP:   i64 = 65536;
+let CUT_TRIES:   i64 = 6;
+var raised:    i64     = 0; // limit in use when above cfg.max_tokens; 0 = not raised
+var raised_in: u8[>..] = [];   // the session it was raised in
+struct Kept { id: u8[..64], n: i64 }
+var kept: Kept[>..] = [];   // limits raised in the other sessions of this process, for /resume
+var cut:  bool      = false; // the last reply hit the limit
+
+fn base_limit(cfg: const jc::Config&) -> i64 { return if cfg.max_tokens > 0 { cfg.max_tokens } else { 8192 }; }
+fn out_limit(cfg: const jc::Config&) -> i64 { let b = base_limit(cfg); return if raised > b { raised } else { b }; }
+
+// The API refused the request because of its output limit, not for another reason.
+fn limit_refused(e: const u8[:]) -> bool {
+    guard find(e, "HTTP 400") >= 0 || find(e, "HTTP 402") >= 0 || find(e, "HTTP 422") >= 0 else { return false; }
+    for w in ["max_tokens", "max_completion_tokens", "max_output_tokens", "output tokens", "completion tokens", "context length"] { if find(e, w) >= 0 { return true; } }
+    return false;
+}
+
+// Puts the limit of the previous session aside and takes up the one id had, if any.
+fn enter_session(id: const u8[:]) {
+    guard raised_in != id else { return; }
+    if raised > 0 { kept.push(Kept { id: raised_in, n: raised }); }
+    raised = 0;
+    for k in kept { if k.id == id { raised = k.n; } }   // the latest entry wins
+    raised_in.clear(); raised_in.append(id);
+}
+
+fn truncate(history: jc::Msg[>..]&, n: i64) {
+    var tmp: jc::Msg[>..] = []; var i: i64 = 0;
+    for m in history { if i < n { tmp.push(copy(m)); } i++; }
+    history.clear();
+    for m in tmp { history.push(copy(m)); }
+}
+fn push_text(history: jc::Msg[>..]&, role: u8, s: const u8[:]) {
+    var bs: jc::Block[>..] = [];
+    bs.push(jc::Block { kind: jc::TEXT, is_error: false, id: "", name: "", text: s });
+    history.push(jc::Msg { role: role, blocks: copy(bs) });
+}
+
+fn complete(cfg: const jc::Config&, system: const u8[:], tools_json: const u8[:], history: jc::Msg[>..]&, usage: jc::Usage&, err: u8[>..]&) -> bool {
+    let n0: i64 = history.len;
+    var head:    u8[>..] = [];   // text of cut-off replies so far
+    var cut_at:  i64     = 0;    // largest limit a reply without text was cut at
+    var refused: i64     = 0;    // smallest raised limit the provider refused
+    var tries:   i64     = 0;
+    enter_session(cfg.session_id);
+    var rc = copy(cfg);
+    route(rc, history);          // once: a request to continue says nothing about how hard the task is
+    loop {
+        tries++;
+        let lim = out_limit(cfg);
+        if head.len > 0 {
+            push_text(history, jc::ASSISTANT, head);
+            push_text(history, jc::USER, "[jgoose] Your reply was cut off at the output token limit. Continue exactly where it stopped, without repeating anything.");
+        }
+        cut = false;
+        var e: u8[>..] = [];
+        if !router::budget_ok(usage.cost_usd, e) || !complete_model(rc, system, tools_json, history, usage, e) {
+            truncate(history, n0);
+            if lim > base_limit(cfg) && limit_refused(e) {   // the provider may not allow the raised limit: step down, at the end to the configured one
+                refused = lim;
+                raised = if lim / 2 > base_limit(cfg) { lim / 2 } else { 0 };
+                if out_limit(cfg) > cut_at && tries < CUT_TRIES { continue; }
+                err.append(str("the reply was cut off at the output token limit (", cut_at, ") and the provider refused a higher one: ", e));
+            } else { err.append(e); }
+            if head.len > 0 { push_text(history, jc::ASSISTANT, head); }
+            return false;
+        }
+        var text: u8[>..] = []; var tool = false; var i: i64 = 0;
+        for m in history { i++; guard i == history.len; for b in m.blocks { if b.kind == jc::TEXT { text.append(b.text); } if b.kind == jc::TOOL_USE { tool = true; } } }
+        if !cut {
+            if head.len > 0 { join(history, n0, head); }
+            return true;
+        }
+        truncate(history, n0);
+        let half = !tool && trim(text).len > 0;
+        if half { head.append(text); } else { cut_at = lim; }
+        var next = if lim < LIMIT_FIRST { LIMIT_FIRST } else { LIMIT_TOP };
+        if refused > 0 && next >= refused { next = lim; }
+        if next > lim { raised = next; }
+        if tries >= CUT_TRIES || (!half && next <= lim) {
+            if head.len > 0 { push_text(history, jc::ASSISTANT, head); }
+            err.append(str("the reply was cut off at the output token limit (", lim, ") ", tries, " times; try a smaller step or another model"));
+            return false;
+        }
+        ui::info(str("the reply was cut off at the output token limit (", lim, "); ", if half { "continuing" } else { "retrying" }, " with ", out_limit(cfg)));
+    }
+}
+
+// Replaces everything after the first n messages by the last one, with head put before its text.
+fn join(history: jc::Msg[>..]&, n: i64, head: const u8[:]) {
+    var bs: jc::Block[>..] = []; var i: i64 = 0; var done = false;
+    for m in history { i++; guard i == history.len; for b in m.blocks {
+        if b.kind == jc::TEXT && !done {
+            done = true;
+            bs.push(jc::Block { kind: jc::TEXT, is_error: false, id: "", name: "", text: str(head, b.text) });
+        } else {
+            if b.kind == jc::TOOL_USE && !done { done = true; bs.push(jc::Block { kind: jc::TEXT, is_error: false, id: "", name: "", text: head }); }
+            bs.push(copy(b));
+        }
+    } }
+    if !done { bs.push(jc::Block { kind: jc::TEXT, is_error: false, id: "", name: "", text: head }); }
+    truncate(history, n);
+    history.push(jc::Msg { role: jc::ASSISTANT, blocks: copy(bs) });
+}
+
 // complete_once with retries on rate limits, overload and transient network errors
 // (4 attempts, 2s/4s/8s backoff; Esc during the wait cancels). If it still fails with a
 // retryable error and cfg.fallback_model is set ("id" or "id@provider"), retries once with it.
-// Before sending: refuses once the session cost reached router::budget_usd (no request is made),
-// and with the router on swaps cfg.model for the cheap or strong model (announced via ui::info on change).
-fn complete(cfg: const jc::Config&, system: const u8[:], tools_json: const u8[:], history: jc::Msg[>..]&, usage: jc::Usage&, err: u8[>..]&) -> bool {
-    guard router::budget_ok(usage.cost_usd, err) else { return false; }
+// complete() refuses to send once the session cost reached router::budget_usd.
+
+// With the router on, swaps cfg.model for the cheap or strong model (announced via ui::info on change).
+fn route(cfg: jc::Config&, history: jc::Msg[>..]&) {
     var pick: u8[>..] = [];
     router::choose(cfg.model, config::provider_label(cfg), history, pick);
     if pick.len > 0 && pick.len <= 128 && pick != cfg.model {
-        var rc = copy(cfg);
-        rc.model.clear(); rc.model.append(pick);
+        cfg.model.clear(); cfg.model.append(pick);
         announce(pick, "cheap");
-        return complete_model(rc, system, tools_json, history, usage, err);
-    }
-    if pick.len > 0 { announce(cfg.model, "strong"); }
-    return complete_model(cfg, system, tools_json, history, usage, err);
+    } else if pick.len > 0 { announce(cfg.model, "strong"); }
 }
 
 fn announce(model: const u8[:], tier: const u8[:]) {

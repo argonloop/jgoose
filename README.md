@@ -155,3 +155,7 @@ The release build turns the program into one portable C file (`goose -o jgoose.c
 Tests are self-checking programs in `tests/`. Run them all from the repo root with `scripts/test.sh` (or `scripts/test.sh <name>` for one suite). They work offline: `tests/cli_test.sh` drives the real binary against a fake provider. `LIVE=1 scripts/test.sh` also runs the checks that call real APIs.
 
 CI (`.github/workflows/ci.yml`) runs the suite on Linux and macOS for every push and pull request. To release, bump `VERSION` in `src/types.goose`, then push a matching tag (`git tag v0.3.2 && git push origin v0.3.2`). `.github/workflows/release.yml` tests, builds the macOS universal and static Linux x86_64/arm64 archives, and publishes them with `SHA256SUMS` as a GitHub release, which the install one-liner downloads. See `AGENTS.md` for the source layout and Goose notes.
+
+## License
+
+MIT, see [LICENSE](LICENSE). jgoose is a port of [jcode](https://github.com/1jehuang/jcode) (MIT, Copyright (c) 2025 Jeremy Huang).

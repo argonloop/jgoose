@@ -717,7 +717,7 @@ fn draw_picker(f: u8[>..]&, h: i64, w: i64) -> i64 {
 fn draw_step(f: u8[>..]&, row: i64, n: i64, w: i64) {
     let t = ::clock();
     var step: u8[>..] = [];
-    theme::paint(theme::STEP, step); step.append("\x1b[1m"); tlane::progress(todo, step);
+    theme::paint(theme::STEP, step); step.append("\x1b[1m"); if !tlane::todo_old { tlane::progress(todo, step); }
     step.append(if tlane::verb.len > 0 { tlane::verb[..] } else if tlane::answering { "Answering" } else { "Thinking" }); step.append(RESET);
     if tlane::what.len > 0 {
         step.append(" "); if theme::color > 0 { theme::paint(theme::FILE, step); }
@@ -861,28 +861,26 @@ fn draw() {
     let nrows = rs.len;
     let shown = max(min(nrows, h / 3), 1);
     let top = clamp(crow - shown + 1, 0, nrows - shown);
-    let box_bot = h - 1;
-    let box_top = box_bot - (if pk_on { pk_height(h) } else { shown }) - 1;
-
-    // todo strip
-    var tl: u8[>..] = [];
-    var ntodo = 0;
-    if todo.len > 0 && !starts_with(todo[..], "(no todos)") {
+    // Open tasks of the running turn, between the box and the footer. Finished ones leave the list.
+    var tl: u8[>..] = []; var ntodo = 0; var open = 0;
+    if busy && !pk_on && !tlane::todo_old {
+        let room = min(6, h / 5);
+        each_split(todo, '\n') { if it.len > 4 && it[0..3] != "[x]" { open++; } };
+        let show = if open > room { room - 1 } else { open };
         each_split(todo, '\n') {
-            if it.len > 4 && ntodo < 6 {
-                let st = it[0..3]; let body = it[4..];
-                if st == "[x]" { tl.append("\x1b[2;32m  ☒ \x1b[9m"); }
-                else if st == "[~]" { tl.append("\x1b[1;33m  ◐ "); }
-                else { tl.append("\x1b[0m  ☐ "); }
-                trunc(tl, body, w - 6); tl.append("\x1b[0m\n"); ntodo++;
+            if it.len > 4 && it[0..3] != "[x]" && ntodo < show {
+                tl.append(if it[0..3] == "[~]" { "\x1b[1;33m  ◐ " } else { "\x1b[0m  ☐ " });
+                trunc(tl, it[4..], w - 6); tl.append("\x1b[0m\n"); ntodo++;
             }
         };
+        if show < open { tl.append(str("\x1b[2m  + ", open - show, " more\x1b[0m\n")); ntodo++; }
     }
-    // subagent dashboard rows sit above the todo strip, under the status line
+    let box_bot = h - 1 - ntodo;
+    let box_top = box_bot - (if pk_on { pk_height(h) } else { shown }) - 1;
+    // subagent dashboard rows sit above the box, under the status line
     var dl: u8[>..] = [];
     let ndash = if lanes.len > 0 { min(tlane::dash(lanes, w, ::clock(), dl), max(h - 12, 0)) } else { 0 };
-    let strip_top = box_top - ntodo;
-    let dash_top = strip_top - ndash;
+    let dash_top = box_top - ndash;
     // The square loader takes three rows, or one in a small window. The /themes preview keeps three, so the rows stay put.
     let preview = pk_on && pk_preview > 0;
     let nstatus = if h >= 20 && (preview || (busy && !pk_on && theme::shape == 0)) { tlane::LOAD_H } else { 1 };
@@ -927,9 +925,9 @@ fn draw() {
     var di = 0;
     each_split(dl, '\n') { if di < ndash { goto(f, dash_top + di, 1); f.append(it); f.append("\x1b[K"); di++; } };
 
-    // todo strip rows
+    // task rows
     var ti = 0;
-    each_split(tl, '\n') { if ti < ntodo { goto(f, strip_top + ti, 1); f.append(it); f.append("\x1b[K"); ti++; } };
+    each_split(tl, '\n') { if ti < ntodo { goto(f, box_bot + 1 + ti, 1); f.append(it); f.append("\x1b[K"); ti++; } };
 
     if pk_on {
         // clear the composer area, then draw the picker over it

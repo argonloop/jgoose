@@ -148,9 +148,11 @@ fn tool_end(name: const u8[:], output: const u8[:], is_error: bool, now: f64) {
         event.clear(); event.append(if name == "bash" { what[..] } else { name }); event.append(if failed { " failed" } else { " passed" });
         event_ok = !failed; event_t = now;
     }
+    if name == "todo" { todo_old = false; }
     set_step("", "");
 }
 
+var todo_old: bool = true;   // the list is from a finished turn (models often leave the last tasks unticked)
 fn turn_start() { set_step("", ""); event_t = -100.0; done.clear(); }
 fn turn_end(secs: i64, stopped: bool) {
     done.clear();
@@ -158,6 +160,7 @@ fn turn_end(secs: i64, stopped: bool) {
     if secs >= 60 { done.append(str(secs / 60, "m ")); }
     done.append(str(secs % 60, "s"));
     event_ok = !stopped;
+    if !stopped { todo_old = true; }
 }
 fn has_event(now: f64) -> bool { return now - event_t < EVENT_S; }
 

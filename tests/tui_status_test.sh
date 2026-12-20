@@ -41,4 +41,14 @@ cap small | grep -F 'Running sleep 3' | grep -qF 'esc to stop'; check $? "one li
 hex stop 1b; wait_for stop 'Stopped after' 5; check $? "says when the turn was stopped" "$(cap stop)"
 wait_for run 'Done in 3s' 8; check $? "says when the turn is done" "$(cap run)"
 a=$(cap run); sleep 1; [ "$a" = "$(cap run)" ]; check $? "nothing moves when idle" "$a"
+
+# the task list: under the input box, without the finished tasks, gone when the turn is over
+below() { awk '/╰/{s=""} {s=s $0 "\n"} END{printf "%s", s}'; }   # from the bottom edge of the input box down
+open_win todo --yes; say todo 'TODOSEQ'
+wait_for todo 'first task' 5; s=$(cap todo)
+b=$(echo "$s" | grep -n '╰' | tail -1 | cut -d: -f1); r=$(echo "$s" | grep -n 'first task' | tail -1 | cut -d: -f1); m=$(echo "$s" | grep -n 'fake-model' | tail -1 | cut -d: -f1)
+[ -n "$b" ] && [ "${r:-0}" -gt "$b" ] && [ "$r" -lt "$m" ]; check $? "tasks are listed between the input box and the bottom line" "$s"
+wait_for todo 'Running sleep 2.1' 6; s=$(cap todo | below); ! echo "$s" | grep -q 'first task' && echo "$s" | grep -q 'second task'; check $? "a finished task leaves the list" "$(cap todo)"
+wait_for todo 'Done in' 8; sleep 0.3; ! cap todo | below | grep -q 'task'; check $? "the list is gone when the turn is done, also with open tasks" "$(cap todo)"
+say todo 'BASHCMD: sleep 2'; wait_for todo 'Running sleep 2' 5; s=$(cap todo); ! echo "$s" | below | grep -q 'task' && ! echo "$s" | grep -q '/2\]'; check $? "and does not come back in the next turn" "$s"
 [ $fails = 0 ]

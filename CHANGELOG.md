@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- Injection guard, on by default: after a session has read a web page, search result, MCP output or outside file, `--yes` and remembered approvals no longer cover risky actions. Contained sandboxed commands and project edits still run, with `.git` read-only. `/guard`, `--no-guard`.
+- Proof of done: `--until CMD` and `/until` keep the model working until a command passes, then write a signed receipt. `jgoose receipt verify`.
+- `jgoose replay` reruns a past task with other models and compares result, cost and time.
+- `/try --check CMD` tests every approach and suggests the cheapest that passes. `/compare keep best`.
+- Earned rules: a command approved 5 times in a row can be allowed for good in that project. `/rules`.
+- Background runs that survive a closed terminal and a crash: `jgoose bg`, `jgoose jobs`.
+- `jgoose fleet` shares a job between machines over ssh and returns each result as a branch.
+
+### Changed
+- `--yes` runs that fetch pages and then commit, or run commands with `--no-sandbox`, are now refused part way. Use `--no-guard` for the old behavior.
+
 ## [0.4.0] - 2026-12-20
 
 Security release: everyone on 0.3.1 should update.

@@ -180,18 +180,12 @@ fn sha_cmd(path: const u8[:]) -> u8[>..] {
     return str("(sha256sum ", path, " 2>/dev/null || shasum -a 256 ", path, " 2>/dev/null) | cut -d' ' -f1");
 }
 
-fn ssh<A>(argv: const A&) -> i32 {
-    var host: u8[>..] = []; var fwd = false;
-    var i = 2;
-    while i < argv.len && host.len == 0 {
-        if argv[i] == "--forward-keys" { fwd = true; } else { host.append(argv[i]); }
-        i++;
-    }
-    guard host.len > 0 else { err("usage: jgoose ssh [--forward-keys] <host> [jgoose args...]"); return 2; }
+// Makes sure host runs this jgoose: copies the binary (same OS and CPU) or installs it.
+fn ensure_remote(host: const u8[:]) -> bool {
     var qh: u8[>..] = []; sq(qh, host);
     let pre = str("ssh -o BatchMode=yes ", qh, " ");
     var ru: u8[>..] = [];
-    guard capture(str(pre, "uname -sm"), ru) == 0 else { err(str("cannot reach ", host, " non-interactively: ", trim(ru))); return 1; }
+    guard capture(str(pre, "uname -sm"), ru) == 0 else { err(str("cannot reach ", host, " non-interactively: ", trim(ru))); return false; }
     var lu: u8[>..] = []; capture("uname -sm", lu);
     if same_platform(lu, ru) {
         var exe: u8[>..] = []; self_path(exe);
@@ -202,10 +196,10 @@ fn ssh<A>(argv: const A&) -> i32 {
         if trim(ls).len == 0 || trim(ls) != trim(rs) {
             ::write_stderr(str("jgoose: copying ", exe, " to ", host, ":~/.jgoose/bin/jgoose\n"));
             var o: u8[>..] = [];
-            guard capture(str(pre, "'mkdir -p $HOME/.jgoose/bin'"), o) == 0 else { err(str("mkdir failed: ", trim(o))); return 1; }
+            guard capture(str(pre, "'mkdir -p $HOME/.jgoose/bin'"), o) == 0 else { err(str("mkdir failed: ", trim(o))); return false; }
             o.clear();
             var dst: u8[>..] = []; sq(dst, str(host, ":.jgoose/bin/jgoose"));
-            guard capture(str("scp -q -o BatchMode=yes ", qe, " ", dst), o) == 0 else { err(str("scp failed: ", trim(o))); return 1; }
+            guard capture(str("scp -q -o BatchMode=yes ", qe, " ", dst), o) == 0 else { err(str("scp failed: ", trim(o))); return false; }
             o.clear(); capture(str(pre, "'chmod +x $HOME/.jgoose/bin/jgoose'"), o);
         }
     } else {
@@ -213,9 +207,21 @@ fn ssh<A>(argv: const A&) -> i32 {
         if capture(str(pre, "'test -x $HOME/.jgoose/bin/jgoose'"), o) != 0 {
             ::write_stderr(str("jgoose: ", host, " is ", trim(ru), ", installing with install.sh\n"));
             var cmd: u8[>..] = []; sq(cmd, str("curl -fsSL ", INSTALL_URL, " | JGOOSE_INSTALL_DIR=$HOME/.jgoose/bin sh"));
-            guard shell(str(pre, cmd)) == 0 else { err("remote install failed"); return 1; }
+            guard shell(str(pre, cmd)) == 0 else { err("remote install failed"); return false; }
         }
     }
+    return true;
+}
+
+fn ssh<A>(argv: const A&) -> i32 {
+    var host: u8[>..] = []; var fwd = false;
+    var i = 2;
+    while i < argv.len && host.len == 0 {
+        if argv[i] == "--forward-keys" { fwd = true; } else { host.append(argv[i]); }
+        i++;
+    }
+    guard host.len > 0 else { err("usage: jgoose ssh [--forward-keys] <host> [jgoose args...]"); return 2; }
+    guard ensure_remote(host) else { return 1; }
     var keys: u8[>..] = [];
     if fwd {
         each_split(KEY_VARS, ',') {

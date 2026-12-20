@@ -20,6 +20,9 @@ let INSTRUCTION:  const u8[:] = "\n\nYou are a subagent running non-interactivel
 // Comma-separated tools the user allowed for this session (kept in sync by agent::allow); children inherit them.
 var grants: u8[>..] = [];
 
+// True when a child of the last call had read untrusted content (its report may carry instructions).
+var untrusted = false;
+
 // Test hook: when non-empty, used instead of self_exe.
 var exe_override: u8[>..] = [];
 
@@ -78,6 +81,7 @@ fn exec(cfg: const jc::Config&, input: const u8[:], out: u8[>..]&) -> bool {
     var exe: u8[>..] = [];
     if exe_override.len > 0 { exe.append(exe_override); } else { sys::self_exe(exe); }
 
+    untrusted = false;
     var kids: Child[>..<] = [];
     var bad:  u8[>..]     = [];
     json::each(tasks) { t =>
@@ -206,6 +210,8 @@ fn outcome(raw: const u8[:], res: u8[>..]&, cost: f64&) -> bool {
     let ie, hie = json::as_bool(json::member(r, "is_error"));
     let c, hc = json::as_f64(json::member(r, "cost_usd"));
     cost = if hc { c } else { 0.0 };
+    let ut, hu = json::as_bool(json::member(r, "untrusted"));
+    if hu && ut { untrusted = true; }
     if hr { res.append(rs); }
     return hr && !(hie && ie);
 }

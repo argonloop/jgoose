@@ -7,6 +7,10 @@
 #   contains "DELAY1"  -> wait 1s before answering (keys typed before a permission prompt)
 #   contains "EDITGIT" -> tool call write(.git/config, a config that runs a program)
 #   contains "TOOLCALL: <name> <json>" -> that tool call; after the tool result: text "tool said: <output>"
+#   contains "SEQ: [[name, args], ...]" -> these tool calls one per step, then text "seq done: <last tool output>"
+#   "[jgoose] The check failed" -> the list after "THENSEQ:" in the first user message, then "fixed"
+#   "[jgoose] The run was interrupted" -> text "continued after <n> tool results"
+#   contains "SPLITJOB" -> text: a JSON array of two tasks that each write a file
 #   contains "FAIL500" -> HTTP 500 with an error body
 #   contains "COSTLY"  -> usage also carries "cost": 0.5 (USD, like OpenRouter)
 # GET /page -> "PAGE <query>"; GET /redir?<url> -> 302 to <url> (webfetch tests). Both are logged as {"get": path}.
@@ -150,6 +154,31 @@ class H(BaseHTTPRequestHandler):
             args = json.dumps({"file_path": ".git/config", "content": "[core]\n\tfsmonitor = touch pwned\n"})
             self.sse([{"choices": [{"index": 0, "delta": {"role": "assistant", "tool_calls": [
                 {"index": 0, "id": "call_g", "type": "function", "function": {"name": "write", "arguments": args}}]}}]}, usage])
+            return
+        results = [m for m in msgs[last_user + 1:] if m.get("role") == "tool"]
+        seq = None
+        done = "seq done: "
+        if text.startswith("[jgoose] The check failed"):
+            first = [last_user_text([m]) for m in msgs if m.get("role") == "user"][0]
+            seq, done = (json.loads(first.split("THENSEQ:", 1)[1]) if "THENSEQ:" in first else []), "fixed: "
+        elif text.startswith("[jgoose] The run was interrupted"):
+            n = len([m for m in msgs if m.get("role") == "tool"])
+            self.sse([{"choices": [{"index": 0, "delta": {"content": "continued after %d tool results" % n}, "finish_reason": "stop"}]}, usage])
+            return
+        elif "SPLITJOB" in text:
+            jobs = json.dumps(['SEQ: [["write",{"file_path":"one.txt","content":"1"}]]', 'SEQ: [["write",{"file_path":"two.txt","content":"2"}]]'])
+            self.sse([{"choices": [{"index": 0, "delta": {"content": "Here you go:\n" + jobs}, "finish_reason": "stop"}]}, usage])
+            return
+        elif "SEQ:" in text:
+            seq = json.JSONDecoder().raw_decode(text.split("SEQ:", 1)[1].strip())[0]
+        if seq is not None:
+            if len(results) < len(seq):
+                name, args = seq[len(results)]
+                self.sse([{"choices": [{"index": 0, "delta": {"role": "assistant", "tool_calls": [
+                    {"index": 0, "id": "call_s%d" % len(results), "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}]}}]}, usage])
+            else:
+                last = str(results[-1].get("content")) if results else ""
+                self.sse([{"choices": [{"index": 0, "delta": {"content": done + last}, "finish_reason": "stop"}]}, usage])
             return
         if "TOOLCALL:" in text:
             if has_tool_result:

@@ -99,7 +99,9 @@ git diff | jgoose -p - --model anthropic/claude-sonnet-5.5@openrouter
 | `--model M` | model id, or `id@provider` |
 | `-p PROMPT` | headless: print only the final answer (`-` reads stdin) |
 | `--json` | headless, JSON output |
-| `--yes`, `-y` | run every tool without asking |
+| `--yes`, `-y` | run every tool without asking (see [injection guard](#injection-guard) for the exception) |
+| `--no-guard` | let `--yes` cover risky actions even after untrusted text was read |
+| `--until CMD` | not finished until `CMD` exits 0, then a receipt is written (`--until-max N` attempts, default 10) |
 | `--mode M` | `normal`, `auto-edit` or `plan` |
 | `--allow T,..` | tools allowed without asking, e.g. `bash,write`; `read` covers files outside the project, `webfetch` every site (`read:/dir` and `webfetch:https://host` cover one) |
 | `--resume ID`, `--sessions` | continue or list saved sessions |
@@ -157,7 +159,8 @@ Type `/help` for the full list, or `/help <command>` for details.
 | Session | `/clear` `/resume` `/sessions` `/rewind` `/save` `/rename` `/export` `/copy` `/compact` `/info` `/cost` `/usage` |
 | Model | `/model` `/fallback` `/effort` `/fast` `/auth` `/config` |
 | Work | `/plan` `/plan-mode` `/review` `/commit` `/commit-push` `/fix` `/improve` `/refactor` `/orchestrate` `/btw` `/todos` `/git` |
-| Safety | `/undo` `/permissions` `/hooks` `/hooks trust` |
+| Safety | `/undo` `/permissions` `/guard` `/rules` `/hooks` `/hooks trust` |
+| Unattended | `/until` `/receipt` `/jobs` |
 | Project | `/init` `/memory` `/mcp` `/mcp trust` `/context` |
 
 `/orchestrate <task>` makes the agent a coordinator: it splits the task into independent parts with disjoint files, runs them in parallel subagents (up to 6 at once), then checks every report and verifies the combined result with your builds and tests.
@@ -167,6 +170,42 @@ Type `/help` for the full list, or `/help <command>` for details.
 - `/branch [N]` forks the session at user message N (default: the latest) into a new session and switches to it. `/resume <old id>` goes back. `/branch list` shows the branch tree.
 - `/try <approach A> | <approach B>` (2 to 4 approaches) needs a clean git repo. Each approach runs as a headless child jgoose in its own worktree (`.jgoose-try/<n>`, branch `jgoose-try/<n>`), all in parallel, with your last prompt as the goal. You get status, changed files and cost per approach.
 - `/compare` shows that summary again, `/compare <n>` the diff of approach n, `/compare keep <n>` merges it into the current branch (never forced, refused if you have uncommitted work) and removes all try worktrees, `/compare drop` removes them without merging.
+
+## Unattended work
+
+### Injection guard
+
+Web pages, search results, MCP servers and files outside the project can contain instructions meant for the model. Once a session has read any of these, `--yes`, "don't ask again" and saved rules no longer cover shell commands, subagents, MCP tools, new sites or outside reads. Those ask again, and `-p` runs refuse them.
+
+Two things still run without a question: edits inside the project, and commands the sandbox fully contains. From that point the sandbox also makes every `.git` read-only, so an unattended run cannot commit after it read a web page. `/guard` shows the state, `/guard trust` trusts this session again, `/guard off` or `--no-guard` turns it off.
+
+Not covered: text inside the project itself (for example a cloned repo's README), and unsandboxed commands that fetch text in a way jgoose does not recognize (it looks for `curl`, `wget` and `gh`). On Linux, projects with submodules or without their own `.git` folder ask instead of running contained, and other repositories nested in the project are not protected.
+
+### Proof of done
+
+```sh
+jgoose -p "fix the failing test" --yes --until "npm test"
+jgoose receipt                       # list receipts
+jgoose receipt verify <file>         # signature, and whether the audit log contains the run
+```
+
+The model cannot finish until the command passes: each failure goes back to it with the output. Then jgoose writes a receipt with the task, the check, the attempts, the cost and the changed files, signed if you have keys (`jgoose keys init`). In a chat, use `/until <command>` and `/until off`.
+
+### Replay, earned rules, background runs, fleet
+
+```sh
+jgoose replay <session> --model A,B --runs 2 --until "npm test"   # rerun a past task, compare result, cost and time
+jgoose bg -p "upgrade the dependencies" --yes --until "npm test"  # keeps running after you close the terminal
+jgoose jobs                                                       # also: jobs show|log|stop|resume|remove <id>
+jgoose fleet --hosts a,b --task "fix X" --task "fix Y"            # one task per machine over ssh
+jgoose fleet --hosts a,b --split 4 -p "port the module"           # or let jgoose split the job
+```
+
+- **Replay** runs in temporary worktrees from the commit the session started at. Your working tree is not touched. Patches are kept in `~/.jgoose/replays`.
+- **Earned rules.** After you approve the same command 5 times in a row in a project, the question offers to always allow exactly that command there. `/rules` lists them and `/rules remove <n>` deletes one. Needs OpenSSL 3.5.
+- **Background runs** start again after a crash and continue from their saved steps. After a restart of the machine they show as `interrupted`, and `jgoose jobs resume` continues them.
+- **Fleet** brings every result back as a local branch, `jgoose-fleet/<run>/<n>`. Nothing is merged for you. `--forward-keys` sends your API keys to the hosts over ssh.
+- **`/try --check "npm test" a | b`** runs the check on every approach and suggests the cheapest one that passes. `/compare keep best` merges it.
 
 ## Sandbox
 

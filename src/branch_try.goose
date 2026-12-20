@@ -10,6 +10,7 @@ import src.types;
 import src.sys;
 import src.ui;
 import src.sandbox;
+import src.proof;
 
 let DIR = ".jgoose-try";
 
@@ -46,7 +47,8 @@ fn dirty(top: const u8[:], what: u8[>..]&) -> bool {
     return false;
 }
 
-fn ensure_excluded(top: const u8[:]) {
+fn ensure_excluded(top: const u8[:]) { exclude(top, ".jgoose-try/"); }
+fn exclude(top: const u8[:], what: const u8[:]) {
     var p: u8[>..] = [];
     guard git(top, "rev-parse --git-path info/exclude", p) == 0 else { return; }
     var path: u8[>..] = [];
@@ -54,9 +56,9 @@ fn ensure_excluded(top: const u8[:]) {
     if rel.len > 0 && rel[0] != '/' { path.append(str(top, "/")); }
     path.append(rel);
     var t: u8[>..] = []; ::read_file(path, t);
-    guard find(t, ".jgoose-try/") < 0 else { return; }
+    guard find(t, what) < 0 else { return; }
     if t.len > 0 && t[t.len - 1] != '\n' { t.push('\n'); }
-    t.append(".jgoose-try/\n");
+    t.append(what); t.push('\n');
     var d: u8[>..] = []; let dd, _r, _ok = split_once(path, "/exclude"); d.append(dd);
     ::make_dir(d);
     ::write_file(path, t);
@@ -122,12 +124,50 @@ fn tests_line(text: const u8[:], out: u8[>..]&) {
     };
 }
 
+// Exit code of the check in approach i, -1 when none ran.
+fn check_result(top: const u8[:], i: i64) -> i64 {
+    var t: u8[>..] = [];
+    guard ::read_file(str(top, "/", DIR, "/", i, ".check"), t) else { return -1; }
+    let n, ok = parse_int(trim(t));
+    return if ok && n >= 0 { n } else { -1 };
+}
+// The cheapest approach that passed the check, 0 when there is none.
+fn best(top: const u8[:], st: const State&) -> i64 {
+    var b: i64 = 0; var cost = 0.0;
+    for i in 1..st.n + 1 {
+        guard check_result(top, i) == 0;
+        var r = Result { ok: false, is_error: false, cost: 0.0, text: [] };
+        read_result(str(top, "/", DIR, "/", i, ".json"), r);
+        if r.ok && (b == 0 || r.cost < cost) { b = i; cost = r.cost; }
+    }
+    return b;
+}
+// Runs the check in every worktree. The code there was written without anyone looking, so it is sandboxed like the runs were.
+fn run_checks(cfg: const jc::Config&, d: const u8[:], n: i64, check: const u8[:]) {
+    let m = if sandbox::mode == sandbox::OFF && !sandbox::chosen { sandbox::ON } else { sandbox::mode };
+    let old = sandbox::mode;
+    var w: u8[>..] = [];
+    for i in 1..n + 1 {
+        let wt = str(d, "/", i);
+        guard ::is_dir(wt) && wt.len <= 1024;
+        var c2 = copy(cfg); c2.cwd.clear(); c2.cwd.append(wt);
+        sandbox::apply(c2, m, w);
+        ui::info(str("checking approach ", i, ": ", check));
+        var o: u8[>..] = [];
+        let code = sys::run(check, wt, proof::CHECK_MS, o);
+        ::write_file(str(wt, ".check"), str(code, "\n"));
+        ::write_file(str(wt, ".check.out"), o);
+    }
+    w.clear(); sandbox::apply(cfg, old, w);
+}
+
 fn summary(top: const u8[:], st: const State&, out: u8[>..]&) {
     out.append(str("try base ", st.base[0..min(12, st.base.len)], ", ", st.n, " approaches\n"));
     for i in 1..st.n + 1 {
         var ap: u8[>..] = []; ::read_file(str(top, "/", DIR, "/", i, ".prompt.approach"), ap);
         var r = Result { ok: false, is_error: false, cost: 0.0, text: [] };
         read_result(str(top, "/", DIR, "/", i, ".json"), r);
+        let chk = check_result(top, i);
         let status = if !r.ok { "failed (no result)" } else if r.is_error { "error" } else { "done" };
         out.append(str("[", i, "] ")); ui::oneline(out, ap, 70); out.append(str("\n    status: ", status, "  cost: $"));
         format_flt(out, r.cost, 4);
@@ -140,11 +180,29 @@ fn summary(top: const u8[:], st: const State&, out: u8[>..]&) {
         if lines.len > 1 { for l in lines[0..lines.len - 1] { out.append(str("      ", trim(l), "\n")); } }
         var tl: u8[>..] = []; tests_line(r.text, tl);
         if tl.len > 0 { out.append(str("    tests: ", tl, "\n")); }
+        if chk >= 0 { out.append(str("    check: ", if chk == 0 { "passed" } else { "FAILED" }, "\n")); }
     }
+    let b = best(top, st);
+    if b > 0 { out.append(str("suggested: [", b, "], the cheapest that passed the check (/compare keep best)\n")); }
+    else if check_result(top, 1) >= 0 { out.append("no approach passed the check\n"); }
     out.append("/compare <n> shows a diff, /compare keep <n> merges it, /compare drop discards all");
 }
 
-fn run_try(cfg: const jc::Config&, history: const jc::Msg[:], arg: const u8[:]) {
+// --check "cmd" in front of the approaches; without it the /until check is used.
+fn take_check(arg: const u8[:], check: u8[>..]&) -> const u8[:] {
+    let t = trim(arg);
+    guard starts_with(t, "--check ") else { check.append(proof::check); return t; }
+    let r = trim(t[8..]);
+    if r.len > 1 && (r[0] == '"' || r[0] == '\'') {
+        for i in 1..r.len { if r[i] == r[0] { check.append(r[1..i]); return r[i + 1..]; } }
+    }
+    let a, b, _f = split_once(r, ' ');
+    check.append(a); return b;
+}
+
+fn run_try(cfg: const jc::Config&, history: const jc::Msg[:], arg0: const u8[:]) {
+    var check: u8[>..] = [];
+    let arg = take_check(arg0, check);
     var aps: const u8[:][>..] = [];
     let perr = parse_approaches(arg, aps);
     guard perr.len == 0 else { ui::error(perr); return; }
@@ -204,6 +262,7 @@ fn run_try(cfg: const jc::Config&, history: const jc::Msg[:], arg: const u8[:]) 
         git(str(d, "/", k), str("add -A && git -c user.name=jgoose -c user.email=jgoose@localhost commit -q --no-verify -m 'jgoose try ", k, "'"), o);
     }
     st.base.clear(); st.base.append(base); st.n = aps.len;
+    if check.len > 0 && !cancelled { run_checks(cfg, d, st.n, check); }
     var out: u8[>..] = [];
     if cancelled { out.append("cancelled\n"); }
     summary(top, st, out);
@@ -232,7 +291,11 @@ fn run_compare(cfg: const jc::Config&, arg: const u8[:]) {
     let w, rest, _s = split_once(a, ' ');
     let keep = w == "keep";
     let ns = if keep { trim(rest) } else { a };
-    let n, ok = parse_int(ns);
+    var n, ok = parse_int(ns);
+    if keep && ns == "best" {
+        n = best(top, st); ok = n > 0;
+        guard ok else { ui::error("no approach passed a check (/try --check \"command\" a | b)"); return; }
+    }
     guard ok && n >= 1 && n <= st.n else { ui::error(str("usage: /compare [n] | keep <n> | drop   (n in 1..", st.n, ")")); return; }
     if !keep {
         var o: u8[>..] = [];

@@ -50,11 +50,11 @@ fn help(name: const u8[:], out: u8[>..]&) -> bool {
         return true;
     }
     if name == "try" {
-        out.append("/try <approach A> | <approach B> [| C | D]\nIn a clean git repo, runs each approach (plus your last prompt as the goal) as a headless child jgoose\nin its own worktree under .jgoose-try/<n> on branch jgoose-try/<n>, in parallel. Then use /compare.");
+        out.append("/try [--check \"command\"] <approach A> | <approach B> [| C | D]\nWith --check (or /until) the command runs on every result and the cheapest that passes is suggested.\nIn a clean git repo, runs each approach (plus your last prompt as the goal) as a headless child jgoose\nin its own worktree under .jgoose-try/<n> on branch jgoose-try/<n>, in parallel. Then use /compare.");
         return true;
     }
     if name == "compare" {
-        out.append("/compare        summary of the pending /try approaches\n/compare <n>    diff of approach n vs the base\n/compare keep <n>  merge approach n into the current branch (never forced; refuses if dirty), remove all try worktrees\n/compare drop   remove all try worktrees and branches");
+        out.append("/compare        summary of the pending /try approaches\n/compare <n>    diff of approach n vs the base\n/compare keep <n>  merge approach n into the current branch (never forced; refuses if dirty), remove all try worktrees\n/compare keep best  merge the cheapest that passed the check\n/compare drop   remove all try worktrees and branches");
         return true;
     }
     return false;

@@ -677,6 +677,38 @@ static void jc_term_write(sl_u8 s) {
     while (off < s.len) { ssize_t n = write(1, s.data + off, (size_t)(s.len - off)); if (n <= 0) break; off += n; }
 }
 
+/* ---- Background jobs ---- */
+#include <sys/file.h>
+/* Starts `/bin/sh -c cmd` in its own session, so it outlives this process and its terminal. Returns its pid or -1. */
+static int32_t jc_spawn_detached(sl_u8 cmd, sl_u8 cwd, sl_u8 log) {
+    char *c = jc_cstr(cmd), *d = jc_cstr(cwd), *l = jc_cstr(log);
+    pid_t pid = fork();
+    if (pid == 0) {
+        if (setsid() < 0) _exit(127);
+        signal(SIGINT, SIG_DFL); signal(SIGTERM, SIG_DFL); signal(SIGHUP, SIG_IGN); signal(SIGPIPE, SIG_DFL);
+        int in = open("/dev/null", O_RDONLY), out = open(l, O_WRONLY | O_CREAT | O_APPEND, 0600);
+        if (in < 0 || out < 0 || chdir(d) != 0) _exit(127);
+        dup2(in, 0); dup2(out, 1); dup2(out, 2);
+        for (int i = 3; i < 256; i++) close(i);
+        execl("/bin/sh", "sh", "-c", c, (char *)NULL);
+        _exit(127);
+    }
+    free(c); free(d); free(l);
+    return pid > 0 ? (int32_t)pid : -1;
+}
+/* Children inherit the lock on purpose: a job counts as alive while any of its jgoose processes is. */
+static int32_t jc_lock_file(sl_u8 path) {
+    char *p = jc_cstr(path);
+    int fd = open(p, O_RDWR | O_CREAT, 0600);
+    free(p);
+    if (fd < 0) return -1;
+    if (flock(fd, LOCK_EX | LOCK_NB) != 0) { close(fd); return -1; }
+    return fd;
+}
+static void jc_fd_close(int32_t fd) { if (fd > 2) close(fd); }
+static void jc_fd_cloexec(int32_t fd) { if (fd > 2) fcntl(fd, F_SETFD, FD_CLOEXEC); }
+static void jc_kill_group(int32_t pid) { if (pid > 1) kill(-(pid_t)pid, SIGTERM); }
+
 /* ---- Long-running child processes with stdin/stdout pipes (MCP stdio servers, parallel subagents) ---- */
 #define JC_MAXPROCS 32
 typedef struct { pid_t pid; int in_fd, out_fd; int exited; int code; } jc_proc;

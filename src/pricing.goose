@@ -26,6 +26,8 @@ fn openrouter_id(cfg: const jc::Config&, out: u8[>..]&) {
     if find(m, "/") >= 0 { out.append(m); return; }
     if cfg.provider == "anthropic" {
         out.append("anthropic/");
+        var m = m;   // OpenRouter lists undated ids: drop a trailing "-YYYYMMDD"
+        if m.len > 9 && m[m.len - 9] == '-' { var d = true; for c in m[m.len - 8 ..] { if !is_digit(c) { d = false; } } if d { m = m[.. m.len - 9]; } }
         var i: i64 = 0;
         while i < m.len {
             let c = m[i];

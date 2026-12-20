@@ -71,13 +71,13 @@ fn main() {
     { let s = all_lines(); check(tv::vo.len == 3 && find(s, "xprov · my") >= 0 && find(s, "╭") >= 0 && find(s, "╯") >= 0, "render_banner substitutes model"); }
     { var ok = true; for i in 0..tv::vo.len { var l: u8[>..] = []; vline(i, l); if tv::cols(l) != 1 + 28 { ok = false; } } check(ok, "render_banner rows aligned"); }
     tv::vl.clear(); tv::vo.clear();
-    tv::render_seg(tv::K_OK, "bash\x1fls -la", 40); check(all_lines()[..] == "● bash(ls -la)\n", "render_seg tool row");
+    tv::render_seg(tv::K_OK, "bash\x1fls -la", 40, false); check(all_lines()[..] == "● bash(ls -la)\n", "render_seg tool row");
     tv::vl.clear(); tv::vo.clear();
-    tv::render_seg(tv::K_PREV, "+a\n-b", 40); check(all_lines()[..] == "  ⎿ +a\n    -b\n", "render_seg preview");
+    tv::render_seg(tv::K_PREV, "+a\n-b", 40, false); check(all_lines()[..] == "  ⎿ +a\n    -b\n", "render_seg preview");
     tv::vl.clear(); tv::vo.clear();
-    tv::render_seg(tv::K_TEXT, "**hi**", 40); check(all_lines()[..] == "● hi\n", "render_seg markdown text");
+    tv::render_seg(tv::K_TEXT, "**hi**", 40, false); check(all_lines()[..] == "● hi\n", "render_seg markdown text");
     tv::vl.clear(); tv::vo.clear();
-    tv::render_seg(tv::K_ERR, "bad\nworse", 40); check(all_lines()[..] == "! bad\n  worse\n", "render_seg error");
+    tv::render_seg(tv::K_ERR, "bad\nworse", 40, false); check(all_lines()[..] == "! bad\n  worse\n", "render_seg error");
     tv::clear_transcript();
     tv::add(tv::K_INFO, "i1"); tv::add(tv::K_INFO, "i2"); tv::add(tv::K_RUN, "t\x1fs"); tv::add(tv::K_PREV, "x"); tv::add(tv::K_TEXT, "   ");
     tv::layout(40);
@@ -112,6 +112,17 @@ fn main() {
     tv::set_input("abc"); tv::edit_key(21); check(tv::inp.len == 0, "edit_key ctrl-u");
     check(!tv::edit_key(tv::KEY_UP), "edit_key unhandled");
     tv::scroll = 0; tv::edit_key(tv::KEY_PGUP); check(tv::scroll >= 1, "edit_key pgup"); tv::edit_key(tv::KEY_PGDN); check(tv::scroll == 0, "edit_key pgdn");
+    tv::edit_key(tv::KEY_WHEEL_UP); check(tv::scroll == 3, "wheel up scrolls 3 lines"); tv::edit_key(tv::KEY_SHIFT_DOWN); check(tv::scroll == 2, "shift+down scrolls 1 line");
+    tv::edit_key(tv::KEY_WHEEL_DOWN); check(tv::scroll == 0, "wheel down stops at the bottom");
+    tv::clear_input(); tv::edit_key(tv::KEY_HOME); check(tv::scroll > 1000, "Home on an empty prompt jumps to the top");
+    tv::edit_key(tv::KEY_END); check(tv::scroll == 0, "End on an empty prompt returns to the bottom");
+    tv::set_input("abc"); tv::edit_key(tv::KEY_HOME); check(tv::cur == 0 && tv::scroll == 0, "Home with text moves the cursor"); tv::clear_input();
+    // reasoning summaries: at most 3 sentences in the flow
+    var ts: u8[>..] = [];
+    tv::think_summary("One. Two! Three? Four. Five.", false, ts); check(ts == "One. Two! Three? …", str("think final: first 3 sentences (", ts, ")"));
+    ts.clear(); tv::think_summary("One. Two! Three? Four. Five is stream", true, ts); check(ts == "… Three? Four. Five is stream", str("think live: latest sentences (", ts, ")"));
+    ts.clear(); tv::think_summary("Short. Two.", false, ts); check(ts == "Short. Two.", "think: short text unchanged");
+    ts.clear(); tv::think_summary("v1.2 is out. a\n\nb. c. d.", false, ts); check(ts == "v1.2 is out. a b. …", str("think: decimals and paragraphs (", ts, ")"));
     // pastes
     tv::pastes.clear(); tv::npastes = 0; tv::pastes.append("L1\nL2"); tv::pastes.push(0); tv::npastes = 1;
     { var o: u8[>..] = []; tv::expand_pastes("x [Pasted text #1 +2 lines] y [Pasted text #2 +1 lines]", o);

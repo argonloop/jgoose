@@ -155,11 +155,25 @@ Type `/help` for the full list, or `/help <command>` for details.
 }
 ```
 
-Environment variables: `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` for keys. `JGOOSE_PROVIDER`, `JGOOSE_MODEL` and `JGOOSE_BASE_URL` override the config file, with any OpenAI-compatible endpoint accepted as the base URL. `JGOOSE_HOME` changes the data directory, which defaults to `~/.jgoose`. On Linux, `SSL_CERT_FILE` points to a custom CA bundle.
+Environment variables: `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` for keys. `JGOOSE_PROVIDER`, `JGOOSE_MODEL` and `JGOOSE_BASE_URL` override the config file, with any OpenAI-compatible endpoint accepted as the base URL. `JGOOSE_HOME` changes the data directory, which defaults to `~/.jgoose`. `SSL_CERT_FILE` points to a custom CA bundle. `JGOOSE_PQ_TLS` sets the post-quantum TLS policy (see below).
+
+## Post-quantum TLS
+
+Every HTTPS connection jgoose makes (model providers, MCP over HTTP, web fetch and search, pricing) agrees its session keys with a hybrid post-quantum key exchange: X25519MLKEM768, which pairs classical X25519 with ML-KEM-768 (FIPS 203). Prompts, code and API keys recorded in transit today stay unreadable even to a future quantum computer ("harvest now, decrypt later").
+
+This is enforced, not just offered. jgoose offers only ML-KEM groups, so a server without them fails the handshake and the request is refused with a hint. Plain `http://` is refused except to localhost. A build whose TLS library has no ML-KEM (macOS system libcurl uses LibreSSL) refuses HTTPS instead of falling back. Anthropic, OpenAI and OpenRouter support it. Some sites, such as github.com at the time of writing, do not, which affects `webfetch` of those sites.
+
+```sh
+jgoose --tls-info                # TLS library and the active policy
+JGOOSE_PQ_TLS=prefer jgoose      # offer ML-KEM first, accept classical key exchange
+JGOOSE_PQ_TLS=off jgoose         # TLS library defaults, plain http allowed
+```
+
+Server certificates are still the classical WebPKI chain (RSA or ECDSA), because public CAs do not issue ML-DSA certificates yet. That only matters to an attacker who can break those keys during the connection, not to one decrypting recordings later. Sessions in `~/.jgoose` are stored unencrypted, protected by file permissions like other local tool state.
 
 ## Building from source
 
-You need [Goose](https://github.com/aardappel/goose), a C compiler and libcurl.
+You need [Goose](https://github.com/aardappel/goose), a C compiler and libcurl built against OpenSSL 3.5 or newer for post-quantum TLS. On macOS, `brew install curl`: `jgoose.build` links Homebrew curl when it is installed. Release binaries link static OpenSSL and libcurl.
 
 ```sh
 goose build jgoose.goose && ./jgoose      # dev build for this machine

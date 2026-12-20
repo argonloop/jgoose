@@ -26,6 +26,7 @@ fn main() {
     var err: u8[>..] = [];
     if !config::load(cfg, args, err) { ui::error(err); exit(2); }
     if args.version { print("jgoose ", jc::VERSION); return; }
+    if args.tls_info { var t: u8[>..] = []; sys::tls_info(t); ::write_stdout(t); return; }
     if args.help { config::usage(); return; }
     if args.list_sessions { var l: u8[>..] = []; session::list(cfg, l); ::write_stdout(l); return; }
 

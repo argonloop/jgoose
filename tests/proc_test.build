@@ -2,4 +2,6 @@
 c_headers = ["../native/shim.h"];
 c_sources = ["../native/anchor.c"];
 c_libs = ["curl"];
+// macOS: link Homebrew curl (OpenSSL >= 3.5, ML-KEM) like jgoose.build does.
+c_libs_macos = ["curl -L/opt/homebrew/opt/curl/lib -L/usr/local/opt/curl/lib"];
 output = "proc_test";

@@ -94,6 +94,15 @@ fn main() {
     mcp::stop();
     check(!mcp::servers[1].ok, "stop marks servers down", "");
 
+    // Post-quantum TLS policy for the curl CLI (default JGOOSE_PQ_TLS=require).
+    var pq: u8[>..] = [];
+    check(sys::tls_curl_config("https://mcp.example.com/mcp", pq) == 0 && find(pq, "curves = \"X25519MLKEM768") >= 0
+          && find(pq, "tlsv1.3\n") >= 0 && find(pq, "proto = \"=https\"") >= 0 && find(pq, "X25519:") < 0, "pq: https gets ML-KEM-only curves", pq);
+    pq.clear();
+    check(sys::tls_curl_config("http://mcp.example.com/mcp", pq) < 0 && find(pq, "refusing unencrypted") >= 0, "pq: remote http refused", pq);
+    pq.clear();
+    check(sys::tls_curl_config("http://127.0.0.1:18765/mcp", pq) == 0 && pq.len == 0, "pq: loopback http allowed", pq);
+
     if fails == 0 { print("ALL PASS"); } else { print(fails, " FAILED"); exit(1); }
 }
 

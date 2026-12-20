@@ -17,6 +17,7 @@
 #include <termios.h>
 #include <errno.h>
 #include <limits.h>
+#include <strings.h>
 
 /* pipe() whose fds are close-on-exec, so later children never inherit them
    (otherwise a sibling holding a write end keeps the reader from seeing EOF). */
@@ -63,18 +64,155 @@ static size_t jc_write_bld(char *ptr, size_t sz, size_t n, void *ud) {
     return sz * n;
 }
 
-/* TLS roots. A statically linked Linux build has one compiled-in CA path; distros differ,
-   so use SSL_CERT_FILE or the first bundle that exists. macOS uses the system store. */
-static void jc_tls_setup(CURL *c) {
-#ifndef __APPLE__
-    static const char *cand[] = { "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt",
-        "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem", "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", NULL };
+/* ---- Post-quantum TLS policy -------------------------------------------------------------
+   JGOOSE_PQ_TLS = require (default) | prefer | off.
+   require: every TLS connection must agree its keys with a hybrid ML-KEM group (FIPS 203),
+            so traffic recorded today cannot be decrypted later by a quantum computer. The group
+            list holds only ML-KEM groups, so a server without them fails the handshake: there is
+            no silent fallback. Plain http:// is refused except to loopback, and redirects may only
+            go to https. A TLS library without ML-KEM (LibreSSL, SecureTransport, OpenSSL < 3.5)
+            is refused before connecting.
+   prefer:  offer ML-KEM first, accept classical (X25519/P-256) key exchange.
+   off:     the TLS library's defaults.
+   Server authentication still uses the classical WebPKI certificate chain (RSA/ECDSA): no
+   public CA issues ML-DSA certificates yet. A future quantum attacker cannot use that to read
+   recorded traffic, only to impersonate a server live. */
+#define JC_PQ_GROUPS "X25519MLKEM768:SecP256r1MLKEM768:SecP384r1MLKEM1024"
+#define JC_PQ_PREFER "X25519MLKEM768:SecP256r1MLKEM768:X25519:secp256r1:secp384r1"
+enum { JC_PQ_OFF = 0, JC_PQ_PREFER_MODE = 1, JC_PQ_REQUIRE = 2 };
+
+static int jc_pq_mode(void) {
+    const char *e = getenv("JGOOSE_PQ_TLS");
+    if (!e || !e[0] || strcmp(e, "require") == 0 || strcmp(e, "on") == 0 || strcmp(e, "1") == 0) return JC_PQ_REQUIRE;
+    if (strcmp(e, "prefer") == 0) return JC_PQ_PREFER_MODE;
+    if (strcmp(e, "off") == 0 || strcmp(e, "0") == 0) return JC_PQ_OFF;
+    return JC_PQ_REQUIRE;   /* unknown value: fail safe */
+}
+static const char *jc_pq_mode_name(int m) { return m == JC_PQ_REQUIRE ? "require" : m == JC_PQ_PREFER_MODE ? "prefer" : "off"; }
+
+static const char *jc_ssl_backend(void) {
+    curl_version_info_data *d = curl_version_info(CURLVERSION_NOW);
+    return (d && d->ssl_version) ? d->ssl_version : "";
+}
+/* True when libcurl's TLS backend implements the hybrid ML-KEM groups: OpenSSL >= 3.5,
+   BoringSSL or AWS-LC. Anything else is treated as lacking them. */
+static int jc_pq_backend_ok(void) {
+    const char *v = jc_ssl_backend();
+    if (strncmp(v, "BoringSSL", 9) == 0 || strncmp(v, "AWS-LC", 6) == 0) return 1;
+    if (strncmp(v, "OpenSSL/", 8) != 0) return 0;
+    int major = 0, minor = 0;
+    if (sscanf(v + 8, "%d.%d", &major, &minor) != 2) return 0;
+    if (strstr(v, "quic")) return 0;   /* quictls forks predate ML-KEM */
+    return major > 3 || (major == 3 && minor >= 5);
+}
+
+static int jc_url_is(const char *u, const char *scheme) {
+    size_t n = strlen(scheme);
+    return strncasecmp(u, scheme, n) == 0;
+}
+/* Loopback host (localhost, 127.x, [::1]) in an http(s) URL. */
+static int jc_url_loopback(const char *u) {
+    const char *h = strstr(u, "://");
+    if (!h) return 0;
+    h += 3;
+    const char *at = strpbrk(h, "@/");
+    if (at && *at == '@') h = at + 1;
+    if (strncasecmp(h, "localhost", 9) == 0 && (h[9] == 0 || h[9] == ':' || h[9] == '/')) return 1;
+    if (strncmp(h, "127.", 4) == 0) return 1;
+    if (strncmp(h, "[::1]", 5) == 0) return 1;
+    return 0;
+}
+
+/* TLS roots. SSL_CERT_FILE wins. On macOS, a libcurl built with Apple SecTrust (Homebrew curl,
+   the release build) verifies against the system keychain; /etc/ssl/cert.pem there lacks newer
+   roots. Elsewhere a statically linked build has one compiled-in CA path and distros differ,
+   so use the first bundle that exists. */
+static int jc_curl_feature(const char *name) {
+    curl_version_info_data *d = curl_version_info(CURLVERSION_NOW);
+    if (!d || d->age < CURLVERSION_ELEVENTH || !d->feature_names) return 0;
+    for (const char *const *f = d->feature_names; *f; f++) if (strcmp(*f, name) == 0) return 1;
+    return 0;
+}
+static void jc_tls_roots(CURL *c) {
     const char *env = getenv("SSL_CERT_FILE");
     if (env && env[0] && access(env, R_OK) == 0) { curl_easy_setopt(c, CURLOPT_CAINFO, env); return; }
-    for (int i = 0; cand[i]; i++) if (access(cand[i], R_OK) == 0) { curl_easy_setopt(c, CURLOPT_CAINFO, cand[i]); return; }
+#ifdef __APPLE__
+    if (jc_curl_feature("AppleSecTrust")) curl_easy_setopt(c, CURLOPT_SSL_OPTIONS, (long)CURLSSLOPT_NATIVE_CA);
 #else
-    (void)c;
+    static const char *cand[] = { "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt",
+        "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem", "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", NULL };
+    for (int i = 0; cand[i]; i++) if (access(cand[i], R_OK) == 0) { curl_easy_setopt(c, CURLOPT_CAINFO, cand[i]); return; }
 #endif
+}
+
+/* Applies roots + the PQ policy to a handle for url. Returns NULL, or why the request is refused
+   (copied into err, size n). */
+static const char *jc_tls_setup(CURL *c, const char *url, char *err, size_t n) {
+    jc_tls_roots(c);
+    int mode = jc_pq_mode();
+    if (mode == JC_PQ_OFF) return NULL;
+    int tls = jc_url_is(url, "https://"), loop = jc_url_loopback(url);
+    if (mode == JC_PQ_REQUIRE) {
+        if (!tls && !loop) {
+            snprintf(err, n, "refusing unencrypted request to %s: post-quantum TLS is required (use https, or set JGOOSE_PQ_TLS=off)", url);
+            return err;
+        }
+        if (!loop) curl_easy_setopt(c, CURLOPT_REDIR_PROTOCOLS_STR, "https");
+        if (tls) {
+            if (!jc_pq_backend_ok()) {
+                snprintf(err, n, "post-quantum TLS is required but this build's TLS library (%s) has no ML-KEM key exchange; "
+                         "build against libcurl with OpenSSL >= 3.5, or set JGOOSE_PQ_TLS=prefer to allow classical TLS", jc_ssl_backend());
+                return err;
+            }
+            curl_easy_setopt(c, CURLOPT_SSLVERSION, (long)CURL_SSLVERSION_TLSv1_3);
+            curl_easy_setopt(c, CURLOPT_SSL_EC_CURVES, JC_PQ_GROUPS);
+        }
+    } else if (tls && jc_pq_backend_ok()) {
+        curl_easy_setopt(c, CURLOPT_SSL_EC_CURVES, JC_PQ_PREFER);
+    }
+    return NULL;
+}
+
+/* Text added to a TLS handshake failure under require mode. */
+static void jc_tls_hint(CURLcode rc, const char *url, gs_rref out) {
+    if (jc_pq_mode() != JC_PQ_REQUIRE || !jc_url_is(url, "https://")) return;
+    if (rc != CURLE_SSL_CONNECT_ERROR && rc != CURLE_SSL_CIPHER) return;
+    static const char h[] = " (post-quantum TLS is required and the server may not support ML-KEM key exchange; "
+                            "set JGOOSE_PQ_TLS=prefer to allow classical TLS)";
+    gs_bld_append(out, h, sizeof h - 1);
+}
+
+/* The same policy for the curl CLI (MCP over HTTP needs response headers): appends `curl -K`
+   config lines for url to out and returns 0, or appends why the request is refused and returns -1.
+   Under require the group list holds only ML-KEM groups, so a curl CLI whose TLS library lacks
+   them fails (exit 4 or 35) instead of falling back. */
+static int32_t jc_tls_curl_config(sl_u8 url, gs_rref out) {
+    int mode = jc_pq_mode();
+    if (mode != JC_PQ_REQUIRE) return 0;   /* prefer: the CLI's own defaults (unknown group names would fail LibreSSL) */
+    char *u = jc_cstr(url);
+    int tls = jc_url_is(u, "https://"), loop = jc_url_loopback(u);
+    char b[640];
+    if (!tls && !loop) {
+        snprintf(b, sizeof b, "refusing unencrypted request to %s: post-quantum TLS is required (use https, or set JGOOSE_PQ_TLS=off)", u);
+        gs_bld_append(out, b, strlen(b)); free(u); return -1;
+    }
+    free(u);
+    if (!loop) { static const char p[] = "proto = \"=https\"\nproto-redir = \"=https\"\n"; gs_bld_append(out, p, sizeof p - 1); }
+    if (tls) { static const char t[] = "tlsv1.3\ncurves = \"" JC_PQ_GROUPS "\"\n"; gs_bld_append(out, t, sizeof t - 1); }
+    return 0;
+}
+
+/* Human-readable TLS status for `jgoose --tls-info`. */
+static void jc_tls_info(gs_rref out) {
+    curl_version_info_data *d = curl_version_info(CURLVERSION_NOW);
+    char b[768];
+    int mode = jc_pq_mode(), ok = jc_pq_backend_ok();
+    const char *state = mode == JC_PQ_OFF ? "off (library defaults)"
+        : !ok ? (mode == JC_PQ_REQUIRE ? "REQUIRED BUT UNAVAILABLE: https requests will be refused" : "unavailable, classical TLS only")
+        : mode == JC_PQ_REQUIRE ? "required (" JC_PQ_GROUPS ")" : "preferred (" JC_PQ_PREFER ")";
+    snprintf(b, sizeof b, "libcurl %s, TLS library %s\npost-quantum key exchange (JGOOSE_PQ_TLS=%s): %s\n",
+             d ? d->version : "?", jc_ssl_backend(), jc_pq_mode_name(mode), state);
+    gs_bld_append(out, b, strlen(b));
 }
 
 /* Blocking request. method "GET"/"POST". Appends body to out.
@@ -92,7 +230,12 @@ static int32_t jc_http(sl_u8 method, sl_u8 url, sl_u8 headers, sl_u8 body, int32
     curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 30L);
-    jc_tls_setup(c);
+    char perr[512];
+    if (jc_tls_setup(c, u, perr, sizeof perr)) {
+        gs_bld_append(out, perr, strlen(perr));
+        curl_slist_free_all(hl); curl_easy_cleanup(c); free(u); free(m);
+        return -1000;
+    }
     if (timeout_s > 0) curl_easy_setopt(c, CURLOPT_TIMEOUT, (long)timeout_s);
     if (body.len > 0 || strcmp(m, "POST") == 0) {
         curl_easy_setopt(c, CURLOPT_POSTFIELDS, (const char *)body.data);
@@ -106,6 +249,7 @@ static int32_t jc_http(sl_u8 method, sl_u8 url, sl_u8 headers, sl_u8 body, int32
     if (rc != CURLE_OK) {
         const char *e = curl_easy_strerror(rc);
         gs_bld_append(out, e, strlen(e));
+        jc_tls_hint(rc, u, out);
         status = -(long)rc;
     } else {
         curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &status);
@@ -121,7 +265,7 @@ static int32_t jc_http(sl_u8 method, sl_u8 url, sl_u8 headers, sl_u8 body, int32
    returns 1 while running, 0 when finished OK, <0 on transport error.
    jc_stream_status gives the HTTP status; jc_stream_close frees. One slot table. */
 #define JC_MAXSTREAMS 16
-typedef struct { CURLM *m; CURL *c; struct curl_slist *hl; char *buf; size_t len, cap; int done; int err; char *body; } jc_stream;
+typedef struct { CURLM *m; CURL *c; struct curl_slist *hl; char *buf; size_t len, cap; int done; int err; char *body; char *url; char *perr; } jc_stream;
 static jc_stream jc_streams[JC_MAXSTREAMS];
 
 static size_t jc_write_mem(char *ptr, size_t sz, size_t n, void *ud) {
@@ -153,13 +297,17 @@ static int32_t jc_stream_open(sl_u8 url, sl_u8 headers, sl_u8 body) {
     /* A dead connection must not hang a turn forever: 30s to connect, and abort if
        under 1 byte/s arrives for 180s (providers send SSE keepalives while thinking). */
     curl_easy_setopt(s->c, CURLOPT_CONNECTTIMEOUT, 30L);
-    jc_tls_setup(s->c);
+    char perr[512];
+    if (jc_tls_setup(s->c, u, perr, sizeof perr)) {   /* refused: report it on the first poll */
+        s->perr = strdup(perr); s->done = 1; s->err = -1000; s->url = u;
+        return slot;
+    }
     curl_easy_setopt(s->c, CURLOPT_LOW_SPEED_LIMIT, 1L);
     curl_easy_setopt(s->c, CURLOPT_LOW_SPEED_TIME, 180L);
     curl_easy_setopt(s->c, CURLOPT_WRITEFUNCTION, jc_write_mem);
     curl_easy_setopt(s->c, CURLOPT_WRITEDATA, s);
     curl_multi_add_handle(s->m, s->c);
-    free(u);
+    s->url = u;
     return slot;
 }
 
@@ -178,7 +326,12 @@ static int32_t jc_stream_poll(int32_t h, int32_t wait_ms, gs_rref out) {
         }
     }
     if (s->len) { gs_bld_append(out, s->buf, s->len); s->len = 0; }
-    if (s->err && s->done) { const char *e = curl_easy_strerror((CURLcode)(-s->err)); gs_bld_append(out, e, strlen(e)); return s->err; }
+    if (s->err && s->done) {
+        if (s->perr) { gs_bld_append(out, s->perr, strlen(s->perr)); return s->err; }
+        const char *e = curl_easy_strerror((CURLcode)(-s->err)); gs_bld_append(out, e, strlen(e));
+        jc_tls_hint((CURLcode)(-s->err), s->url, out);
+        return s->err;
+    }
     return s->done ? 0 : 1;
 }
 
@@ -194,7 +347,7 @@ static void jc_stream_close(int32_t h) {
     curl_multi_remove_handle(s->m, s->c);
     curl_easy_cleanup(s->c); curl_multi_cleanup(s->m);
     curl_slist_free_all(s->hl);
-    free(s->buf); free(s->body);
+    free(s->buf); free(s->body); free(s->url); free(s->perr);
     memset(s, 0, sizeof *s);
 }
 

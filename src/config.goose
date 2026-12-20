@@ -7,7 +7,7 @@ import src.types;
 import src.sys;
 
 // allow: comma-separated tools pre-approved for the session (--allow, used by subagents to inherit grants).
-struct Args { resume: u8[..64], allow: u8[..512] = "", list_sessions: bool, help: bool, version: bool, plain: bool, print: bool = false, json: bool = false, prompt: u8[>..] }
+struct Args { resume: u8[..64], allow: u8[..512] = "", list_sessions: bool, help: bool, version: bool, tls_info: bool = false, plain: bool, print: bool = false, json: bool = false, prompt: u8[>..] }
 fn new_args() -> Args { return Args { resume: [], list_sessions: false, help: false, version: false, plain: false, prompt: [] }; }
 fn new_config() -> jc::Config { return jc::Config { provider: [], model: [], api_key: [], base_url: [], max_tokens: 8192, cwd: [], home: [], session_id: [], auto_approve: false, mode: 0, verbose: false }; }
 
@@ -85,6 +85,7 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
         else if a == "--verbose" || a == "-v" { cfg.verbose = true; i++; }
         else if a == "--help" || a == "-h" { args.help = true; i++; }
         else if a == "--version" || a == "-V" { args.version = true; i++; }
+        else if a == "--tls-info" { args.tls_info = true; i++; }
         else if a == "--" { i++; while i < argv.len { if p.len > 0 { p.push(' '); } p.append(argv[i]); i++; } }
         else if a.len > 1 && a[0] == '-' { err.append(str("unknown flag: ", a)); return false; }
         else { if p.len > 0 { p.push(' '); } p.append(a); i++; }
@@ -176,7 +177,9 @@ fn usage() {
     print("  --verbose, -v  verbose output");
     print("  --help, -h     this help");
     print("  --version, -V  print version");
+    print("  --tls-info     show the TLS library and post-quantum key exchange status");
     print("env: ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY JGOOSE_PROVIDER JGOOSE_MODEL JGOOSE_BASE_URL JGOOSE_HOME");
+    print("     JGOOSE_PQ_TLS=require|prefer|off  post-quantum (ML-KEM) TLS key exchange, default require");
     print("config: ~/.jgoose/config.json {provider, model, base_url, max_tokens, fallback_model}");
 }
 

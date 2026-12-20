@@ -6,8 +6,10 @@
 #   anything else      -> text "pong: <last user text>"
 # Anthropic POST /v1/messages (SSE): "WRITE" -> tool_use write(a.txt, "anthropic tool") then "anthropic done",
 #   else "claude: <last user text>".
-# Every request is appended to LOGFILE as one JSON line {path, auth, x-api-key, body}.
-import json, sys
+# Every request is appended to LOGFILE as one JSON line {path, auth, x-api-key, body, tls_group}.
+# TLS (tests/pq_tls_test.sh): env FAKE_TLS_CERT + FAKE_TLS_KEY serve https; FAKE_TLS_GROUPS limits the
+# key-exchange groups (e.g. "X25519" for a classical-only server). tls_group is the negotiated group.
+import json, os, ssl, sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(sys.argv[1])
@@ -28,6 +30,14 @@ def last_user_text(msgs):
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
+
+    def finish(self):
+        super().finish()
+        if hasattr(self.connection, "unwrap"):  # TLS: send close_notify so the client sees a clean end
+            try:
+                self.connection.unwrap()
+            except (OSError, ValueError):
+                pass
 
     def sse(self, chunks):
         self.send_response(200)
@@ -72,7 +82,8 @@ class H(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
         with open(LOG, "a") as f:
             f.write(json.dumps({"path": self.path, "auth": self.headers.get("Authorization"),
-                                "x-api-key": self.headers.get("x-api-key"), "body": body}) + "\n")
+                                "x-api-key": self.headers.get("x-api-key"), "body": body,
+                                "tls_group": self.connection.group() if hasattr(self.connection, "group") else None}) + "\n")
         if self.path.endswith("/v1/messages"):
             self.anthropic(body)
             return
@@ -109,4 +120,11 @@ class H(BaseHTTPRequestHandler):
         ])
 
 
-ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()
+srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)
+if os.environ.get("FAKE_TLS_CERT"):
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(os.environ["FAKE_TLS_CERT"], os.environ["FAKE_TLS_KEY"])
+    if os.environ.get("FAKE_TLS_GROUPS"):
+        ctx.set_groups(os.environ["FAKE_TLS_GROUPS"])
+    srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+srv.serve_forever()

@@ -156,6 +156,9 @@ fn http_rpc(si: i64, msg: const u8[:], id: i64, resp: u8[>..]&, err: u8[>..]&) -
     var s = servers[si];
     var conf: u8[>..] = [];
     mcprpc::curl_config(conf, s.url, s.headers, s.sid, msg, TIMEOUT_S as i64);
+    var tls: u8[>..] = [];
+    if sys::tls_curl_config(s.url, tls) < 0 { err.append(tls); return false; }
+    conf.append(tls);
     let h = sys::proc_open("exec curl -K -", "", 0);
     if h < 0 { err.append("cannot start curl"); return false; }
     sys::proc_write(h, conf); sys::proc_close_stdin(h);
@@ -170,7 +173,13 @@ fn http_rpc(si: i64, msg: const u8[:], id: i64, resp: u8[>..]&, err: u8[>..]&) -
     let code = sys::proc_exit_code(h); sys::proc_close(h);
     var hdr: u8[>..] = []; var body: u8[>..] = [];
     let status = mcprpc::split_response(raw, hdr, body);
-    if code != 0 || status == 0 { err.append(str("http request failed (curl exit ", code, "): ")); err.append(trim(if raw.len > 300 { raw[..300] } else { raw[..] })); return false; }
+    if code != 0 || status == 0 {
+        err.append(str("http request failed (curl exit ", code, "): ")); err.append(trim(if raw.len > 300 { raw[..300] } else { raw[..] }));
+        if tls.len > 0 && (code == 4 || code == 35 || code == 59) {
+            err.append(" (post-quantum TLS is required: MCP over HTTP needs a curl CLI built with OpenSSL >= 3.5 and a server with ML-KEM; JGOOSE_PQ_TLS=prefer allows classical TLS)");
+        }
+        return false;
+    }
     let status_t = str(status);
     var ctype_sse = false;
     each_split(hdr, '\n') { l0 =>

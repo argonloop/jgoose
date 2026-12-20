@@ -43,6 +43,11 @@ jobs:
         with:
           ref: ${{ env.TAG }}
       - run: scripts/install-goose.sh "$GOOSE_VERSION"
+      - name: Cache static OpenSSL + libcurl
+        uses: actions/cache@v6
+        with:
+          path: build/tlsdeps
+          key: tlsdeps-macos-${{ hashFiles('scripts/build-tls-deps.sh') }}
       - name: Build universal binary
         run: scripts/release.sh macos
       - name: Smoke test

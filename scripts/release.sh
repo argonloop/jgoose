@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds release binaries into dist/:
-#   jgoose-<ver>-macos-universal.tar.gz   (arm64 + x86_64, links only system libcurl)
+#   jgoose-<ver>-macos-universal.tar.gz   (arm64 + x86_64, static OpenSSL 3.5 + libcurl)
 #   jgoose-<ver>-linux-x86_64.tar.gz      (static, musl, no runtime dependencies)
 #   jgoose-<ver>-linux-arm64.tar.gz       (static, musl, no runtime dependencies)
 # plus SHA256SUMS. Needs: goose, Xcode command line tools (macOS part), docker (Linux part).
@@ -33,8 +33,16 @@ for t in $TARGETS; do
 case $t in
 macos)
     echo "== macOS universal"
+    # static OpenSSL >= 3.5 + libcurl (X25519MLKEM768 key exchange), see scripts/build-tls-deps.sh
+    scripts/build-tls-deps.sh arm64 x86_64
     for arch in arm64 x86_64; do
-        cc -O2 -arch $arch -mmacosx-version-min=12.0 -w "$B/jgoose.c" "$B/anchor.c" -o "$B/jgoose-$arch" -lcurl -lm -pthread
+        T="$ROOT/build/tlsdeps/$arch"
+        cc -O2 -arch $arch -mmacosx-version-min=12.0 -w -DCURL_STATICLIB -I"$T/include" "$B/jgoose.c" "$B/anchor.c" \
+            -o "$B/jgoose-$arch" "$T/lib/libcurl.a" "$T/lib/libssl.a" "$T/lib/libcrypto.a" -lz -lm -pthread \
+            -framework CoreFoundation -framework CoreServices -framework SystemConfiguration -framework Security
+        if otool -L "$B/jgoose-$arch" | grep -Eq 'libcurl|libssl|libcrypto'; then
+            echo "jgoose-$arch links a dynamic curl/ssl library" >&2; exit 1
+        fi
     done
     lipo -create "$B/jgoose-arm64" "$B/jgoose-x86_64" -output "$B/jgoose-macos"
     pack "jgoose-$VER-macos-universal" "$B/jgoose-macos"
@@ -43,7 +51,7 @@ linux)
     for p in amd64:x86_64 arm64:arm64; do
         plat=${p%%:*}; name=${p##*:}
         echo "== Linux $name (static, docker --platform linux/$plat)"
-        docker run --rm --platform "linux/$plat" -v "$B:/src" -w /src alpine:3.21 sh -ec '
+        docker run --rm --platform "linux/$plat" -v "$B:/src" -w /src alpine:3.23 sh -ec '
             apk add -q build-base pkgconf curl-dev curl-static openssl-libs-static nghttp2-static \
                 zlib-static brotli-static zstd-static c-ares-dev libidn2-static libunistring-static libpsl-static >/dev/null
             gcc -O2 -static -w jgoose.c anchor.c -o jgoose-linux-'"$name"' $(pkg-config --static --libs libcurl) -lm -pthread

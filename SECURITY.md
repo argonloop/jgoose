@@ -14,7 +14,7 @@ Include the version (`jgoose --version`), OS, steps to reproduce and the impact.
 
 ## Scope
 
-In scope: escaping the working-directory confinement of the file tools, running tools without the permission prompt when it should appear, API key leaks (logs, sessions, process arguments), hook or MCP config from an untrusted project running without trust, and installer or release integrity.
+In scope: escaping the working-directory confinement of the file tools, running tools without the permission prompt when it should appear, API key leaks (logs, sessions, process arguments), hook or MCP config from an untrusted project running without trust, installer or release integrity, and any connection that completes without post-quantum key exchange while `JGOOSE_PQ_TLS=require` (the default).
 
 Out of scope: actions the user explicitly approved, and behavior of the model provider itself.
 

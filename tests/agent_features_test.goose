@@ -84,7 +84,12 @@ fn main() {
 
     // 5. webfetch
     out.clear(); ok = tools::exec(cfg, "webfetch", "{\"url\":\"https://example.com\"}", out);
-    check("webfetch example.com", ok && find(out, "Example Domain") >= 0 && find(out, "<") < 0 && find(out, "{") < 0, out);
+    var tls: u8[>..] = []; sys::tls_info(tls);
+    if find(tls, "UNAVAILABLE") >= 0 { // TLS library without ML-KEM (e.g. Ubuntu 24.04's OpenSSL 3.0): the policy must refuse
+        check("webfetch refused without ML-KEM", !ok && find(out, "has no ML-KEM key exchange") >= 0, out);
+    } else {
+        check("webfetch example.com", ok && find(out, "Example Domain") >= 0 && find(out, "<") < 0 && find(out, "{") < 0, out);
+    }
     out.clear(); ok = tools::exec(cfg, "webfetch", "{\"url\":\"ftp://x\"}", out);
     check("webfetch rejects non-http", !ok, out);
 

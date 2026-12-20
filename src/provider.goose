@@ -483,6 +483,8 @@ fn redact(s: const u8[:], out: u8[>..]&) {
 }
 
 fn retryable(err: const u8[:]) -> bool {
+    // The post-quantum TLS policy (native/shim.h) fails the same way every time.
+    if find(err, "post-quantum TLS is required") >= 0 || find(err, "refusing unencrypted") >= 0 { return false; }
     for code in ["HTTP 429", "HTTP 500", "HTTP 502", "HTTP 503", "HTTP 504", "HTTP 529", "transport error"] {
         if find(err, code) >= 0 { return true; }
     }

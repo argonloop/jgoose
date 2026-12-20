@@ -28,7 +28,7 @@ jobs:
 
       - name: System dependencies (macOS)
         if: runner.os == 'macOS'
-        run: brew install tmux coreutils
+        run: brew install tmux coreutils curl
 
       - name: Install Goose ${{ env.GOOSE_VERSION }}
         run: scripts/install-goose.sh "$GOOSE_VERSION"

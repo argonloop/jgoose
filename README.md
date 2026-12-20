@@ -1,5 +1,7 @@
 # jgoose
 
+[![CI](https://github.com/argonloop/jgoose/actions/workflows/ci.yml/badge.svg)](https://github.com/argonloop/jgoose/actions/workflows/ci.yml)
+
 **A terminal coding agent written in the [Goose](https://github.com/aardappel/goose) language.**
 
 It is one small native binary with a full-screen chat, file and shell tools, MCP, subagents, and every model on OpenRouter.
@@ -27,15 +29,23 @@ It is one small native binary with a full-screen chat, file and shell tools, MCP
 
 **macOS** (one universal binary for Apple silicon and Intel, macOS 12 or later) and **Linux** (x86_64 and arm64, statically linked, so it runs on any distro with no dependencies):
 
+One line, straight from the latest GitHub release:
+
 ```sh
-# from a checkout with built binaries in dist/
-./install.sh
+curl -fsSL https://raw.githubusercontent.com/argonloop/jgoose/master/install.sh | sh
+```
 
-# or from a downloaded archive
+Pin a version or pick the install directory:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/argonloop/jgoose/master/install.sh | JGOOSE_VERSION=0.3.1 JGOOSE_INSTALL_DIR=/usr/local/bin sh
+```
+
+From a checkout or a downloaded archive:
+
+```sh
+./install.sh                                   # uses dist/ built by scripts/release.sh
 ./install.sh jgoose-0.3.1-linux-x86_64.tar.gz
-
-# or straight from GitHub releases
-curl -fsSL https://raw.githubusercontent.com/Marius-prog/jgoose/main/install.sh | sh
 ```
 
 The installer picks the right archive for your OS and CPU and checks it against `SHA256SUMS`. It installs to `~/.local/bin/jgoose`. Set `JGOOSE_INSTALL_DIR` to install somewhere else, `JGOOSE_REPO` to download from a different `owner/repo`, and `JGOOSE_VERSION` to pin a release.
@@ -142,4 +152,6 @@ scripts/release.sh linux                 # static Linux x86_64 + arm64 (needs Do
 
 The release build turns the program into one portable C file (`goose -o jgoose.c --standalone`). On macOS it compiles that for arm64 and x86_64 and joins them with `lipo`. For Linux it compiles in Alpine containers against a static libcurl and OpenSSL.
 
-Tests are self-checking programs in `tests/`. Run them all from the repo root with `scripts/test.sh` (or `scripts/test.sh <name>` for one suite). They work offline: `tests/cli_test.sh` drives the real binary against a fake provider. `LIVE=1 scripts/test.sh` also runs the checks that call real APIs. See `AGENTS.md` for the source layout and Goose notes.
+Tests are self-checking programs in `tests/`. Run them all from the repo root with `scripts/test.sh` (or `scripts/test.sh <name>` for one suite). They work offline: `tests/cli_test.sh` drives the real binary against a fake provider. `LIVE=1 scripts/test.sh` also runs the checks that call real APIs.
+
+CI (`.github/workflows/ci.yml`) runs the suite on Linux and macOS for every push and pull request. To release, bump `VERSION` in `src/types.goose`, then push a matching tag (`git tag v0.3.2 && git push origin v0.3.2`). `.github/workflows/release.yml` tests, builds the macOS universal and static Linux x86_64/arm64 archives, and publishes them with `SHA256SUMS` as a GitHub release, which the install one-liner downloads. See `AGENTS.md` for the source layout and Goose notes.

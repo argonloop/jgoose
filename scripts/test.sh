@@ -10,6 +10,8 @@ mkdir -p "$logs"
 home=$(mktemp -d)
 trap 'rm -rf "$home"' EXIT
 total_fail=0
+# stock macOS has no `timeout`: use coreutils' gtimeout if present, else run without a limit
+if command -v timeout >/dev/null; then TO="timeout 300"; elif command -v gtimeout >/dev/null; then TO="gtimeout 300"; else TO=""; fi
 built_main=0
 for t in tests/*_test.goose tests/*_test.sh; do
     n=$(basename "$t"); n=${n%.goose}; n=${n%.sh}
@@ -21,7 +23,7 @@ for t in tests/*_test.goose tests/*_test.sh; do
             fi
             built_main=1
         fi
-        timeout 300 bash "$t" > "$logs/$n.out" 2>&1
+        $TO bash "$t" > "$logs/$n.out" 2>&1
         rc=$?
     else
         if grep -q '^// live-test' "$t" && [ "${LIVE:-0}" != 1 ]; then echo "skip $n (live, set LIVE=1)"; continue; fi
@@ -31,7 +33,7 @@ for t in tests/*_test.goose tests/*_test.sh; do
         stdin_fmt=$(sed -n 's|^// test-stdin: ||p' "$t" | head -1)
         mkdir -p "$home/$n"
         # shellcheck disable=SC2059
-        printf "$stdin_fmt" | JGOOSE_HOME="$home/$n" timeout 300 "./tests/$n" > "$logs/$n.out" 2>&1
+        printf "$stdin_fmt" | JGOOSE_HOME="$home/$n" $TO "./tests/$n" > "$logs/$n.out" 2>&1
         rc=$?
     fi
     p=$(grep -cE '^(PASS|ok )' "$logs/$n.out")

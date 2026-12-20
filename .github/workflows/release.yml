@@ -1,0 +1,97 @@
+name: Release
+
+# Push a tag "vX.Y.Z" matching VERSION in src/types.goose to test, build and publish
+# macOS universal + static Linux x86_64/arm64 binaries as a GitHub release.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to (re)publish, e.g. v0.3.1'
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  GOOSE_VERSION: v2026.6
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - name: Tag matches src/types.goose VERSION
+        run: |
+          ver=$(sed -n 's/^let VERSION: const u8\[:\] = "\([^"]*\)".*/\1/p' src/types.goose)
+          echo "VERSION=$ver TAG=$TAG"
+          [ "v$ver" = "$TAG" ] || { echo "::error::tag $TAG does not match VERSION $ver in src/types.goose"; exit 1; }
+
+  test:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+
+  build-macos:
+    needs: test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - run: scripts/install-goose.sh "$GOOSE_VERSION"
+      - name: Build universal binary
+        run: scripts/release.sh macos
+      - name: Smoke test
+        run: tar -xzf dist/jgoose-*-macos-universal.tar.gz -C "$RUNNER_TEMP" && "$RUNNER_TEMP"/jgoose-*/jgoose --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-macos
+          path: dist/*.tar.gz
+
+  build-linux:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - run: scripts/install-goose.sh "$GOOSE_VERSION"
+      - name: Build static x86_64 + arm64 binaries
+        run: scripts/release.sh linux
+      - name: Smoke test (x86_64, no runtime dependencies)
+        run: tar -xzf dist/jgoose-*-linux-x86_64.tar.gz -C "$RUNNER_TEMP" && "$RUNNER_TEMP"/jgoose-*/jgoose --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux
+          path: dist/*.tar.gz
+
+  publish:
+    needs: [build-macos, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: cd dist && sha256sum jgoose-*.tar.gz > SHA256SUMS && cat SHA256SUMS
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/*.tar.gz dist/SHA256SUMS --clobber
+          else
+            gh release create "$TAG" dist/*.tar.gz dist/SHA256SUMS --title "jgoose $TAG" --generate-notes
+          fi

@@ -3,16 +3,16 @@
 #
 #   ./install.sh                      # from a repo checkout: installs dist/jgoose-<ver>-<platform>.tar.gz
 #   ./install.sh path/to/jgoose-*.tar.gz
-#   curl -fsSL https://raw.githubusercontent.com/<owner>/<repo>/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/argonloop/jgoose/master/install.sh | sh
 #                                     # downloads the latest GitHub release of $JGOOSE_REPO
 #
 # Environment:
 #   JGOOSE_INSTALL_DIR   where the binary goes (default: ~/.local/bin)
-#   JGOOSE_REPO          GitHub owner/repo for downloads (default: Marius-prog/jgoose)
+#   JGOOSE_REPO          GitHub owner/repo for downloads (default: argonloop/jgoose)
 #   JGOOSE_VERSION       release to download, e.g. 0.3.1 (default: latest)
 set -eu
 
-REPO=${JGOOSE_REPO:-Marius-prog/jgoose}
+REPO=${JGOOSE_REPO:-argonloop/jgoose}
 DEST=${JGOOSE_INSTALL_DIR:-$HOME/.local/bin}
 
 say() { printf '%s\n' "$*"; }

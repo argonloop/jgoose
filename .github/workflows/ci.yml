@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+env:
+  GOOSE_VERSION: v2026.6
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: System dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libcurl4-openssl-dev tmux
+
+      - name: System dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: brew install tmux coreutils
+
+      - name: Install Goose ${{ env.GOOSE_VERSION }}
+        run: scripts/install-goose.sh "$GOOSE_VERSION"
+
+      - name: Cache Goose build intermediates
+        uses: actions/cache@v4
+        with:
+          path: ~/.goose
+          key: goose-${{ runner.os }}-${{ env.GOOSE_VERSION }}-${{ hashFiles('src/**', 'native/**', 'jgoose.goose') }}
+          restore-keys: goose-${{ runner.os }}-${{ env.GOOSE_VERSION }}-
+
+      - name: Typecheck
+        run: goose check jgoose.goose
+
+      - name: Build
+        run: goose build jgoose.goose && ./jgoose --version
+
+      - name: Test (offline suite)
+        run: scripts/test.sh
+
+      - name: Upload test logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-logs-${{ matrix.os }}
+          path: build/test-logs/

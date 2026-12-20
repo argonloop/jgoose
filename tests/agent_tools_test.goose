@@ -58,7 +58,9 @@ fn main() {
     let sn = undo::snapshot_ok(cfg, str(cfg.cwd, "/./locked.txt"), w);
     u.clear(); undo::undo(cfg, u);
     sys::run(str("chmod 644 ", cfg.cwd, "/locked.txt"), "", 5000, o);
-    check("undo: unreadable file skipped, not deleted", !sn && find(w, "cannot read") >= 0 && ::file_exists(str(cfg.cwd, "/locked.txt")), w);
+    var uid: u8[>..] = []; sys::run("id -u", "", 5000, uid);
+    if trim(uid) == "0" { print("skip undo: unreadable file (root can read mode-000 files)"); }
+    else { check("undo: unreadable file skipped, not deleted", !sn && find(w, "cannot read") >= 0 && ::file_exists(str(cfg.cwd, "/locked.txt")), w); }
     // missing backup does not truncate
     undo::begin_turn(cfg, "missing backup");
     ::write_file(str(cfg.cwd, "/m.txt"), "keep");

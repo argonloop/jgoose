@@ -1,0 +1,5 @@
+// Test build for agent tools (tests/src is a symlink to ../src).
+c_headers = ["../native/shim.h"];
+c_sources = ["../native/anchor.c"];
+c_libs = ["curl"];
+output = "tools_unit_test";

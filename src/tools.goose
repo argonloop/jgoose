@@ -429,6 +429,22 @@ fn lower_eq(s: const u8[:], at: i64, word: const u8[:]) -> bool {
     return true;
 }
 
+// lower_eq for a tag name: the next byte must end the name (not a letter or digit), so "<head" does not match "<header".
+fn tag_eq(s: const u8[:], at: i64, word: const u8[:]) -> bool {
+    guard lower_eq(s, at, word) else { return false; }
+    let e = at + word.len;
+    if e >= s.len { return true; }
+    let c = s[e] | 32;
+    return !((c >= 'a' && c <= 'z') || (s[e] >= '0' && s[e] <= '9'));
+}
+
+fn is_block_tag(h: const u8[:], i: i64) -> bool {
+    for t in ["<p", "</p", "<br", "<div", "</div", "<li", "<tr", "</tr", "<hr", "<h1", "<h2", "<h3", "<h4", "<h5", "<h6", "</h1", "</h2", "</h3", "</h4", "</h5", "</h6"] {
+        if tag_eq(h, i, t) { return true; }
+    }
+    return false;
+}
+
 // Crude HTML -> text: drops script/style/head content, tags and comments, decodes a few entities, squeezes blank lines.
 fn html_to_text(h: const u8[:], out: u8[>..]&) {
     var i = 0; var nl = 0; var sp = false;
@@ -438,10 +454,10 @@ fn html_to_text(h: const u8[:], out: u8[>..]&) {
             if lower_eq(h, i, "<!--") { let k = find(h[i..], "-->"); i = if k < 0 { h.len } else { i + k + 3 }; continue; }
             var skipped = false;
             for tag in ["script", "style", "head", "noscript", "svg"] {
-                if !skipped && lower_eq(h, i + 1, tag) {
+                if !skipped && tag_eq(h, i + 1, tag) {
                     let close = str("</", tag);
                     var j = i + 1; var found = -1;
-                    while j < h.len { if lower_eq(h, j, close) { found = j; break; } j++; }
+                    while j < h.len { if tag_eq(h, j, close) { found = j; break; } j++; }
                     i = if found < 0 { h.len } else { found + close.len };
                     let g = if i < h.len { find(h[i..], ">") } else { -1 };
                     if g >= 0 { i += g + 1; }
@@ -449,8 +465,7 @@ fn html_to_text(h: const u8[:], out: u8[>..]&) {
                 }
             }
             if skipped { continue; }
-            let isblk = lower_eq(h, i, "<p") || lower_eq(h, i, "</p") || lower_eq(h, i, "<br") || lower_eq(h, i, "<div") || lower_eq(h, i, "</div")
-                || lower_eq(h, i, "<li") || lower_eq(h, i, "<h") || lower_eq(h, i, "</h") || lower_eq(h, i, "<tr") || lower_eq(h, i, "</tr");
+            let isblk = is_block_tag(h, i);
             let k = find(h[i..], ">");
             i = if k < 0 { h.len } else { i + k + 1 };
             if isblk && nl < 2 && out.len > 0 { out.push('\n'); nl++; sp = false; }

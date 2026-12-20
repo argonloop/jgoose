@@ -110,9 +110,12 @@ fn main() {
     var st: u8[>..] = []; hooks::status(cfg, st);
     check("hooks: status lists both", find(st, "PreToolUse [bash|edit]") >= 0 && find(st, "PostToolUse [bash]") >= 0, st);
 
-    // O10 websearch
+    // O10 websearch (live network: only with LIVE=1; offline parsing is covered by net_unit_test)
+    var live: u8[>..] = []; ::env("LIVE", live);
+    if live == "1" {
     out.clear(); ok = tools::exec(cfg, "websearch", "{\"query\":\"goose programming language aardappel\",\"max_results\":5}", out);
     check("websearch: live results", ok && find(out, "1. ") >= 0 && find(out, "http") >= 0, out);
+    }
     var sc: u8[>..] = []; tools::schema_json(sc);
     check("schema: websearch listed", find(sc, "\"websearch\"") >= 0 && sc[sc.len - 1] == ']', "");
 

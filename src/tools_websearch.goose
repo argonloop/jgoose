@@ -117,6 +117,9 @@ fn run(root: json::Node?, out: u8[>..]&) -> bool {
         out.append(str("search failed (status ", status, ")")); return false;
     }
     let n = parse(html, max, out);
+    if n == 0 && find(html, "anomaly-modal") >= 0 {
+        out.append("search blocked: DuckDuckGo answered with a bot challenge (try again later)"); return false;
+    }
     if n == 0 { out.append(str("no results for: ", q)); }
     return true;
 }

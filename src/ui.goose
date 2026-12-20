@@ -19,8 +19,9 @@ let GREEN = "\x1b[32m"; let BOLD = "\x1b[1m"; let ITAL = "\x1b[2;3m";
 
 // One line, at most n bytes, newlines shown as spaces.
 fn oneline(out: u8[>..]&, s: const u8[:], n: i64) {
-    var k = 0;
-    for c in s { guard k < n; out.push(if c == '\n' || c == '\r' || c == '\t' { ' ' } else { c }); k++; }
+    var e = min(n, s.len);
+    while e > 0 && e < s.len && (s[e] & 0xC0) == 0x80 { e--; }   // do not split a UTF-8 sequence
+    for c in s[0 .. e] { out.push(if c == '\n' || c == '\r' || c == '\t' { ' ' } else { c }); }
     if s.len > n { out.append("..."); }
 }
 
@@ -37,7 +38,7 @@ fn summarize(out: u8[>..]&, input_json: const u8[:]) {
         var v: u8[>..] = [];
         var i = 0;
         while i < rest.len && rest[i] != '"' {
-            if rest[i] == '\\' && i + 1 < rest.len { let c = rest[i + 1]; v.push(if c == 'n' { ' ' } else { c }); i += 2; }
+            if rest[i] == '\\' && i + 1 < rest.len { let c = rest[i + 1]; v.push(if c == 'n' || c == 't' || c == 'r' { ' ' } else { c }); i += 2; }
             else { v.push(rest[i]); i++; }
         }
         oneline(out, v, 100);

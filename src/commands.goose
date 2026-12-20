@@ -110,6 +110,10 @@ fn long_help(name: const u8[:], out: u8[>..]&) -> bool {
     else if name == "fallback" { out.append("/fallback\nShow the fallback model.\n\n/fallback <model>[@provider]\nUse <model> when a request still fails after retries (saved in config.json).\n\n/fallback off\nDisable the fallback."); }
     else if name == "mcp" { out.append("/mcp\nShow MCP servers (from mcp.json) and their tools."); }
     else if name == "hooks" { out.append("/hooks\nShow configured PreToolUse/PostToolUse hooks.\n\n/hooks trust\nTrust this project's hooks so they run."); }
+    else if name == "init" { out.append("/init\nAsk the agent to analyse the repository and write (or improve) JGOOSE.md, which is loaded into future sessions' system prompt."); }
+    else if name == "memory" { out.append("/memory\nShow the instruction files loaded into the system prompt (AGENTS.md, CLAUDE.md, JGOOSE.md) and the global memory path.\n\n#<note>\nAppend a project note to ./JGOOSE.md."); }
+    else if name == "permissions" { out.append("/permissions\nShow the permission mode, --yes state and the tools allowed for this session.\n\n/permissions reset\nClear the session allow-list."); }
+    else if name == "plan-mode" { out.append("/plan-mode\nToggle plan mode: read-only research and planning, write/edit/bash are refused."); }
     else if name == "fast" { out.append("/fast\nToggle fast mode. Not supported by this provider yet."); }
     else {
         for u in UNAVAILABLE { if u == name { out.append(str("/", name, "\nNot available in jgoose.")); return true; } }

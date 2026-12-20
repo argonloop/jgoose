@@ -15,9 +15,9 @@ fn parse(text: const u8[:], desc: u8[>..]&, body: u8[>..]&) {
     var rest = text[..];
     if starts_with(text, "---\n") || starts_with(text, "---\r\n") {
         let a = find(text, "\n") + 1;
-        let e = find(text[a..], "\n---");
-        if e >= 0 {
-            each_split(text[a .. a + e], '\n') {
+        let e = find(text[a - 1 ..], "\n---") - 1;   // from a - 1 so an empty frontmatter ("---\n---") also closes
+        if e >= -1 {
+            each_split(text[a .. a + max(e, 0)], '\n') {
                 let k, v, has = split_once(it, ':');
                 if has && trim(k) == "description" && desc.len == 0 {
                     var d = trim(v);

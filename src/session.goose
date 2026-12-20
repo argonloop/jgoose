@@ -121,8 +121,9 @@ fn preview(text: const u8[:], out: u8[>..]&) {
     for m in h { guard !done && m.role == jc::USER; for b in m.blocks {
         guard !done && b.kind == jc::TEXT;
         done = true;
-        var n = 0;
-        for c in b.text { guard n < 60; out.push(if c == '\n' || c == '\t' { ' ' } else { c }); n++; }
+        var e = min(60, b.text.len);
+        while e > 0 && e < b.text.len && (b.text[e] & 0xC0) == 0x80 { e--; }   // do not split a UTF-8 sequence
+        for c in b.text[0 .. e] { out.push(if c == '\n' || c == '\t' || c == '\r' { ' ' } else { c }); }
         if b.text.len > 60 { out.append("..."); }
     } }
 }

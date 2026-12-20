@@ -17,3 +17,13 @@ tests/agent_tools_test
 tests/mcp_test
 tests/shim_test
 tests/ui_commands_test
+tests/session_unit_test
+tests/commands_unit_test
+tests/provider_unit_test
+tests/net_unit_test
+tests/text_unit_test
+tests/tui_unit_test
+tests/tools_unit_test
+tests/agent_unit_test
+tests/mcp_unit_test
+__pycache__/

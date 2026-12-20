@@ -73,8 +73,8 @@ fn exec(cfg: const jc::Config&, input: const u8[:], out: u8[>..]&) -> bool {
     perm.append(if cfg.mode == jc::MODE_PLAN { " --mode plan" } else if cfg.mode == jc::MODE_AUTO_EDIT { " --mode auto-edit" } else { " --mode normal" });
     if cfg.auto_approve { perm.append(" --yes"); }
     var csv: u8[>..] = [];
-    each_split(grants, ',') { if it.len > 0 && it != "subagent" { if csv.len > 0 { csv.push(','); } csv.append(it); } };
-    if csv.len > 0 && csv.len <= 512 { perm.append(" --allow "); mcprpc::shell_quote(perm, csv); }
+    each_split(grants, ',') { if it.len > 0 && it != "subagent" && csv.len + it.len < 512 { if csv.len > 0 { csv.push(','); } csv.append(it); } };
+    if csv.len > 0 { perm.append(" --allow "); mcprpc::shell_quote(perm, csv); }
     var exe: u8[>..] = [];
     if exe_override.len > 0 { exe.append(exe_override); } else { sys::self_exe(exe); }
 

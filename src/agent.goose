@@ -6,6 +6,7 @@ import json;
 import src.types;
 import src.provider;
 import src.tools;
+import src.tools_path;
 import src.ui;
 import src.sys;
 import src.agent_memory;
@@ -57,7 +58,7 @@ let GATE_DENY:   i32 = 2;   // user said no: error result, turn ends
 
 // Permission check for one tool call. May ask the user via ui::choose. On refuse/deny, out holds the message.
 fn gate(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>..]&) -> i32 {
-    guard mutating(name) else { return GATE_RUN; }
+    guard mutating(name) else { return gate_reach(cfg, name, input, out); }
     if cfg.mode == jc::MODE_PLAN {
         out.append(str("refused: jgoose is in plan mode (read-only), so '", name, "' is not allowed. Research with read-only tools and present a plan instead; the user will switch modes to implement it."));
         return GATE_REFUSE;
@@ -78,6 +79,45 @@ fn gate(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>
     return GATE_DENY;
 }
 
+// Read-only tools run freely inside the project. Files outside it and web pages need a yes, because together they
+// can carry private files away. Grants are stored as "read:<folder>" and "webfetch:<site>".
+fn reach_allowed(kind: i32, scope: const u8[:], target: const u8[:]) -> bool {
+    if kind == tools::REACH_SITE { return is_allowed("webfetch") || is_allowed(str("webfetch:", scope)); }
+    var hit = is_allowed("read");
+    each_split(allowed, '\n') { if starts_with(it, "read:/") && tpath::under(target, it[5..]) { hit = true; } };
+    return hit;
+}
+fn gate_reach(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>..]&) -> i32 {
+    var target: u8[>..] = []; var scope: u8[>..] = [];
+    let kind = tools::reach(cfg, name, input, target, scope);
+    if kind == tools::REACH_NONE || cfg.auto_approve || reach_allowed(kind, scope, target) { return GATE_RUN; }
+    let site = kind == tools::REACH_SITE;
+    if cfg.headless {
+        out.append(str("refused: '", name, "' ", if site { "of a web page" } else { "outside the project" }, " needs approval and this run is non-interactive (no --yes, no --allow ", if site { "webfetch" } else { "read" }, ")."));
+        return GATE_REFUSE;
+    }
+    var t: u8[>..] = []; printable(target, t);
+    let what = if site { str("Allow webfetch from ", scope) } else { str("Allow ", name, " outside the project") };
+    var q: u8[>..] = [];
+    if what.len + t.len > 70 {   // a question box cuts off long lines
+        ui::info(str(name, " wants to open (", t.len, " bytes):\n", t)); q.append(str(what, "?")); }
+    else { q.append(str(what, ": ", t, "?")); }
+    // Grants travel to subagents as a comma-separated list, so a scope that would not survive that is never remembered.
+    let keep = scope.len > 0 && find(scope, ",") < 0 && find(scope, "\n") < 0 && trim(scope) == scope;
+    var opts: u8[>..] = []; opts.append("Yes\n");
+    if keep { opts.append(str("Yes, and don't ask again for ", scope, " this session\n")); }
+    opts.append("No, tell jgoose what to do differently");
+    let c = ui::choose(q, opts);
+    if c == 0 { return GATE_RUN; }
+    if keep && c == 1 { allow(str(if site { "webfetch:" } else { "read:" }, scope)); return GATE_RUN; }
+    out.append(str("user denied permission to run ", name, ". Wait for the user's instructions."));
+    return GATE_DENY;
+}
+
+fn printable(s: const u8[:], t: u8[>..]&) {
+    for ch in s { t.push(if (ch < 32 && ch != '\n' && ch != '\t') || ch == 127 { '?' } else { ch }); }
+}
+
 // The question shows about 100 bytes of a command. When there is more, print all of it first, so nobody approves
 // a part they could not see.
 fn show_full(name: const u8[:], input: const u8[:], shown: const u8[:]) {
@@ -88,7 +128,7 @@ fn show_full(name: const u8[:], input: const u8[:], shown: const u8[:]) {
     let full = if name == "bash" && ok { c } else { input[..] };
     guard full != shown else { return; }
     var t: u8[>..] = [];
-    for ch in full { t.push(if (ch < 32 && ch != '\n' && ch != '\t') || ch == 127 { '?' } else { ch }); }
+    printable(full, t);
     ui::info(str(name, " wants to run (", full.len, " bytes):\n", t));
 }
 

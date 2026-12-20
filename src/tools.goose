@@ -59,6 +59,38 @@ fn schema_json(out: u8[>..]&) {
 // ---- helpers ----
 
 fn resolve(cfg: const jc::Config&, p: const u8[:], out: u8[>..]&) { tpath::resolve(cfg.cwd, p, out); }
+fn inside(cfg: const jc::Config&, p: const u8[:]) -> bool { var real: u8[>..] = []; return tpath::inside_cwd(cfg, p, real); }
+
+// What a read-only call reaches beyond the project, for the permission gate.
+let REACH_NONE: i32 = 0;   // nothing: no question
+let REACH_PATH: i32 = 1;   // target = physical path outside the working directory, scope = its folder
+let REACH_SITE: i32 = 2;   // target = URL, scope = its site (scheme://host[:port])
+// Arguments are read exactly as the tool itself reads them. scope is empty when it must not be remembered.
+fn reach(cfg: const jc::Config&, name: const u8[:], input: const u8[:], target: u8[>..]&, scope: u8[>..]&) -> i32 {
+    let is_read = name == "read";
+    guard is_read || name == "grep" || name == "glob" || name == "ls" || name == "webfetch" else { return REACH_NONE; }
+    var doc: json::Node[>..] = []; var dec: u8[>..] = [];
+    let root, _e = json::parse(if input.len == 0 { "{}" } else { input[..] }, doc, dec);
+    guard root else { return REACH_NONE; }   // the tool rejects it as well
+    if name == "webfetch" {
+        let url, ok = json::as_string(json::member(root, "url"));
+        guard ok && sys::url_origin(url, scope) != 0 else { return REACH_NONE; }   // t_webfetch refuses these
+        target.append(url);
+        return REACH_SITE;
+    }
+    let p, ok = json::as_string(json::member(root, if is_read { "file_path" } else { "path" }));
+    if is_read && !ok { return REACH_NONE; }
+    var path: u8[>..] = []; resolve(cfg, p, path);
+    if tpath::inside_cwd(cfg, path, target) { return REACH_NONE; }
+    if ::is_dir(target) { scope.append(target); }
+    else { let k = rfind(target, "/"); scope.append(if k <= 0 { "/" } else { target[..k] }); }
+    // Never remember the home folder or anything above it: that would cover ~/.ssh and the like.
+    var h0: u8[>..] = []; ::env("HOME", h0);
+    var h1: u8[>..] = []; tpath::norm(h0, h1);
+    var h:  u8[>..] = []; if !tpath::canon(h1, h) { h.append(h1); }
+    if scope == "/" || tpath::under(h, scope) { scope.clear(); }
+    return REACH_PATH;
+}
 
 // Confinement check + undo snapshot before a tool modifies path. False (reason in out) if refused.
 fn prepare_write(cfg: const jc::Config&, path: const u8[:], out: u8[>..]&, warn: u8[>..]&) -> bool {
@@ -290,8 +322,13 @@ fn t_grep(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
     if ::file_exists(base) {
         grep_file(base, base, q, use_re, re, out, hits);
     } else if ::is_dir(base) {
+        var rb: u8[>..] = []; if !sys::realpath(base, rb) { rb.append(base); }
         walk_files(base) { full, rel =>
-            if !has_glob || g.len == 0 || glob_match(g, rel) || glob_match(g, basename(rel)) {
+            // a file symlink may point anywhere: read it only if it stays in the searched folder or the project
+            var rf: u8[>..] = [];
+            let stays = sys::realpath(full, rf) && (tpath::under(rf, rb) || inside(cfg, full));
+            if !stays {}
+            else if !has_glob || g.len == 0 || glob_match(g, rel) || glob_match(g, basename(rel)) {
                 grep_file(full, rel, q, use_re, re, out, hits);
             }
         };
@@ -517,7 +554,26 @@ fn t_webfetch(root: json::Node?, out: u8[>..]&) -> bool {
     if !ok || url.len == 0 { out.append("missing 'url'"); return false; }
     if !starts_with(url, "http://") && !starts_with(url, "https://") { out.append("url must start with http:// or https://"); return false; }
     var body: u8[>..] = [];
-    let status = sys::http("GET", url, "User-Agent: jgoose/0.2\nAccept: text/html,text/plain,*/*", "", 30, body);
+    // Only this site was approved, so a redirect is followed on the same site and reported otherwise.
+    var site: u8[>..] = [];
+    if sys::url_origin(url, site) == 0 { out.append("invalid url"); return false; }
+    var cur:    u8[>..] = []; cur.append(url);
+    var status: i32     = 0;
+    var hops = 0;
+    loop {
+        var to: u8[>..] = [];
+        body.clear();
+        status = sys::http_get1(cur, "User-Agent: jgoose/0.2\nAccept: text/html,text/plain,*/*", 30, body, to);
+        if to.len == 0 { break; }
+        var next: u8[>..] = [];
+        if sys::url_origin(to, next) == 0 || next != site {
+            out.append(str(site, " redirects to ", to, " on another site, which was not fetched. Call webfetch with that URL if you need it."));
+            return false;
+        }
+        hops++;
+        if hops > 10 { out.append("too many redirects"); return false; }
+        cur.clear(); cur.append(to);
+    }
     if status < 200 || status >= 400 {
         out.append("fetch failed (status "); format(out, status); out.append("): ");
         out.append(body[..utf8_cut(body, 0, min(500, body.len))]);

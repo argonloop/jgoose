@@ -215,9 +215,36 @@ static void jc_tls_info(gs_rref out) {
     gs_bld_append(out, b, strlen(b));
 }
 
+/* "scheme://host[:port]" of an http(s) URL as libcurl will connect to it (lower case, punycode, default port left out),
+   so an approval names the real site. Returns 0 if the URL has none. */
+static int32_t jc_url_origin(sl_u8 url, gs_rref out) {
+    char *u = jc_cstr(url), *s = NULL, *h = NULL, *p = NULL;
+    CURLU *c = curl_url();
+    int ok = 0;
+    if (c && strlen(u) == (size_t)url.len && curl_url_set(c, CURLUPART_URL, u, 0) == CURLUE_OK
+        && curl_url_get(c, CURLUPART_SCHEME, &s, 0) == CURLUE_OK && (strcmp(s, "http") == 0 || strcmp(s, "https") == 0)) {
+        CURLUcode rc = CURLUE_LACKS_IDN;
+#ifdef CURLU_PUNYCODE
+        rc = curl_url_get(c, CURLUPART_HOST, &h, CURLU_PUNYCODE);
+#endif
+        if (rc != CURLUE_OK) rc = curl_url_get(c, CURLUPART_HOST, &h, 0);
+        if (rc == CURLUE_OK && h && h[0]) {
+            ok = 1;
+            for (char *q = h; *q; q++) if (*q >= 'A' && *q <= 'Z') *q += 32;
+            gs_bld_append(out, s, strlen(s)); gs_bld_append(out, "://", 3); gs_bld_append(out, h, strlen(h));
+            if (curl_url_get(c, CURLUPART_PORT, &p, CURLU_NO_DEFAULT_PORT) == CURLUE_OK && p) {
+                gs_bld_append(out, ":", 1); gs_bld_append(out, p, strlen(p));
+            }
+        }
+    }
+    curl_free(s); curl_free(h); curl_free(p); curl_url_cleanup(c); free(u);
+    return ok;
+}
+
 /* Blocking request. method "GET"/"POST". Appends body to out.
-   Returns HTTP status, or -curlcode on transport error (message in out). */
-static int32_t jc_http(sl_u8 method, sl_u8 url, sl_u8 headers, sl_u8 body, int32_t timeout_s, gs_rref out) {
+   Returns HTTP status, or -curlcode on transport error (message in out).
+   With redir, redirects are not followed: the absolute target is appended to it instead. */
+static int32_t jc_http_to(sl_u8 method, sl_u8 url, sl_u8 headers, sl_u8 body, int32_t timeout_s, gs_rref out, gs_rref *redir) {
     static int inited = 0;
     if (!inited) { curl_global_init(CURL_GLOBAL_DEFAULT); inited = 1; }
     CURL *c = curl_easy_init();
@@ -227,7 +254,7 @@ static int32_t jc_http(sl_u8 method, sl_u8 url, sl_u8 headers, sl_u8 body, int32
     curl_easy_setopt(c, CURLOPT_URL, u);
     curl_easy_setopt(c, CURLOPT_CUSTOMREQUEST, m);
     curl_easy_setopt(c, CURLOPT_HTTPHEADER, hl);
-    curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, redir ? 0L : 1L);
     curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 30L);
     char perr[512];
@@ -253,11 +280,20 @@ static int32_t jc_http(sl_u8 method, sl_u8 url, sl_u8 headers, sl_u8 body, int32
         status = -(long)rc;
     } else {
         curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &status);
+        char *to = NULL;
+        if (redir && curl_easy_getinfo(c, CURLINFO_REDIRECT_URL, &to) == CURLE_OK && to) gs_bld_append(*redir, to, strlen(to));
     }
     curl_slist_free_all(hl);
     curl_easy_cleanup(c);
     free(u); free(m);
     return (int32_t)status;
+}
+static int32_t jc_http(sl_u8 method, sl_u8 url, sl_u8 headers, sl_u8 body, int32_t timeout_s, gs_rref out) {
+    return jc_http_to(method, url, headers, body, timeout_s, out, NULL);
+}
+static int32_t jc_http_get1(sl_u8 url, sl_u8 headers, int32_t timeout_s, gs_rref out, gs_rref redirect) {
+    sl_u8 get = { (void *)"GET", 3 }, none = { (void *)"", 0 };
+    return jc_http_to(get, url, headers, none, timeout_s, out, &redirect);
 }
 
 /* Streaming request (for SSE): start, then poll repeatedly.

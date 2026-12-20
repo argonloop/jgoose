@@ -2,6 +2,8 @@
 namespace sys;
 
 extern fn http(method: const u8[:], url: const u8[:], headers: const u8[:], body: const u8[:], timeout_s: i32, out: u8[>..]&) -> i32 = "jc_http";
+extern fn http_get1(url: const u8[:], headers: const u8[:], timeout_s: i32, out: u8[>..]&, redirect: u8[>..]&) -> i32 = "jc_http_get1";  // one GET; a redirect is reported, not followed
+extern fn url_origin(url: const u8[:], out: u8[>..]&) -> i32 = "jc_url_origin";  // "scheme://host[:port]" libcurl would connect to; 0 if none
 extern fn stream_open(url: const u8[:], headers: const u8[:], body: const u8[:]) -> i32 = "jc_stream_open";
 extern fn stream_poll(h: i32, wait_ms: i32, out: u8[>..]&) -> i32 = "jc_stream_poll";
 extern fn stream_status(h: i32) -> i32 = "jc_stream_status";

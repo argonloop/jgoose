@@ -212,7 +212,7 @@ fn usage() {
     print("  --yes, -y      run tools without asking");
     print("  --mode M       normal | auto-edit | plan");
     print("  --budget USD   stop before any model request once this run's cost reaches USD");
-    print("  --allow T,..   tools allowed without asking (e.g. bash,write)");
+    print("  --allow T,..   tools allowed without asking (e.g. bash,write; read = files outside the project)");
     print("  --sandbox      sandbox shell commands (default with --yes); --no-sandbox disables");
     print("  --verbose, -v  verbose output");
     print("  --help, -h     this help");

@@ -569,7 +569,7 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
     }
     if cmd == "permissions" {
         var al: u8[>..] = []; agent::allowed_list(al);
-        let m = if cfg.mode == jc::MODE_PLAN { "plan (read-only)" } else if cfg.mode == jc::MODE_AUTO_EDIT { "auto-edit (edits auto, bash asks)" } else { "normal (asks before bash/write/edit)" };
+        let m = if cfg.mode == jc::MODE_PLAN { "plan (read-only)" } else if cfg.mode == jc::MODE_AUTO_EDIT { "auto-edit (edits auto, bash asks)" } else { "normal (asks before bash, edits, webfetch and reads outside the project)" };
         var out: u8[>..] = [];
         out.append(str("mode: ", m, "\nauto-approve (--yes): ", cfg.auto_approve, "\nallowed this session: "));
         if al.len == 0 { out.append("(none)"); } else { each_split(al, '\n') { if it.len > 0 { out.append(str(it, " ")); } }; }

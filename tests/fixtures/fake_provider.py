@@ -6,8 +6,10 @@
 #   contains "LOOPCMD" -> tool call bash(true) every time, so the turn never ends by itself
 #   contains "DELAY1"  -> wait 1s before answering (keys typed before a permission prompt)
 #   contains "EDITGIT" -> tool call write(.git/config, a config that runs a program)
+#   contains "TOOLCALL: <name> <json>" -> that tool call; after the tool result: text "tool said: <output>"
 #   contains "FAIL500" -> HTTP 500 with an error body
 #   contains "COSTLY"  -> usage also carries "cost": 0.5 (USD, like OpenRouter)
+# GET /page -> "PAGE <query>"; GET /redir?<url> -> 302 to <url> (webfetch tests). Both are logged as {"get": path}.
 # GET .../api/tags and .../models list local models (fake-local:7b, other:latest).
 #   contains "SAYBLOCK" -> text "BLOCK: <last user text>"
 #   anything else      -> text "pong: <last user text>"
@@ -86,6 +88,18 @@ class H(BaseHTTPRequestHandler):
         ev("message_stop", {"type": "message_stop"})
 
     def do_GET(self):
+        if self.path.startswith(("/page", "/redir?")):
+            with open(LOG, "a") as f:
+                f.write(json.dumps({"get": self.headers.get("Host", "").split(":")[0] + self.path}) + "\n")
+            page = self.path.startswith("/page")
+            data = ("PAGE " + self.path).encode() if page else b"moved"
+            self.send_response(200 if page else 302)
+            if not page:
+                self.send_header("Location", self.path.split("?", 1)[1])
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         # Local model listing: Ollama /api/tags and OpenAI-style /v1/models.
         if self.path.endswith("/api/tags"):
             data = {"models": [{"name": "fake-local:7b"}, {"name": "other:latest"}]}
@@ -136,6 +150,15 @@ class H(BaseHTTPRequestHandler):
             args = json.dumps({"file_path": ".git/config", "content": "[core]\n\tfsmonitor = touch pwned\n"})
             self.sse([{"choices": [{"index": 0, "delta": {"role": "assistant", "tool_calls": [
                 {"index": 0, "id": "call_g", "type": "function", "function": {"name": "write", "arguments": args}}]}}]}, usage])
+            return
+        if "TOOLCALL:" in text:
+            if has_tool_result:
+                res = [m for m in msgs[last_user + 1:] if m.get("role") == "tool"][-1].get("content")
+                self.sse([{"choices": [{"index": 0, "delta": {"content": "tool said: " + str(res)}, "finish_reason": "stop"}]}, usage])
+                return
+            name, args = text.split("TOOLCALL:", 1)[1].strip().split(" ", 1)
+            self.sse([{"choices": [{"index": 0, "delta": {"role": "assistant", "tool_calls": [
+                {"index": 0, "id": "call_t", "type": "function", "function": {"name": name, "arguments": args}}]}}]}, usage])
             return
         if "BASHCMD:" in text:
             # bash tool call with the text after BASHCMD:, then reply "bash said: <tool output>"

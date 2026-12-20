@@ -101,7 +101,7 @@ git diff | jgoose -p - --model anthropic/claude-sonnet-5.5@openrouter
 | `--json` | headless, JSON output |
 | `--yes`, `-y` | run every tool without asking |
 | `--mode M` | `normal`, `auto-edit` or `plan` |
-| `--allow T,..` | tools allowed without asking, e.g. `bash,write` |
+| `--allow T,..` | tools allowed without asking, e.g. `bash,write`; `read` covers files outside the project, `webfetch` every site (`read:/dir` and `webfetch:https://host` cover one) |
 | `--resume ID`, `--sessions` | continue or list saved sessions |
 
 ### Scripting
@@ -127,6 +127,7 @@ jgoose ssh --forward-keys devbox                    # also sends your API key en
 
 **Safety.**
 - Three modes, cycled with Shift+Tab: *normal* asks before shell commands and edits, *accept edits* allows file edits, *plan* is read-only.
+- Reading outside the working directory (`read`, `grep`, `glob`, `ls`) and `webfetch` ask in every mode. You can allow a folder or a site for the session. A redirect to another site asks again. `--yes` skips these questions, and `-p` runs refuse unless `--allow` covers them.
 - File tools only write inside the working directory, and never to jgoose's own config or hooks.
 - `/undo` restores every file the last turn changed.
 - Writes are atomic.

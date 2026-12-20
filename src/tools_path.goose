@@ -77,6 +77,17 @@ fn under(p: const u8[:], dir: const u8[:]) -> bool {
     return p.len > dir.len && starts_with(p, dir) && p[dir.len] == '/';
 }
 
+// True if p (absolute, normalized) really lies in the working directory. out gets the physical path, or p when a
+// symlink on the way cannot be resolved (then it does not count as inside).
+fn inside_cwd(cfg: const jc::Config&, p: const u8[:], out: u8[>..]&) -> bool {
+    var cw0: u8[>..] = []; norm(cfg.cwd, cw0);
+    var cw:  u8[>..] = [];
+    var cp:  u8[>..] = [];
+    if !canon(p, cp) { out.append(p); return false; }
+    out.append(cp);
+    return canon(cw0, cw) && under(cp, cw);
+}
+
 // True if a component of p is ".git" in any letter case (macOS file systems ignore case).
 fn in_git_dir(p: const u8[:]) -> bool {
     var hit = false;

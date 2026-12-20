@@ -87,4 +87,45 @@ out=$(printf 'BASHCMD: %s touch hidden_tail\n3\n/quit\n' "$pad" | "$bin" --plain
 fresh steps
 out=$(printf 'LOOPCMD\n1\n2\n/quit\n' | "$bin" --plain --yes --no-sandbox 2>&1)
 has "$out" "taken 100 steps" && has "$out" "taken 200 steps" && has "$out" "stopped after 200 steps"; check $? "step limit asks to continue" "$(echo "$out" | tail -5)"
+
+# 8. reading outside the project asks; the answer can cover the folder
+fresh outside; out_dir="$work/outside/else"; mkdir -p "$out_dir/sub" "$out_dir,x" src lib
+echo SECRET1 > "$out_dir/a.txt"; echo SECRET2 > "$out_dir/sub/b.txt"; echo SECRET3 > "$out_dir,x/c.txt"; echo SECRET4 > "$HOME/rc"
+echo INSIDE > in.txt; echo LIBTEXT > lib/l.txt; ln -s "$out_dir/a.txt" link.txt; ln -s ../lib/l.txt src/l.txt
+call() { printf 'TOOLCALL: %s %s' "$1" "$2"; }
+ask() { printf "$@" | "$bin" --plain 2>&1; }   # lines typed into the plain REPL
+for c in "read {\"file_path\":\"$out_dir/a.txt\"}" 'read {"file_path":"../else/a.txt"}' 'read {"file_path":"link.txt"}' \
+         "read {\"path\":\"in.txt\",\"file_path\":\"$out_dir/a.txt\"}" "grep {\"query\":\"SECRET\",\"path\":\"$out_dir\"}" 'grep {"query":"SECRET","path":"link.txt"}'; do
+    out=$("$bin" -p "TOOLCALL: $c" 2>&1 </dev/null); ! has "$out" SECRET1 && has "$out" "needs approval"; check $? "headless refuses: $c" "$out"
+done
+for c in "ls {\"path\":\"$out_dir\"}" "glob {\"pattern\":\"*\",\"path\":\"$out_dir\"}"; do
+    out=$("$bin" -p "TOOLCALL: $c" 2>&1 </dev/null); ! has "$out" a.txt && has "$out" "needs approval"; check $? "headless refuses: $c" "$out"
+done
+for c in 'read {"file_path":"in.txt"}' "read {\"file_path\":\"$PWD/in.txt\"}" 'grep {"query":"INSIDE"}'; do
+    out=$("$bin" -p "TOOLCALL: $c" 2>&1 </dev/null); has "$out" INSIDE && ! has "$out" "needs approval"; check $? "inside needs no approval: $c" "$out"
+done
+out=$("$bin" -p 'TOOLCALL: grep {"query":"SECRET"}' 2>&1 </dev/null); ! has "$out" SECRET1; check $? "grep does not follow a file symlink out of the project" "$out"
+out=$("$bin" -p 'TOOLCALL: grep {"query":"LIBTEXT","path":"src"}' 2>&1 </dev/null); has "$out" l.txt:1; check $? "grep still follows a symlink inside the project" "$out"
+A=$(call read "{\"file_path\":\"$out_dir/a.txt\"}"); B=$(call read "{\"file_path\":\"$out_dir/sub/b.txt\"}")
+out=$("$bin" -p "$A" --yes 2>&1 </dev/null); has "$out" SECRET1; check $? "--yes reads outside" "$out"
+out=$("$bin" -p "$A" --allow read 2>&1 </dev/null); has "$out" SECRET1; check $? "--allow read reads outside" "$out"
+out=$(ask '%s\n1\n%s\n3\n/quit\n' "$A" "$A"); has "$out" SECRET1 && has "$out" "denied;"; check $? "yes once asks again next time" "$out"
+out=$(ask '%s\n3\n/quit\n' "$A"); ! has "$out" SECRET1 && has "$out" "$out_dir/a.txt"; check $? "no means no, and the question names the real file" "$out"
+out=$(ask '%s\n2\n%s\n/quit\n' "$A" "$B"); has "$out" SECRET1 && has "$out" SECRET2; check $? "don't ask again covers the folder" "$out"
+out=$(ask '%s\n2\n/quit\n' "$(call read "{\"file_path\":\"$HOME/rc\"}")"); ! has "$out" "don't ask again" && ! has "$out" SECRET4; check $? "the home folder cannot be granted as a whole" "$out"
+out=$(ask '%s\n2\n/quit\n' "$(call read "{\"file_path\":\"$out_dir,x/c.txt\"}")"); ! has "$out" "don't ask again" && ! has "$out" SECRET3; check $? "a folder with a comma is never remembered" "$out"
+out=$("$bin" -p "$A" --mode plan 2>&1 </dev/null); ! has "$out" SECRET1; check $? "plan mode asks too" "$out"
+
+# 9. webfetch asks per site, also when an approved site redirects to another one
+L="http://127.0.0.1:$port"; O="http://localhost:$port"
+wf() { call webfetch "{\"url\":\"$1\"}"; }
+got() { grep -q "\"get\": \"$1" "$work/requests.log"; }
+out=$("$bin" -p "$(wf "$L/page?n1")" 2>&1 </dev/null); ! got "127.0.0.1/page?n1" && has "$out" "needs approval"; check $? "headless refuses webfetch" "$out"
+out=$("$bin" -p "$(wf "$L/page?n2")" --allow webfetch 2>&1 </dev/null); has "$out" "PAGE /page?n2"; check $? "--allow webfetch fetches" "$out"
+out=$(ask '%s\n2\n%s\n/quit\n' "$(wf "$L/page?n3")" "$(wf "$L/page?n4")"); has "$out" "PAGE /page?n4"; check $? "don't ask again covers the site" "$out"
+out=$(ask '%s\n2\n%s\n3\n/quit\n' "$(wf "$L/page?n5")" "$(wf "$O/page?n6")"); got "127.0.0.1/page?n5" && ! got "localhost/page?n6"; check $? "another site asks again" "$out"
+out=$(ask '%s\n3\n/quit\n' "$(wf "http://127.0.0.1@localhost:$port/page?n7")"); has "$out" "Allow webfetch from $O" && ! got "localhost/page?n7"; check $? "the question names the real host" "$out"
+out=$(ask '%s\n1\n/quit\n' "$(wf "$L/redir?$O/page?n8")"); ! got "localhost/page?n8" && has "$out" "redirects to $O/page?n8"; check $? "a redirect to another site is not followed" "$out"
+out=$(ask '%s\n1\n/quit\n' "$(wf "$L/redir?/page?n9")"); has "$out" "PAGE /page?n9"; check $? "a redirect on the same site is followed" "$out"
+long=$(printf 'x%.0s' $(seq 150)); out=$(ask '%s\n3\n/quit\n' "$(wf "$L/page?${long}TAIL")"); has "$out" "${long}TAIL"; check $? "a long URL is shown in full" "$out"
 [ $fails = 0 ]

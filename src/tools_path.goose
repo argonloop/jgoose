@@ -95,8 +95,10 @@ fn check_write(cfg: const jc::Config&, path: const u8[:], err: u8[>..]&) -> bool
     each_split(protected_dirs, '\n') { d =>
         if d.len > 0 && !bad {
             var dn: u8[>..] = []; norm(d, dn);
-            var dc: u8[>..] = []; canon(dn, dc);
-            if under(cp, dc) || under(path, dn) { bad = true; }
+            var dc: u8[>..] = [];
+            // Unresolvable protected dir: compare lexically only (an empty dc would match every path).
+            if canon(dn, dc) { if under(cp, dc) { bad = true; } }
+            if under(path, dn) { bad = true; }
         }
     };
     if bad || ends_with(cp, "/.jgoose/hooks.json") || ends_with(path, "/.jgoose/hooks.json") {

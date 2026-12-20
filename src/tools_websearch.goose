@@ -24,7 +24,7 @@ fn url_decode(s: const u8[:], out: u8[>..]&) {
     var i = 0;
     while i < s.len {
         let c = s[i];
-        if c == '%' && i + 2 < s.len + 0 && hexv(s[i + 1]) >= 0 && hexv(s[i + 2]) >= 0 {
+        if c == '%' && i + 2 < s.len && hexv(s[i + 1]) >= 0 && hexv(s[i + 2]) >= 0 {
             out.push((hexv(s[i + 1]) * 16 + hexv(s[i + 2])) as u8); i += 3; continue;
         }
         out.push(if c == '+' { ' ' } else { c }); i++;

@@ -76,9 +76,22 @@ fn make_parents(path: const u8[:]) {
     }
 }
 
+// Largest cut <= end that does not split a UTF-8 sequence.
+fn utf8_cut(s: const u8[:], start: i64, end: i64) -> i64 {
+    if end >= s.len { return s.len; }
+    if end <= start { return start; }
+    if (s[end] & 0xC0) != 0x80 { return end; }
+    var k = end;
+    while k > start && (s[k] & 0xC0) == 0x80 { k--; }
+    if k == start { return start; }
+    if (s[k] & 0xC0) == 0x80 { return end; }        // no lead byte in range: leave as is
+    return k;
+}
+
 fn truncate(out: u8[>..]&, start: i64) {
     if out.len - start > MAX_OUT {
-        out.resize(start + MAX_OUT, 0);
+        let cut = utf8_cut(out, start, start + MAX_OUT);
+        out.resize(cut, 0);
         out.append("\n... (output truncated)");
     }
 }
@@ -135,6 +148,8 @@ fn walk_files<F>(root: const u8[:]) {
         if rel.len > 0 { dir.push('/'); dir.append(rel); }
         var names: u8[>..] = [];
         if !::list_dir(dir, names) { continue; }
+        var real_dir: u8[>..] = [];
+        if !sys::realpath(dir, real_dir) { real_dir.clear(); real_dir.append(dir); }
         var subs: u8[..1024][>..] = [];
         each_split(names, '\n') { nm =>
             if nm.len > 0 {
@@ -144,7 +159,11 @@ fn walk_files<F>(root: const u8[:]) {
                 if r.len + nm.len <= 1024 {
                     r.append(nm);
                     if ::is_dir(full) {
-                        if !skip_dir(nm) { subs.push(r); }
+                        // Directory symlinks are not followed (a symlink resolves elsewhere),
+                        // so symlink cycles cannot loop forever.
+                        var real_sub: u8[>..] = [];
+                        let is_symlink = sys::realpath(full, real_sub) && real_sub != str(real_dir, "/", nm);
+                        if !skip_dir(nm) && !is_symlink { subs.push(r); }
                     } else {
                         F(full, r);
                     }
@@ -248,7 +267,8 @@ fn grep_file(full: const u8[:], shown: const u8[:], query: const u8[:], use_re: 
         let m = if use_re { regex::matches(re, line) } else { find(line, query) >= 0 };
         if m && out.len < MAX_OUT {
             out.append(shown); out.push(':'); format(out, ln); out.push(':');
-            out.append(if line.len > 300 { line[..300] } else { line[..] }); out.push('\n');
+            let l2 = if line.len > 0 && line[line.len - 1] == '\r' { line[..line.len - 1] } else { line };
+            out.append(l2[..utf8_cut(l2, 0, min(300, l2.len))]); out.push('\n');
             hits++;
         }
     };
@@ -338,7 +358,7 @@ fn t_todo(root: json::Node?, out: u8[>..]&) -> bool {
         var t = Todo { id: todo_next, status: [], content: [] };
         todo_next++;
         t.status.append(if hs { status } else { "pending" });
-        t.content.append(if content.len > 1024 { content[..1024] } else { content[..] });
+        t.content.append(content[..utf8_cut(content, 0, min(1024, content.len))]);
         todos.push(t);
     } else if action == "update" {
         let id, hi = json::as_i64(json::member(root, "id"));
@@ -348,7 +368,7 @@ fn t_todo(root: json::Node?, out: u8[>..]&) -> bool {
             if t.id == id {
                 found = true;
                 if hs { t.status.clear(); t.status.append(status); }
-                if hc && content.len > 0 { t.content.clear(); t.content.append(if content.len > 1024 { content[..1024] } else { content[..] }); }
+                if hc && content.len > 0 { t.content.clear(); t.content.append(content[..utf8_cut(content, 0, min(1024, content.len))]); }
             }
         }
         if !found { out.append("no todo with id "); format(out, id); return false; }
@@ -369,12 +389,15 @@ fn to_crlf(s: const u8[:], out: u8[>..]&) {
 
 // One exact replacement step on buf (in place). Returns occurrences replaced; 0 + message in err on failure.
 // If buf uses CRLF line endings and old_string has bare LFs, old/new are converted to CRLF.
+// new_string is normalized to the line endings old_string ends up with, so edits never mix CRLF and LF.
 fn apply_edit(buf: u8[>..]&, olds0: const u8[:], news0: const u8[:], all: bool, err: u8[>..]&) -> i64 {
     if olds0.len == 0 { err.append("old_string must not be empty"); return 0; }
     if olds0 == news0 { err.append("old_string and new_string are identical"); return 0; }
     var ob: u8[>..] = []; var nb: u8[>..] = [];
     if find(buf, "\r\n") >= 0 && find(olds0, "\n") >= 0 && find(olds0, "\r\n") < 0 && count_occ(buf, olds0) == 0 {
         to_crlf(olds0, ob); to_crlf(news0, nb);
+    } else if find(olds0, "\r\n") >= 0 {
+        ob.append(olds0); to_crlf(news0, nb);
     } else { ob.append(olds0); nb.append(news0); }
     let olds = ob[..]; let news = nb[..];
     let n = count_occ(buf, olds);
@@ -447,6 +470,7 @@ fn is_block_tag(h: const u8[:], i: i64) -> bool {
 
 // Crude HTML -> text: drops script/style/head content, tags and comments, decodes a few entities, squeezes blank lines.
 fn html_to_text(h: const u8[:], out: u8[>..]&) {
+    let o0 = out.len;   // the cap is on the text this call adds, not on what was appended before it
     var i = 0; var nl = 0; var sp = false;
     while i < h.len {
         let c = h[i];
@@ -483,7 +507,7 @@ fn html_to_text(h: const u8[:], out: u8[>..]&) {
             if done { continue; }
         }
         out.push(c); i++;
-        if out.len > WEB_MAX { break; }
+        if out.len - o0 > WEB_MAX { break; }
     }
 }
 
@@ -495,7 +519,7 @@ fn t_webfetch(root: json::Node?, out: u8[>..]&) -> bool {
     let status = sys::http("GET", url, "User-Agent: jgoose/0.2\nAccept: text/html,text/plain,*/*", "", 30, body);
     if status < 200 || status >= 400 {
         out.append("fetch failed (status "); format(out, status); out.append("): ");
-        out.append(if body.len > 500 { body[..500] } else { body[..] });
+        out.append(body[..utf8_cut(body, 0, min(500, body.len))]);
         return false;
     }
     let start = out.len;
@@ -508,8 +532,8 @@ fn t_webfetch(root: json::Node?, out: u8[>..]&) -> bool {
             if te > 1 { out.append("Title: "); out.append(trim(body[ts + gt + 1..ts + gt + te])); out.append("\n\n"); }
         }
         html_to_text(body, out);
-    } else { out.append(if body.len > WEB_MAX { body[..WEB_MAX] } else { body[..] }); }
-    if out.len - start > WEB_MAX { out.resize(start + WEB_MAX, 0); out.append("\n... (truncated at 50KB)"); }
+    } else { out.append(body[..utf8_cut(body, 0, min(WEB_MAX, body.len))]); }
+    if out.len - start > WEB_MAX { out.resize(utf8_cut(out, start, start + WEB_MAX), 0); out.append("\n... (truncated at 50KB)"); }
     if out.len == start { out.append("(empty response)"); }
     return true;
 }

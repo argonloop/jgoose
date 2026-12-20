@@ -56,6 +56,11 @@ fn main() {
     check(tools::apply_edit(b, "l1\nl2", "A\nB", false, err) == 1 && b == "A\r\nB\r\nl3\r\n", "apply_edit CRLF adaptation");
     b.clear(); b.append("x\ny"); err.clear();
     check(tools::apply_edit(b, "x\ny", "", false, err) == 1 && b == "", "apply_edit delete all");
+    // CRLF file + CRLF old_string + LF new_string: new text gets CRLF so the file never mixes endings
+    b.clear(); b.append("l1\r\nl2\r\nl3\r\n"); err.clear();
+    check(tools::apply_edit(b, "l1\r\nl2", "A\nB", false, err) == 1 && b == "A\r\nB\r\nl3\r\n", "apply_edit CRLF old normalizes LF new");
+    b.clear(); b.append("l1\r\nl2\r\n"); err.clear();
+    check(tools::apply_edit(b, "l1\r\n", "A\nB\n", false, err) == 1 && b == "A\r\nB\r\nl2\r\n", "apply_edit CRLF old, trailing LF new");
 
     // ---- truncate ----
     var t: u8[>..] = []; t.append("hdr");
@@ -64,6 +69,17 @@ fn main() {
     check(t.len == 3 + 30000 + 23 && ends_with(t, "\n... (output truncated)"), "truncate over limit");
     var t2: u8[>..] = []; t2.append("short"); tools::truncate(t2, 0);
     check(t2 == "short", "truncate under limit untouched");
+    // A multi-byte character straddling the cut is dropped, never split
+    check(tools::utf8_cut("ab\xc3\xa9cd", 0, 3) == 2 && tools::utf8_cut("ab\xc3\xa9cd", 0, 4) == 4, "utf8_cut avoids splitting a sequence");
+    check(tools::utf8_cut("abc", 0, 3) == 3 && tools::utf8_cut("abc", 0, 9) == 3 && tools::utf8_cut("\xc3\xa9", 0, 0) == 0, "utf8_cut edge cases");
+    var t3: u8[>..] = [];
+    tools::truncate(t3, 0);
+    // prefix of 2 bytes + 30000 bytes: make the 30000th byte the middle of a 2-byte char
+    t3.append("xx");
+    for i in 0..29999 { t3.push('a'); }
+    t3.append("\xc3\xa9"); t3.push('z');
+    tools::truncate(t3, 2);
+    check(t3.len == 2 + 29999 + 23 && t3[2 + 29999 - 1] == 'a' && ends_with(t3, "\n... (output truncated)"), "truncate cuts before a split character");
 
     // ---- glob_match ----
     check(tools::glob_match("*.rs", "a.rs"), "glob *.rs");
@@ -87,6 +103,12 @@ fn main() {
     };
     check(find(seen, "a.txt\n") >= 0 && find(seen, "sub/b.rs\n") >= 0 && find(seen, "sub/deep/c.rs\n") >= 0, "walk_files finds nested files");
     check(find(seen, ".git") < 0 && find(seen, "node_modules") < 0 && find(seen, "target") < 0, "walk_files skips .git/target/node_modules");
+    // A directory symlink to an ancestor must not make the walk loop forever.
+    sh(str("ln -s ", D, "/w ", D, "/w/sub/loop"));
+    var lnk: u8[>..] = []; var ln = 0;
+    tools::walk_files(str(D, "/w")) { full, rel => ln++; if (ln < 5000) { lnk.append(rel); lnk.push('\n'); } };
+    check(find(lnk, "sub/b.rs\n") >= 0 && find(lnk, "loop/") < 0 && ln < 100, "walk_files does not follow directory symlinks");
+    sh(str("rm ", D, "/w/sub/loop"));
     var nm: i64 = 0; tools::walk_files(str(D, "/missing")) { f, r => nm++; };
     check(nm == 0, "walk_files missing root");
 

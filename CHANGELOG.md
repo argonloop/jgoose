@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-20
+
+Security release: everyone on 0.3.1 should update.
+
+**After updating:** run `/hooks trust` again in each project that has its own hooks, and `/mcp trust` in each project that has its own MCP servers. `-p` runs that fetch pages or read files outside the project now need `--allow webfetch`, `--allow read` or `--yes`.
+
+### Security
+- MCP servers from a project's `.mcp.json` or `.jgoose/mcp.json` started without asking, so opening a cloned repo could run its commands. They now need `/mcp trust`, again after every change.
+- Your own hooks in `~/.jgoose/hooks.json` were skipped as untrusted. They always run now.
+- Hook trust compares the full file content instead of a 64-bit hash.
+- Approval questions show the whole command, and keys typed before a question opens no longer answer it.
+- `read`, `grep`, `glob` and `ls` ask before reaching outside the project, and `webfetch` asks per site. A redirect to another site is not followed. `grep` no longer follows file symlinks out of the project.
+- File tools can no longer write inside `.git`.
+- Shell commands can no longer open your terminal.
+
 ### Added
 - Offline test suite runner `scripts/test.sh`, unit tests for every module and an end-to-end CLI/TUI test against a fake provider.
 - GitHub Actions CI (Linux, macOS) and tag-triggered releases with SHA-256 checksums and build provenance attestations.
@@ -11,11 +26,22 @@ All notable changes to this project are documented here. The format follows [Kee
 - Speed benchmark against jcode, pi and Claude Code (`bench/`).
 - Post-quantum TLS: every HTTPS connection requires hybrid ML-KEM key exchange (X25519MLKEM768), with no classical fallback. `JGOOSE_PQ_TLS=require|prefer|off` and `jgoose --tls-info`. Plain `http://` is refused except to localhost.
 - TUI: drag to copy text, `/copy` for the last answer, pastel backgrounds per message kind, reasoning rows no longer make the transcript jump.
+- Sandbox for shell commands (macOS `sandbox-exec`, Linux `bwrap`), on by default with `--yes`: `--sandbox`, `/sandbox`.
+- `/branch` forks a session. `/try` runs several approaches in parallel worktrees and `/compare` shows and merges them.
+- Up to 64 subagent tasks per call, with a live dashboard.
+- Piped stdin, `jgoose watch`, `jgoose hook install pre-commit` and `jgoose ssh`.
+- Encrypted sessions with post-quantum keys (`jgoose keys`) and a hash-chained audit log (`jgoose audit verify`).
+- Local models through Ollama (`--provider local`), a spend cap (`--budget`) and a model router (`/router`).
 - `/orchestrate <task>`: split a task across parallel subagents, then integrate and verify the result.
 - TUI: mouse wheel and Shift+arrow scrolling, a scrolled view stays put while output streams, reasoning shown as a 3-sentence summary.
 - Community files: contributing guide, code of conduct, security policy, issue and PR templates.
 
 ### Fixed
+- Scrolling, arrow keys, Shift+Tab and pasting cancelled a running shell command and the turn. Only Esc and Ctrl+C do now.
+- Tool output containing the text `[cancelled by user]` ended the turn.
+- Turns stopped at 100 steps; jgoose now asks whether to continue.
+- An empty or cut-off model reply shows a message instead of ending the turn silently.
+- Edits keep CRLF line endings.
 - Pricing: dated Anthropic model ids (e.g. `claude-opus-4-1-20250805`) now resolve to OpenRouter prices and context windows.
 - MCP: tools whose sanitized names collide are skipped instead of breaking every request with duplicate tool names.
 - Web fetch: `<header>` was dropped as if it were `<head>`; tag names are matched exactly.
@@ -30,5 +56,6 @@ All notable changes to this project are documented here. The format follows [Kee
 
 First public release: full-screen chat, headless mode (`-p`, `--json`), file/shell/search tools, undo, hooks, MCP, subagents, Anthropic, OpenAI and OpenRouter providers. macOS universal and static Linux x86_64/arm64 binaries.
 
-[Unreleased]: https://github.com/argonloop/jgoose/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/argonloop/jgoose/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/argonloop/jgoose/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/argonloop/jgoose/releases/tag/v0.3.1

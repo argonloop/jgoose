@@ -14,7 +14,7 @@ It is one small native binary with a full-screen chat, file and shell tools, MCP
 
 ```
  ╭──────────────────────────────────────────────────────────────────────╮
- │    __     jgoose v0.3.1                                              │
+ │    __     jgoose v0.4.0                                              │
  │  >(o )___ model openrouter · deepseek/deepseek-v4.1-flash-1214       │
  │   ( ._> / cwd   ~/code/my-app                                        │
  │    `---'  session 20261220-072355-c347                               │
@@ -58,14 +58,14 @@ brew install argonloop/tap/jgoose
 Pin a version or pick the install directory:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/argonloop/jgoose/master/install.sh | JGOOSE_VERSION=0.3.1 JGOOSE_INSTALL_DIR=/usr/local/bin sh
+curl -fsSL https://raw.githubusercontent.com/argonloop/jgoose/master/install.sh | JGOOSE_VERSION=0.4.0 JGOOSE_INSTALL_DIR=/usr/local/bin sh
 ```
 
 From a checkout or a downloaded archive:
 
 ```sh
 ./install.sh                                   # uses dist/ built by scripts/release.sh
-./install.sh jgoose-0.3.1-linux-x86_64.tar.gz
+./install.sh jgoose-0.4.0-linux-x86_64.tar.gz
 ```
 
 The installer picks the right archive for your OS and CPU and checks it against `SHA256SUMS`. It installs to `~/.local/bin/jgoose`. Set `JGOOSE_INSTALL_DIR` to install somewhere else, `JGOOSE_REPO` to download from a different `owner/repo`, and `JGOOSE_VERSION` to pin a release.

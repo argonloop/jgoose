@@ -707,8 +707,10 @@ static void jc_close_from(int lo) {
 #ifdef SYS_close_range
     if (syscall(SYS_close_range, (unsigned)lo, ~0u, 0u) == 0) return;
 #endif
+    /* A file opened before the limit was lowered stays open above it, so the limit alone is not enough. */
     long max = sysconf(_SC_OPEN_MAX);
-    if (max < 0 || max > 1 << 20) max = 1 << 20;
+    if (max < 65536) max = 65536;
+    if (max > 1 << 20) max = 1 << 20;
     for (int i = lo; i < max; i++) close(i);
 }
 /* Starts `/bin/sh -c cmd` in its own session, so it outlives this process and its terminal.

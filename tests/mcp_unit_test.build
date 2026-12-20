@@ -1,0 +1,5 @@
+// Test build for MCP unit tests (tests/src is a symlink to ../src).
+c_headers = ["../native/shim.h"];
+c_sources = ["../native/anchor.c"];
+c_libs = ["curl"];
+output = "mcp_unit_test";

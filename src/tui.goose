@@ -30,7 +30,7 @@ fn user_msg(text: const u8[:]) -> jc::Msg {
 
 fn short_cwd(cfg: const jc::Config&, out: u8[>..]&) {
     var home: u8[>..] = []; ::env("HOME", home);
-    if home.len > 0 && starts_with(cfg.cwd[..], home[..]) { out.push('~'); out.append(cfg.cwd[home.len..]); } else { out.append(cfg.cwd); }
+    if home.len > 0 && starts_with(cfg.cwd[..], home[..]) && (cfg.cwd.len == home.len || cfg.cwd[home.len] == '/') { out.push('~'); out.append(cfg.cwd[home.len..]); } else { out.append(cfg.cwd); }
 }
 
 // Context estimate (~4 bytes per token) and footer state.
@@ -103,7 +103,7 @@ fn hist_push(s: const u8[:]) {
 fn hist_nav(dir: i64) {
     let n = hist_count();
     guard n > 0;
-    if hist_idx < 0 { guard dir < 0; draft.clear(); draft.append(tv::inp); hist_idx = n - 1; }
+    if hist_idx < 0 { guard dir < 0 else { return; } draft.clear(); draft.append(tv::inp); hist_idx = n - 1; }
     else if dir < 0 { hist_idx = max(hist_idx - 1, 0); }
     else { hist_idx++; if hist_idx >= n { hist_idx = -1; tv::set_input(draft); return; } }
     var e: u8[>..] = []; hist_get(hist_idx, e); tv::set_input(e);

@@ -1,0 +1,5 @@
+// Unit tests for tui_view, tui_files, tui_attach, tui (tests/src is a symlink to ../src).
+c_headers = ["../native/shim.h"];
+c_sources = ["../native/anchor.c"];
+c_libs = ["curl"];
+output = "tui_unit_test";

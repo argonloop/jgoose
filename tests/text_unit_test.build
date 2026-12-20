@@ -1,0 +1,5 @@
+// Unit tests for markdown, md_highlight, diff (tests/src is a symlink to ../src).
+c_headers = ["../native/shim.h"];
+c_sources = ["../native/anchor.c"];
+c_libs = ["curl"];
+output = "text_unit_test";

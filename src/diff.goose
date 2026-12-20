@@ -1,6 +1,7 @@
 // Line diffs for edit/write tool output. OWNER: rich-render lane. Keep signatures stable.
 namespace diff;
 import std;
+import src.markdown;
 
 struct Op { k: u8, a: i64, b: i64 }   // k: '=', '-', '+'; a/b: old/new line index before this op
 
@@ -86,20 +87,16 @@ fn unified(old: const u8[:], new: const u8[:], context: i64, out: u8[>..]&) {
     }
 }
 
-// Visible columns of one UTF-8 lead byte position: 1 per codepoint, 0 for continuation bytes.
+// Copies l cut to `width` display columns (tabs as 4, wide chars 2, never splits a character).
 fn trunc_line(l: const u8[:], width: i64, out: u8[>..]&) {
     var col = 0;
     var i = 0;
     while i < l.len {
-        let c = l[i];
-        if c == '\t' { if col + 4 > width { break; } out.append("    "); col += 4; i++; continue; }
-        if (c & 0xC0) != 0x80 {
-            if col + 1 > width { break; }
-            col++;
-        }
-        out.push(c); i++;
+        let n, w = md::char_at(l, i);
+        if col + w > width { break; }
+        if l[i] == '\t' { out.append("    "); } else { out.append(l[i..i + n]); }
+        col += w; i += n;
     }
-    // finish a cut multi-byte sequence never happens: we stop only at lead bytes
 }
 
 // Colorizes tool-output lines that look like a unified diff ('+' green, '-' red, '@@' cyan),

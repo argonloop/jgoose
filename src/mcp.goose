@@ -284,6 +284,10 @@ fn add_tools(si: i64, result: const u8[:]) {
         if hn && name.len > 0 && name.len <= 256 {
             var full: u8[>..] = []; full.append("mcp__"); mcprpc::sanitize(full, servers[si].name); full.append("__"); mcprpc::sanitize(full, name);
             if full.len > 64 { full.resize(64, 0); }
+            // Provider APIs reject duplicate tool names: keep the first tool whose sanitized/truncated name collides.
+            var dup = false;
+            for t0 in mtools { if t0.full == full { dup = true; } }
+            if !dup {
             var t = Tool { srv: si, full: [], tool: [] };
             t.full.append(full); t.tool.append(name);
             mtools.push(t);
@@ -292,6 +296,7 @@ fn add_tools(si: i64, result: const u8[:]) {
             schema_buf.append(",\"description\":");
             if draw.len > 0 && draw[0] == '"' { schema_buf.append(draw); } else { json::format_string(schema_buf, str("MCP tool ", name, " (server ", servers[si].name, ")")); }
             schema_buf.append(",\"input_schema\":"); schema_buf.append(sraw); schema_buf.push('}');
+            }
         }
     };
 }

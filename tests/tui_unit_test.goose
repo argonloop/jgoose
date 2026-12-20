@@ -1,0 +1,211 @@
+// Unit tests for src/tui_view.goose, src/tui_files.goose, src/tui_attach.goose and the pure helpers of src/tui.goose.
+import std;
+import os;
+import base64;
+import src.types;
+import src.sys;
+import src.markdown;
+import src.tui_view;
+import src.tui_files;
+import src.tui_attach;
+import src.tui;
+
+var fails = 0;
+fn check(ok: bool, what: const u8[:]) { if !ok { print("FAIL ", what); fails++; } else { print("ok   ", what); } }
+fn strip(s: const u8[:]) -> u8[>..] {
+    var out: u8[>..] = [];
+    var i = 0;
+    while i < s.len { if s[i] == 0x1b { i += md::esc_len(s, i); } else { out.push(s[i]); i++; } }
+    return out;
+}
+fn vline(i: i64, out: u8[>..]&) { let e = if i + 1 < tv::vo.len { tv::vo[i + 1] } else { tv::vl.len }; out.append(tv::vl[tv::vo[i]..e]); }
+fn all_lines() -> u8[>..] { var o: u8[>..] = []; for i in 0..tv::vo.len { vline(i, o); o.push('\n'); } return strip(o); }
+
+fn main() {
+    let T = "/tmp/jgoose-text-tui-test";
+    var o0: u8[>..] = []; sys::run(str("rm -rf ", T, " && mkdir -p ", T, "/src/sub ", T, "/node_modules ", T, "/.git"), "/tmp", 10000, o0);
+    var cfg = jc::Config { provider: [], model: [], api_key: [], base_url: [], max_tokens: 0, cwd: T, home: [], session_id: "s1", auto_approve: false, mode: jc::MODE_NORMAL, verbose: false };
+
+    // ---------- tv: text helpers ----------
+    check(tv::is_cont(0x80) && !tv::is_cont('a') && !tv::is_cont(0xE6), "is_cont");
+    check(tv::cols("a日") == 3 && tv::vcols("\x1b[1ma") == 1, "cols/vcols");
+    check(tv::cw_at("日", 0) == 2 && tv::cw_at("日", 1) == 0 && tv::cw_at("a", 0) == 1, "cw_at");
+    { var o: u8[>..] = []; tv::trunc(o, "ab日本", 3); check(o[..] == "ab", "trunc no split wide"); }
+    { var o: u8[>..] = []; tv::trunc(o, "\x1b[1mabc", 2); check(o[..] == "\x1b[1mab", "trunc keeps escapes"); }
+    { var o: u8[>..] = []; tv::sanitize("a\x1b[2Jb\x07\x7f\tc\n\x1fd", o); check(o[..] == "a[2Jb    c\n\x1fd", "sanitize C0/DEL/tab"); }
+    { var o: u8[>..] = []; tv::sanitize("\xc2\x9bx\xc2\xa0\xff\xe6\x97", o); check(o[..] == "x\xc2\xa0\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBD", "sanitize C1/invalid UTF-8"); }
+    { var o: u8[>..] = []; tv::sanitize("日本🦆", o); check(o[..] == "日本🦆", "sanitize keeps valid UTF-8"); }
+    { var o: u8[>..] = []; tv::spaces(o, 3); tv::spaces(o, -1); tv::rep(o, "ab", 2); check(o[..] == "   abab", "spaces/rep"); }
+    tv::set_header("H"); check(tv::hdr[..] == "H", "set_header");
+    tv::set_cmds("/help\tshow help\n/quit\tquit\n/model\tpick\n"); check(tv::cmds.len > 0, "set_cmds");
+
+    // ---------- tv: transcript ----------
+    tv::clear_transcript();
+    tv::add(tv::K_USER, "hi\x01there");
+    check(tv::tr[..] == "\x01\x01hithere" && tv::last_kind == tv::K_USER, "add strips 0x01");
+    tv::append(tv::K_TEXT, "a"); tv::append(tv::K_TEXT, "b");
+    check(tv::tr[..] == "\x01\x01hithere\x01\x02ab", "append merges same kind");
+    tv::add_raw(tv::K_BANNER, "\x1b[1mB");
+    check(ends_with(tv::tr, "\x01\x0a\x1b[1mB"), "add_raw keeps escapes");
+    tv::clear_transcript(); check(tv::tr.len == 0 && tv::last_kind == 0 && tv::scroll == 0, "clear_transcript");
+    tv::add(tv::K_RUN, "bash\x1fls"); tv::add(tv::K_RUN, "read\x1ff");
+    tv::finish_tool(true);
+    check(tv::tr[1] == tv::K_OK && find(tv::tr, "\x01\x04read") >= 0, "finish_tool marks oldest running");
+    tv::finish_tool(false); check(find(tv::tr, "\x01\x06read") >= 0, "finish_tool fail");
+    tv::finish_tool(true); check(find(tv::tr, "\x01\x05bash") >= 0, "finish_tool no running is no-op");
+    check(tv::is_tool(tv::K_RUN) && tv::is_tool(tv::K_PREV) && !tv::is_tool(tv::K_TEXT), "is_tool");
+
+    // ---------- tv: rendering ----------
+    tv::vl.clear(); tv::vo.clear();
+    tv::emit("p", "", "x"); check(tv::vo.len == 1 && tv::vl[..] == "px\x1b[0m", "emit");
+    tv::vl.clear(); tv::vo.clear();
+    tv::emit_shaded("p", "", "ab", 10); check(tv::cols(tv::vl) == 1 + 2 + 6, "emit_shaded pads to width");
+    tv::vl.clear(); tv::vo.clear();
+    tv::wrap_line("aaaa bbbb cccc dddd", 13, "> ", "  ", "", true, false);
+    check(all_lines()[..] == "> aaaa bbbb\n  cccc dddd\n", "wrap_line word wrap");
+    tv::vl.clear(); tv::vo.clear();
+    tv::wrap_line("", 20, "> ", "  ", "", true, false); check(tv::vo.len == 1, "wrap_line empty");
+    tv::vl.clear(); tv::vo.clear();
+    tv::model_label.clear(); tv::model_label.append("prov · m");
+    tv::render_banner("x\x02y", 30);
+    { let s = all_lines(); check(tv::vo.len == 3 && find(s, "xprov · my") >= 0 && find(s, "╭") >= 0 && find(s, "╯") >= 0, "render_banner substitutes model"); }
+    { var ok = true; for i in 0..tv::vo.len { var l: u8[>..] = []; vline(i, l); if tv::cols(l) != 1 + 28 { ok = false; } } check(ok, "render_banner rows aligned"); }
+    tv::vl.clear(); tv::vo.clear();
+    tv::render_seg(tv::K_OK, "bash\x1fls -la", 40); check(all_lines()[..] == "● bash(ls -la)\n", "render_seg tool row");
+    tv::vl.clear(); tv::vo.clear();
+    tv::render_seg(tv::K_PREV, "+a\n-b", 40); check(all_lines()[..] == "  ⎿ +a\n    -b\n", "render_seg preview");
+    tv::vl.clear(); tv::vo.clear();
+    tv::render_seg(tv::K_TEXT, "**hi**", 40); check(all_lines()[..] == "● hi\n", "render_seg markdown text");
+    tv::vl.clear(); tv::vo.clear();
+    tv::render_seg(tv::K_ERR, "bad\nworse", 40); check(all_lines()[..] == "! bad\n  worse\n", "render_seg error");
+    tv::clear_transcript();
+    tv::add(tv::K_INFO, "i1"); tv::add(tv::K_INFO, "i2"); tv::add(tv::K_RUN, "t\x1fs"); tv::add(tv::K_PREV, "x"); tv::add(tv::K_TEXT, "   ");
+    tv::layout(40);
+    check(all_lines()[..] == "  i1\n  i2\n\n○ t(s)\n  ⎿ x\n", "layout separators, skips empty text");
+    tv::append(tv::K_TEXT, "more"); tv::layout(40);
+    check(ends_with(all_lines(), "\n\n● more\n"), "layout incremental append");
+
+    // ---------- tv: composer ----------
+    tv::clear_input(); check(tv::inp.len == 0 && tv::cur == 0, "clear_input");
+    tv::insert('a'); tv::insert('c'); tv::cur = 1; tv::insert('b'); check(tv::inp[..] == "abc" && tv::cur == 2, "insert");
+    tv::splice(0, 1, "XY"); check(tv::inp[..] == "XYbc", "splice");
+    tv::set_input("héllo"); check(tv::cur == 6, "set_input cursor at end");
+    tv::insert_str("!"); check(tv::inp[..] == "héllo!" && tv::cur == 7, "insert_str");
+    check(tv::prev_char(3) == 1 && tv::next_char(1) == 3 && tv::prev_char(0) == 0 && tv::next_char(7) == 7, "prev/next_char utf8");
+    tv::del_range(1, 3); check(tv::inp[..] == "hllo!" && tv::cur == 5, "del_range shifts cursor");
+    tv::set_input("ab\ncdef\ng"); check(tv::multiline(), "multiline");
+    check(tv::line_start(5) == 3 && tv::line_end(5) == 7 && tv::line_start(0) == 0, "line_start/end");
+    tv::cur = 6; check(tv::move_vert(-1) && tv::cur == 2, "move_vert up clamps col");
+    check(!tv::move_vert(-1), "move_vert up at top");
+    tv::cur = 6; check(tv::move_vert(1) && tv::cur == 9, "move_vert down clamps col");
+    check(!tv::move_vert(1), "move_vert down at bottom");
+    tv::mode = 0; tv::cycle_mode(); tv::cycle_mode(); check(tv::mode == 2, "cycle_mode"); tv::cycle_mode(); check(tv::mode == 0, "cycle_mode wraps");
+    tv::set_input("ab cd");
+    check(tv::edit_key('x') && tv::inp[..] == "ab cdx", "edit_key char");
+    tv::edit_key(127); check(tv::inp[..] == "ab cd", "edit_key backspace");
+    tv::edit_key(tv::KEY_LEFT); tv::edit_key(tv::KEY_DEL); check(tv::inp[..] == "ab c", "edit_key left+del");
+    tv::edit_key(1); check(tv::cur == 0, "edit_key ctrl-a");
+    tv::edit_key(5); check(tv::cur == 4, "edit_key ctrl-e");
+    tv::edit_key(23); check(tv::inp[..] == "ab ", "edit_key ctrl-w");
+    tv::edit_key(10); check(tv::inp[..] == "ab \n", "edit_key ctrl-j newline");
+    tv::set_input("abc"); tv::cur = 1; tv::edit_key(11); check(tv::inp[..] == "a", "edit_key ctrl-k");
+    tv::set_input("abc"); tv::edit_key(21); check(tv::inp.len == 0, "edit_key ctrl-u");
+    check(!tv::edit_key(tv::KEY_UP), "edit_key unhandled");
+    tv::scroll = 0; tv::edit_key(tv::KEY_PGUP); check(tv::scroll >= 1, "edit_key pgup"); tv::edit_key(tv::KEY_PGDN); check(tv::scroll == 0, "edit_key pgdn");
+    // pastes
+    tv::pastes.clear(); tv::npastes = 0; tv::pastes.append("L1\nL2"); tv::pastes.push(0); tv::npastes = 1;
+    { var o: u8[>..] = []; tv::expand_pastes("x [Pasted text #1 +2 lines] y [Pasted text #2 +1 lines]", o);
+      check(o[..] == "x L1\nL2 y [Pasted text #2 +1 lines]", "expand_pastes"); }
+    // autocomplete
+    tv::files_root.clear();
+    tv::set_input("/m"); check(tv::popup_query(), "popup_query");
+    { var m: u8[>..] = []; check(tv::matches(m) == 1 && m[..] == "/model\tpick\n", "matches commands"); }
+    { var s: u8[>..] = []; check(tv::selected(s) && s[..] == "/model", "selected"); }
+    check(tv::accept_popup() && tv::inp[..] == "/model", "accept_popup command");
+    tv::set_input("/m x"); check(!tv::popup_query(), "popup_query off after space");
+    tv::set_input("see @fo"); check(tv::at_token() == 4 && tv::file_popup(), "at_token");
+    tv::set_input("see @fo bar"); tv::cur = 7; check(tv::at_token() == 4, "at_token mid text");
+    tv::cur = 9; check(tv::at_token() == -1, "at_token not in token");
+    tv::set_input("a@b"); check(tv::at_token() == -1, "at_token needs word start");
+    // pickers
+    check(tv::ci_contains("Hello", "LL") && !tv::ci_contains("ab", "abc") && tv::ci_contains("x", ""), "ci_contains");
+    tv::pk_items.clear(); tv::pk_items.append("alpha\nbeta\n\ngamma"); tv::pk_sep = '\n'; tv::pk_filter = true; tv::pk_q.clear(); tv::pk_q.append("A");
+    { var idx: i64[>..] = []; var of: i64[>..] = []; var en: i64[>..] = []; tv::pk_visible(idx, of, en);
+      check(idx.len == 3 && idx[0] == 0 && idx[1] == 1 && idx[2] == 3 && tv::pk_items[of[2]..en[2]] == "gamma", "pk_visible filter keeps indices"); }
+    check(tv::pk_height(40) == 4, "pk_height");
+    tv::pk_filter = false; check(tv::pk_height(4) == 2, "pk_height capped by h/2");
+    { var f: u8[>..] = []; tv::goto(f, 3, 7); check(f[..] == "\x1b[3;7H", "goto"); }
+    check(tv::kfmt(999)[..] == "999" && tv::kfmt(1234)[..] == "1.2k" && tv::kfmt(20000)[..] == "20.0k", "kfmt");
+    { var b: u8[>..] = []; tv::mode = 2; tv::mode_badge(b); check(find(b, "plan mode") >= 0, "mode_badge plan"); tv::mode = 0; }
+    check(tv::hint().len > 0, "hint");
+
+    // ---------- tf ----------
+    write_file(str(T, "/src/main_file.goose"), "x"); write_file(str(T, "/src/sub/util.goose"), "x");
+    write_file(str(T, "/README.md"), "x"); write_file(str(T, "/node_modules/junk.js"), "x"); write_file(str(T, "/.git/HEAD"), "x");
+    check(tf::skip_dir(".git") && tf::skip_dir("node_modules") && !tf::skip_dir("src"), "skip_dir");
+    check(tf::lc('A') == 'a' && tf::lc('1') == '1', "lc");
+    check(tf::score("src/main.go", "") == 1000 - 11 && tf::score("abc", "xyz") == -1 && tf::score("abc", "ac") > 0, "score basics");
+    check(tf::score("src/main.go", "main") > tf::score("src/m_a_i_n.go", "main"), "score prefers contiguous");
+    check(tf::score("README.md", "rm") > 0, "score case-insensitive");
+    tf::load(T);
+    check(count(tf::files) { c => c == '\n' } == 3 && find(tf::files, "junk") < 0 && find(tf::files, "HEAD") < 0, "load skips dirs");
+    check(starts_with(tf::files, "README.md\n"), "load shallow first");
+    { var o: u8[>..] = []; let n = tf::search("util", 5, o); check(n == 1 && o[..] == "src/sub/util.goose\n", "search one"); }
+    { var o: u8[>..] = []; let n = tf::search("", 2, o); check(n == 2 && starts_with(o, "README.md\n"), "search limit + shortest first"); }
+    { var o: u8[>..] = []; check(tf::search("zzz", 5, o) == 0 && o.len == 0, "search none"); }
+    tv::files_root.clear(); tv::files_root.append(T);
+    tv::set_input("@uti"); { var m: u8[>..] = []; check(tv::matches(m) == 1 && m[..] == "src/sub/util.goose\t\n", "matches files"); }
+    check(tv::accept_popup() && tv::inp[..] == "@src/sub/util.goose ", "accept_popup file");
+    tv::files_root.clear();
+
+    // ---------- att ----------
+    { var e: u8[>..] = []; att::lower_ext("a/B.PNG", e); check(e[..] == "png", "lower_ext"); }
+    { var e: u8[>..] = []; att::lower_ext("dir.x/file", e); check(e.len == 0, "lower_ext none"); }
+    check(att::media_type("x.JPG") == "image/jpeg" && att::media_type("y.webp") == "image/webp" && att::media_type("z.txt") == "", "media_type");
+    { var o: u8[>..] = []; att::resolve(cfg, "a.txt", o); check(o[..] == str(T, "/a.txt"), "resolve relative"); }
+    { var o: u8[>..] = []; att::resolve(cfg, "/abs", o); check(o[..] == "/abs", "resolve absolute"); }
+    write_file(str(T, "/pic.png"), "PNGDATA");
+    { var bs: jc::Block[>..] = []; var why: u8[>..] = [];
+      check(att::image_block(str(T, "/pic.png"), bs, why) && bs.len == 1, "image_block ok");
+      var b64: u8[>..] = []; base64::encode(b64, "PNGDATA");
+      for b in bs { check(b.kind == jc::IMAGE && b.name == "image/png" && b.text == b64[..], "image_block fields"); } }
+    { var bs: jc::Block[>..] = []; var why: u8[>..] = []; check(!att::image_block(str(T, "/README.md"), bs, why) && find(why, "not an image") >= 0, "image_block non-image"); }
+    { var bs: jc::Block[>..] = []; var why: u8[>..] = []; check(!att::image_block(str(T, "/nope.png"), bs, why) && find(why, "cannot read") >= 0, "image_block missing"); }
+    check(att::add_clip(str(T, "/pic.png"))[..] == "[Image #1]", "add_clip tag");
+    write_file(str(T, "/notes.txt"), "NOTE BODY");
+    { var notes: u8[>..] = [];
+      let m = att::build(cfg, "read @notes.txt, @pic.png and [Image #1] @notes.txt @missing [Image #9]", notes);
+      var nt = 0; var ni = 0; var txt: u8[>..] = [];
+      for b in m.blocks { if b.kind == jc::TEXT { nt++; txt.append(b.text); } else if b.kind == jc::IMAGE { ni++; } }
+      check(m.role == jc::USER && nt == 1 && ni == 2 && notes.len == 0, "build blocks");
+      check(starts_with(txt, "read @notes.txt") && find(txt, "<file path=\"notes.txt\">\nNOTE BODY\n</file>") >= 0, "build file block");
+      var c = 0; var at = 0; while true { let k = find(txt[at..], "<file path="); if k < 0 { break; } c++; at += k + 1; }
+      check(c == 1, "build dedups repeated mention"); }
+    { var notes: u8[>..] = []; write_file(str(T, "/fake.gif"), ""); let _m = att::build(cfg, "x @README.md", notes); check(notes.len == 0, "build no notes"); }
+
+    // ---------- tui helpers ----------
+    { let m = tui::user_msg("hey"); var ok = m.role == jc::USER; var n = 0; for b in m.blocks { n++; if b.kind != jc::TEXT || b.text != "hey" { ok = false; } } check(ok && n == 1, "user_msg"); }
+    var home: u8[>..] = []; ::env("HOME", home);
+    { var c2 = cfg; c2.cwd.clear(); c2.cwd.append(home); c2.cwd.append("/proj");
+      var o: u8[>..] = []; tui::short_cwd(c2, o); check(o[..] == "~/proj", "short_cwd under home"); }
+    { var c2 = cfg; c2.cwd.clear(); c2.cwd.append(home); c2.cwd.append("x/proj");
+      var o: u8[>..] = []; tui::short_cwd(c2, o); check(o[..] == str(home, "x/proj"), "short_cwd sibling of home not abbreviated"); }
+    { var o: u8[>..] = []; tui::short_cwd(cfg, o); check(o[..] == T, "short_cwd outside home"); }
+    tv::clear_transcript(); tui::banner(cfg);
+    check(tv::last_kind == tv::K_BANNER && find(tv::tr, "session s1") >= 0 && find(tv::tr, "\x02") >= 0, "banner");
+    // history
+    tui::hist.clear(); tui::hist_path.clear(); tui::hist_path.append(str(T, "/history")); tui::hist_idx = -1;
+    tv::note.clear(); tui::hist_search(); check(tv::note[..] == "no history yet", "hist_search empty");
+    tui::hist_push("one"); tui::hist_push("two"); tui::hist_push("two");
+    check(tui::hist_count() == 2, "hist_push dedups consecutive");
+    { var d: u8[>..] = []; read_file(str(T, "/history"), d); check(d[..] == "one\x00two\x00", "hist_push persists"); }
+    { var e: u8[>..] = []; tui::hist_get(0, e); var e2: u8[>..] = []; tui::hist_get(5, e2); check(e[..] == "one" && e2.len == 0, "hist_get"); }
+    tv::set_input("draft");
+    tui::hist_nav(1); check(tv::inp[..] == "draft", "hist_nav newer from draft no-op");
+    tui::hist_nav(-1); check(tv::inp[..] == "two", "hist_nav older");
+    tui::hist_nav(-1); tui::hist_nav(-1); check(tv::inp[..] == "one", "hist_nav clamps oldest");
+    tui::hist_nav(1); tui::hist_nav(1); check(tv::inp[..] == "draft" && tui::hist_idx == -1, "hist_nav back to draft");
+
+    var o9: u8[>..] = []; sys::run(str("rm -rf ", T), "/tmp", 10000, o9);
+    if fails == 0 { print("ALL PASS"); } else { print(fails, " FAILED"); exit(1); }
+}

@@ -1,0 +1,100 @@
+// Unit tests for src/mcp.goose without running servers: config parsing, tool registry, result parsing.
+// Run from repo root: ./tests/mcp_unit_test
+import std;
+import os;
+import json;
+import src.types;
+import src.sys;
+import src.mcp;
+
+var fails = 0;
+fn check(ok: bool, what: const u8[:], got: const u8[:]) {
+    if ok { print("ok   ", what); } else { print("FAIL ", what, ": ", got); fails++; }
+}
+
+fn main() {
+    var st0: u8[>..] = []; mcp::status(st0);
+    check(st0 == "no MCP servers configured", "status with no servers", st0);
+    check(mcp::owns("mcp__a__b") && !mcp::owns("bash") && !mcp::owns("mcp_x"), "owns", "");
+
+    let dir = "/tmp/jgoose-mcp-unit-test";
+    var o: u8[>..] = []; sys::run(str("rm -rf ", dir, " && mkdir -p ", dir), "", 5000, o);
+    let conf = """
+        {"mcpServers":{
+        "off":{"command":"x","disabled":true},
+        "web":{"url":"http://h/mcp","headers":{"A":"1","B":"two"}},
+        "loc":{"command":"my server","args":["--x","it's"],"env":{"K.Y":"v w"}},
+        "none":{},
+        "loc2":{"command":"first"}
+    }}
+    """;
+    ::write_file(str(dir, "/a.json"), conf);
+    ::write_file(str(dir, "/b.json"), """{"mcpServers":{"loc2":{"command":"second"}}}""");
+    ::write_file(str(dir, "/bad.json"), "{not json");
+    mcp::load_file(str(dir, "/missing.json"));
+    check(mcp::servers.len == 0, "missing file adds nothing", "");
+    mcp::load_file(str(dir, "/a.json"));
+    mcp::load_file(str(dir, "/b.json"));
+    mcp::load_file(str(dir, "/bad.json"));
+    check(mcp::servers.len == 4, "disabled server skipped, others added", str(mcp::servers.len));
+    var names: u8[>..] = [];
+    for s in mcp::servers { names.append(s.name); names.push(' '); }
+    check(names == "web loc none loc2 ", "server order", names);
+    check(mcp::servers[0].http && mcp::servers[0].url == "http://h/mcp" && mcp::servers[0].headers == "A: 1\nB: two\n", "http server url + headers", mcp::servers[0].headers);
+    check(mcp::servers[1].cmd == "K_Y='v w' exec 'my server' '--x' 'it'\\''s'", "stdio command line quoted, env key sanitized", mcp::servers[1].cmd);
+    check(mcp::servers[2].err == "neither 'command' nor 'url' set", "server with neither command nor url", mcp::servers[2].err);
+    check(mcp::servers[3].cmd == "exec 'second'", "later config overrides same name", mcp::servers[3].cmd);
+
+    // tool registry: names, default schema, description fallback, collisions
+    mcp::servers[1].ok = true;
+    mcp::add_tools(1, """
+        {"tools":[
+        {"name":"echo","description":"Echo","inputSchema":{"type":"object"}},
+        {"name":"no.desc"},
+        {"name":"no_desc"},
+        {"name":""},
+        {"description":"nameless"}
+    ]}
+    """);
+    check(mcp::mtools.len == 2, "dup sanitized name and nameless tools skipped", str(mcp::mtools.len));
+    check(mcp::mtools[0].full == "mcp__loc__echo" && mcp::mtools[0].tool == "echo", "full tool name", mcp::mtools[0].full);
+    check(mcp::mtools[1].full == "mcp__loc__no_desc" && mcp::mtools[1].tool == "no.desc", "sanitized name keeps original tool", mcp::mtools[1].tool);
+    var sch: u8[>..] = []; mcp::schema_json(sch);
+    check(sch == ",{\"name\":\"mcp__loc__echo\",\"description\":\"Echo\",\"input_schema\":{\"type\":\"object\"}},{\"name\":\"mcp__loc__no_desc\",\"description\":\"MCP tool no.desc (server loc)\",\"input_schema\":{\"type\":\"object\",\"properties\":{}}}", "schema entries", sch);
+    var lt: u8[>..] = []; lt.append("{\"tools\":[{\"name\":\""); for i in 0 .. 70 { lt.push('x'); } lt.append("\"},{\"name\":\""); for i in 0 .. 71 { lt.push('x'); } lt.append("\"}]}");
+    mcp::add_tools(1, lt);
+    check(mcp::mtools.len == 3 && mcp::mtools[2].full.len == 64, "long names truncated to 64, truncation collision skipped", str(mcp::mtools.len));
+    check(mcp::servers[1].ntools == 3, "ntools counts registered tools", str(mcp::servers[1].ntools));
+    var schema_all: u8[>..] = []; mcp::schema_json(schema_all);
+    var arr: u8[>..] = []; arr.push('['); arr.append(schema_all[1..]); arr.push(']');
+    var r = json::reader(arr); var n = 0;
+    json::each_element(r) { json::skip(r); n++; };
+    check(json::finish(r) && n == 3, "schema stays valid JSON", schema_all);
+
+    var st: u8[>..] = []; mcp::status(st);
+    check(find(st, "loc (stdio): connected, 3 tools\n  mcp__loc__echo\n  mcp__loc__no_desc") >= 0 && find(st, "none (stdio): failed: neither") >= 0 && find(st, "web (http): failed: ") >= 0, "status lines", st);
+
+    // result parsing
+    var out: u8[>..] = []; var err: u8[>..] = [];
+    check(mcp::result_of("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"a\":1}}", out, err) && out == "{\"a\":1}", "result_of result", out);
+    out.clear(); err.clear();
+    check(!mcp::result_of("{\"id\":1,\"error\":{\"code\":-1,\"message\":\"nope\"}}", out, err) && err == "nope", "result_of error message", err);
+    out.clear(); err.clear();
+    check(!mcp::result_of("{\"id\":1,\"error\":\"plain\"}", out, err) && err == "\"plain\"", "result_of non-object error", err);
+    out.clear(); err.clear();
+    check(!mcp::result_of("{\"id\":1}", out, err) && starts_with(err, "malformed response"), "result_of malformed", err);
+
+    // exec on unknown / disconnected tools
+    var cfg = jc::Config { provider: [], model: [], api_key: [], base_url: [], max_tokens: 0, cwd: [], home: [], session_id: [], auto_approve: true, mode: 0, verbose: false };
+    var eo: u8[>..] = [];
+    check(!mcp::exec(cfg, "mcp__zz__q", "{}", eo) && eo == "unknown MCP tool: mcp__zz__q", "exec unknown tool", eo);
+    mcp::servers[1].ok = false; set_err(1, "gone");
+    eo.clear();
+    check(!mcp::exec(cfg, "mcp__loc__echo", "{}", eo) && eo == "MCP server 'loc' is not connected: gone", "exec on disconnected server", eo);
+    mcp::stop();
+    check(!mcp::servers[1].ok, "stop marks servers down", "");
+
+    if fails == 0 { print("ALL PASS"); } else { print(fails, " FAILED"); exit(1); }
+}
+
+fn set_err(si: i64, e: const u8[:]) { mcp::servers[si].err.clear(); mcp::servers[si].err.append(e); }

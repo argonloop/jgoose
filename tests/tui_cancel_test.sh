@@ -59,6 +59,13 @@ typeahead_case() {
     for _ in $(seq 100); do [ -e "$work/ahead/proj/started" ] && break; sleep 0.1; done
     sleep 0.3; tmux -L "$sock" send-keys -t ahead -l "next question"
     wait_for ahead "bash said: fin42" 8 && cap ahead | grep -qF "next question"; report ahead $? "text typed while a command runs stays in the composer"; }
+# Esc while a long session is being summarized stops the turn as well.
+compact_case() {
+    mkdir -p "$work/comp/home"; echo "{\"fetched_at\":$(date +%s),\"models\":[[\"openai/fake-model\",100,0,0]]}" > "$work/comp/home/models_cache.json"
+    open_win comp --yes
+    say comp "hello DELAY1"; wait_for comp "pong: hello" 6; sleep 0.5
+    say comp "second question"; wait_for comp "compacting" 4; sleep 0.3; hex comp 1b; sleep 2
+    cap comp | grep -q "compacting" && cap comp | grep -q "cancelled" && ! cap comp | grep -q "pong: second"; report comp $? "Esc while summarizing stops the turn"; }
 # Keys typed just before the permission box opens must not answer it.
 prompt_case() { local s=$1 keys=$2 label=$3
     open_win "$s" ""
@@ -79,6 +86,7 @@ prompt_case() { local s=$1 keys=$2 label=$3
     cancels  ctrlc  "Ctrl+C cancels"                     03 &
     cancels  mixed  "Esc after a wheel event cancels"    1b 5b 3c 36 34 3b 31 30 3b 31 30 4d 1b &
     marker_case &
+    compact_case &
     typeahead_case &
     tty_case &
     prompt_case yes1 "1" "typed '1' does not approve a command before the box is shown" &

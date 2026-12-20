@@ -131,11 +131,12 @@ fn turn(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, msg: const 
     update_status(cfg, history, usage);
     tv::tok_in = tv::ctx_tokens; tv::tok_out = usage.output_tokens; tv::stream_bytes = 0; tv::turn_t0 = ::clock();
     tv::live = usage;
+    tlane::turn_start();
     tv::busy = true; tv::scroll = 0; tv::draw();
-    agent::run_turn(cfg, history, tv::live);
+    let finished = agent::run_turn(cfg, history, tv::live);
     usage = tv::live;
     tv::busy = false;
-    tlane::turn_end(::clock());
+    tlane::turn_end((::clock() - tv::turn_t0) as i64, !finished);
     tv::lc_dirty = true;   // segments rendered as "live" (streaming reasoning) get their final form
     cfg.mode = tv::mode;   // Shift+Tab pressed during the turn
     if keep { session::save(cfg, history); return; }
@@ -196,7 +197,6 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
     if mn.len > 0 { ui::info(mn); }
     var armed = false;   // Ctrl+C pressed once on an empty composer
     var last_size = 0;
-    var last_mood = tlane::M_NONE;
     loop {
         update_status(cfg, history, usage);
         tv::draw();
@@ -206,10 +206,6 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
             k = tv::read_key(200);
             let sz = sys::term_size();
             if sz != last_size { last_size = sz; tv::full_clear = true; tv::draw(); }
-            else {   // the idle goose animates (honk/cheer fading, then asleep)
-                let md = tlane::mood(::clock(), false, 0);
-                if md != last_mood || md != tlane::M_NONE { last_mood = md; tv::draw(); }
-            }
         }
         if k == tv::KEY_EOF { break; }
         if k != 3 { armed = false; tv::note.clear(); }

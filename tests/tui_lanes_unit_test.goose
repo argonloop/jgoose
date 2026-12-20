@@ -1,4 +1,4 @@
-// Unit tests for src/tui_lanes.goose: subagent dashboard rows and the goose mood state machine.
+// Unit tests for src/tui_lanes.goose: subagent dashboard rows, the loader and the current step.
 import std;
 import os;
 import src.markdown;
@@ -14,6 +14,21 @@ fn strip(s: const u8[:]) -> u8[>..] {
 }
 fn nlines(s: const u8[:]) -> i64 { return count(s) { c => c == '\n' }; }
 fn maxw(s: const u8[:]) -> i64 { var w = 0; each_split(s, '\n') { w = max(w, md::vis_width(it)); }; return w; }
+
+// The loader at a place of the lap as 12 lines of 10 dots, read back from its braille.
+fn picture(pos: i64) -> u8[>..] {
+    var out: u8[>..] = [];
+    let DOT = [0x01, 0x08, 0x02, 0x10, 0x04, 0x20, 0x40, 0x80];
+    for r in 0..tlane::LOAD_H {
+        var o: u8[>..] = []; tlane::loader_row(pos, r, "", "", o);
+        let row = strip(o);
+        var bits: i64[>..] = []; var i = 0;
+        while i < row.len { if row[i] == ' ' { bits.push(0); i++; } else { bits.push((row[i + 1] as i64 - 0xA0) * 64 + row[i + 2] as i64 - 0x80); i += 3; } }
+        for y in 0..4 { for b in bits { for x in 0..2 { out.push(if (b & DOT[y * 2 + x]) != 0 { 'X' } else { '.' }); } } }
+    }
+    return out;
+}
+fn progress(todo: const u8[:]) -> u8[>..] { var o: u8[>..] = []; tlane::progress(todo, o); return o; }
 
 fn main() {
     // ---- dashboard ----
@@ -67,46 +82,42 @@ fn main() {
         check(r == 1 && k == 2 && e == 1 && w == 1, "counts by state");
     }
 
-    // ---- goose moods ----
-    check(tlane::mood(1.0, false, 0) == tlane::M_NONE, "mood idle before any turn");
-    check(tlane::mood(1.0, true, 0) == tlane::M_SWIM, "mood busy swims");
-    check(tlane::mood(1.0, true, 1) == tlane::M_SWIM, "mood one lane swims");
-    check(tlane::mood(1.0, true, 3) == tlane::M_FLY, "mood several lanes fly");
+    // ---- loader ----
+    check(picture(0) == "..........XXXXXXXX..XXXXXXXX..........................XX........XX......................................................", str("bar along the top:\n", picture(0)));
+    check(picture(27) == "..........XXX.......XXX.......XX........XX........XX..XX....XX..XX....XX................................................", str("bar bent round the top left corner:\n", picture(27)));
+    {
+        var sizes = true; var moves = true; var square = true;
+        for p in 0..tlane::LAP {
+            let pic = picture(p);
+            if pic.len != 120 || pic[..] == picture((p + 1) % tlane::LAP)[..] { moves = false; }
+            if pic[54] != 'X' || pic[55] != 'X' || pic[64] != 'X' || pic[65] != 'X' { square = false; }
+            for r in 0..tlane::LOAD_H { var o: u8[>..] = []; tlane::loader_row(p, r, "", "", o); if md::vis_width(strip(o)) != 5 { sizes = false; } }
+        }
+        check(sizes, "loader rows are always 5 columns");
+        check(moves, "loader moves at every place of the lap");
+        check(square, "the square in the middle stays");
+    }
+    check(tlane::loader_pos(0.0) == 0 && tlane::loader_pos(1.0) == 16 && tlane::loader_pos(2.0) == 0, "one lap takes 2 seconds");
+
+    // ---- current step ----
     check(tlane::is_test_cmd("cd x && scripts/test.sh tui") && tlane::is_test_cmd("pytest -q") && tlane::is_test_cmd("cargo test --lib")
           && tlane::is_test_cmd("go test ./...") && tlane::is_test_cmd("npm test") && !tlane::is_test_cmd("ls -la") && !tlane::is_test_cmd("cargo build"),
           "is_test_cmd");
-    // passing test run: cheer for ~2s, then back to swimming
-    tlane::tool_start("bash", "scripts/test.sh");
-    tlane::tool_end("bash", "ALL PASS", false, 10.0);
-    check(tlane::mood(10.5, true, 0) == tlane::M_CHEER, "cheer after passing tests");
-    check(tlane::mood(11.9, false, 0) == tlane::M_CHEER, "cheer shows when idle too");
-    check(tlane::mood(12.1, true, 0) == tlane::M_SWIM, "cheer ends after 2s");
-    // non-test bash success: no cheer
-    tlane::tool_start("bash", "ls");
-    tlane::tool_end("bash", "a b", false, 20.0);
-    check(tlane::mood(20.5, true, 0) == tlane::M_SWIM, "plain bash: no event");
-    // failing test run (non-zero exit reported in output): honk, not cheer
-    tlane::tool_start("bash", "pytest");
-    tlane::tool_end("bash", "1 failed\n[exit code 1]", false, 30.0);
-    check(tlane::mood(30.5, true, 0) == tlane::M_HONK, "honk after failing test run");
-    check(tlane::mood(32.5, true, 0) == tlane::M_SWIM, "honk ends after 2s");
-    // any failed tool honks
-    tlane::tool_start("read", "");
-    tlane::tool_end("read", "no such file", true, 40.0);
-    check(tlane::mood(41.0, true, 4) == tlane::M_HONK, "honk beats flying");
-    check(tlane::mood(42.5, true, 4) == tlane::M_FLY, "fly after honk");
-    // idle a minute after a turn: sleep
-    tlane::turn_end(100.0);
-    check(tlane::mood(130.0, false, 0) == tlane::M_NONE, "awake after 30s idle");
-    check(tlane::mood(160.5, false, 0) == tlane::M_SLEEP, "asleep after 60s idle");
-    check(tlane::mood(160.5, true, 0) == tlane::M_SWIM, "a new turn wakes the goose");
-
-    // ---- frames ----
-    { var o: u8[>..] = []; tlane::frame(tlane::M_HONK, 0.0, o); check(find(strip(o), "_(O>!") >= 0 && find(o, "HONK") >= 0, "honk frame"); }
-    { var o: u8[>..] = []; tlane::frame(tlane::M_SLEEP, 0.0, o); check(starts_with(strip(o), "_(-> z"), "sleep frame"); }
-    { var o: u8[>..] = []; tlane::frame(tlane::M_CHEER, 0.0, o); check(find(o, "tests pass") >= 0, "cheer frame"); }
-    { var o: u8[>..] = []; tlane::frame(tlane::M_FLY, 0.0, o); check(count(strip(o)) { c => c == 'v' } == 4, "fly frame: four geese"); }
-    { var o: u8[>..] = []; tlane::frame(tlane::M_NONE, 0.0, o); check(o.len == 0, "none frame empty"); }
+    tlane::turn_start();
+    check(tlane::verb.len == 0 && tlane::done.len == 0 && !tlane::has_event(0.0), "a turn starts clean");
+    tlane::tool_start("bash", "npm test"); check(tlane::verb == "Running" && tlane::what == "npm test", "bash step");
+    tlane::tool_end("bash", "ok", false, 10.0);
+    check(tlane::has_event(11.0) && tlane::event_ok && tlane::event == "npm test passed" && tlane::verb.len == 0, "a passing test run is mentioned");
+    check(!tlane::has_event(13.5), "and forgotten after 3 seconds");
+    tlane::tool_start("bash", "ls"); tlane::tool_end("bash", "a b", false, 20.0); check(!tlane::has_event(20.5), "other commands are not mentioned");
+    tlane::tool_start("bash", "pytest"); tlane::tool_end("bash", "1 failed\n[exit code 1]", false, 30.0);
+    check(tlane::has_event(30.5) && !tlane::event_ok && tlane::event == "pytest failed", "a failing command is mentioned");
+    tlane::tool_start("read", "a.py"); check(tlane::verb == "Reading" && tlane::what == "a.py", "read step");
+    tlane::tool_end("read", "no such file", true, 40.0); check(tlane::event == "read failed", "a failing tool is mentioned");
+    tlane::tool_start("mcp_files_list", "x"); check(tlane::verb == "Using" && tlane::what == "mcp_files_list", "unknown tools show their name");
+    tlane::turn_end(48, false); check(tlane::done == "Done in 48s" && tlane::event_ok, "done line");
+    tlane::turn_end(125, true); check(tlane::done == "Stopped after 2m 5s" && !tlane::event_ok, "stopped line");
+    check(progress("[x] a\n[~] bb\n[ ] c\n") == "[2/3] " && progress("[x] a\n") == "" && progress("") == "", "todo progress");
 
     if fails == 0 { print("ALL PASS"); } else { print(fails, " FAILED"); exit(1); }
 }

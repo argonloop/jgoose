@@ -4,7 +4,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+- The status line shows the real step ("[2/5] Running npm test") beside a small dotted loader in pastel colors, and "Done in 48s" when a turn ends. The swimming goose, its moods and the joke words are gone. Small windows get a one-line version.
+
 ### Fixed
+- The status line and its clock stood still while a shell command ran.
 - A reply cut off at the output token limit ended the turn, often with no answer at all, and `-p` runs reported success. jgoose now raises the limit and retries, continues half-written answers, and never runs a half-written tool call.
 
 ## [0.4.0] - 2026-12-20

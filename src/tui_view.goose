@@ -27,8 +27,6 @@ let KEY_MOUSE:     i32 = 1017;   // a click/drag report: see mouse_btn, mouse_x,
 
 let RESET = "\x1b[0m";
 let PLACEHOLDER = "Ask jgoose anything · / commands · @ files · ! shell · # memory";
-let VERBS = ["Thinking", "Honking", "Waddling", "Preening", "Pondering", "Flapping", "Foraging", "Migrating",
-             "Gliding", "Paddling", "Noodling", "Hatching"];
 
 var active:     bool = false;
 var busy:       bool = false;
@@ -709,30 +707,42 @@ fn draw_picker(f: u8[>..]&, h: i64, w: i64) -> i64 {
     return top_row;
 }
 
-// Busy indicator: a little goose swimming right across a strip of water, bobbing as it goes,
-// with a wake behind it. It leaves on the right and comes back in on the left.
-let POND_W: i64 = 14;
-fn pond(t: f64, out: u8[>..]&) {
-    let gx = ((t * 4.0) as i64) % (POND_W + 4) - 4;      // goose's left edge, 1 column per 0.25s
-    let bob = ((t * 2.5) as i64) % 2 == 0;
-    let flow = (t * 3.0) as i64;                          // water drifts the other way
-    var x: i64 = 0;
-    while x < POND_W {
-        let k = x - gx;
-        if k >= 0 && k < 4 {
-            // sprite "_(o>" : green body, head and eye, orange beak
-            if k == 0 { out.append(if bob { "\x1b[38;5;77m_" } else { "\x1b[38;5;77m‿" }); }
-            else if k == 1 { out.append("\x1b[38;5;77m("); }
-            else if k == 2 { out.append("\x1b[38;5;77mo"); }
-            else { out.append("\x1b[38;5;214m>"); }
-        } else if k == -1 || k == -2 {
-            out.append("\x1b[38;5;117m≈");                 // wake
-        } else {
-            out.append(if (x + flow) % 4 == 0 { "\x1b[38;5;31m~" } else { "\x1b[38;5;24m·" });
-        }
-        x++;
+fn blue(out: u8[>..]&) { tc(out, true, 169, 199, 247, 153); }
+fn gold(out: u8[>..]&) { tc(out, true, 245, 207, 159, 223); }
+fn green(out: u8[>..]&) { tc(out, true, 181, 227, 192, 151); }
+fn rose(out: u8[>..]&) { tc(out, true, 246, 179, 189, 217); }
+
+// The running turn in n rows from row: the loader with the step, the numbers and the last result beside it,
+// or all of it behind a one-column spinner when n is 1.
+fn draw_step(f: u8[>..]&, row: i64, n: i64, w: i64) {
+    let t = ::clock();
+    var step: u8[>..] = [];
+    blue(step); step.append("\x1b[1m"); tlane::progress(todo, step);
+    step.append(if tlane::verb.len > 0 { tlane::verb[..] } else if tlane::answering { "Answering" } else { "Thinking" }); step.append(RESET);
+    if tlane::what.len > 0 { step.append(" "); sanitize(tlane::what, step); }
+    let nums = str((t - turn_t0) as i64, "s · ↑ ", kfmt(if live.last_input_tokens > 0 { live.last_input_tokens } else { tok_in }),
+                   " ↓ ", kfmt(max(live.output_tokens - tok_out, stream_bytes / 4)), " tokens");
+    var last: u8[>..] = [];
+    if tlane::has_event(t) {
+        if tlane::event_ok { green(last); last.append("✓ "); } else { rose(last); last.append("✗ "); }
+        sanitize(tlane::event, last); last.append(RESET);
+    } else { last.append("\x1b[2mesc to stop\x1b[0m"); }
+    var g: u8[>..] = []; gold(g);
+    if n == 1 {
+        let tail = str("\x1b[2m · ", nums, " · esc to stop\x1b[0m");
+        goto(f, row, 1); f.append("  "); f.append(g); f.append(tlane::SPIN[((t * 10.0) as i64) % tlane::SPIN.len]); f.append("\x1b[0m ");
+        trunc(f, step, max(w - 5 - vcols(tail), 10)); f.append(RESET); trunc(f, tail, max(w - 5 - vcols(step), 0)); f.append(RESET);
+        return;
     }
-    out.append("\x1b[0m");
+    var b: u8[>..] = []; blue(b);
+    let pos = tlane::loader_pos(t - turn_t0);
+    for r in 0..n {
+        goto(f, row + r, 1); f.append("  ");
+        tlane::loader_row(pos, r, g, b, f);
+        f.append("  ");
+        if r == 0 { trunc(f, step, w - 10); } else if r == 1 { f.append("\x1b[2m"); trunc(f, nums, w - 10); } else { trunc(f, last, w - 10); }
+        f.append(RESET); f.append("\x1b[K");
+    }
 }
 
 // ---------- mouse: wheel scrolling and drag-to-copy ----------
@@ -865,7 +875,9 @@ fn draw() {
     let ndash = if lanes.len > 0 { min(tlane::dash(lanes, w, ::clock(), dl), max(h - 12, 0)) } else { 0 };
     let strip_top = box_top - ntodo;
     let dash_top = strip_top - ndash;
-    let status_row = dash_top - 1;
+    // while a turn runs the loader takes three rows, or one in a small window
+    let nstatus = if busy && !pk_on && h >= 20 { tlane::LOAD_H } else { 1 };
+    let status_row = dash_top - nstatus;
     let t_rows = max(status_row - 1, 1);   // transcript rows 1..status_row-1
 
     // transcript
@@ -890,19 +902,15 @@ fn draw() {
     // status / spinner line
     goto(f, status_row, 1);
     if busy && pk_on {
-        f.append("\x1b[33m? \x1b[0;2mwaiting for your answer\x1b[0m");
+        tc(f, true, 245, 221, 164, 223); f.append("  ? Waiting for your answer\x1b[0m");
     } else if busy {
-        let t = ::clock();
-        let secs = (t - turn_t0) as i64;
-        let verb = VERBS[((turn_t0 * 7.0) as i64 + secs / 4) % VERBS.len];
-        let lr, _lo, _le, _lw = tlane::counts(lanes);
-        let md0 = tlane::mood(t, true, lr);
-        var swim: u8[>..] = [];
-        if md0 == tlane::M_SWIM { pond(t, swim); } else { tlane::frame(md0, t, swim); }
-        f.append(str(swim, " \x1b[38;5;214m", verb, "…\x1b[0;2m (", secs, "s · ↑ ",
-            kfmt(if live.last_input_tokens > 0 { live.last_input_tokens } else { tok_in }), " ↓ ", kfmt(max(live.output_tokens - tok_out, stream_bytes / 4)), " tokens · esc to interrupt)\x1b[0m"));
+        draw_step(f, status_row, nstatus, w);
     } else if scroll > 0 {
         f.append(str("\x1b[2m  ↑ scrolled ", scroll, " lines · PgDn/wheel down, or End on an empty prompt, to return\x1b[0m"));
+    } else if tlane::done.len > 0 {
+        f.append("  ");
+        if tlane::event_ok { green(f); f.append("✓ "); } else { f.append("\x1b[2m■ "); }
+        f.append(tlane::done); f.append(RESET);
     }
     f.append("\x1b[K");
 
@@ -973,10 +981,6 @@ fn draw() {
     goto(f, h, 1);
     var ft: u8[>..] = [];
     ft.append("  ");
-    if !busy {   // idle goose: a short honk/cheer after the turn, then asleep after a minute
-        let im = tlane::mood(::clock(), false, 0);
-        if im != tlane::M_NONE { tlane::frame(im, ::clock(), ft); ft.append("  "); }
-    }
     mode_badge(ft);
     if model_label.len > 0 {   // the model in use, without the provider and vendor prefixes
         var m = model_label[..];

@@ -494,10 +494,20 @@ static int jc_sb_denied(const char *o, size_t n) {
 
 /* Kills the command's process group, or the process itself if it has not made its own group yet. */
 static void jc_run_kill(pid_t pid) { if (kill(-pid, SIGKILL) != 0) kill(pid, SIGKILL); }
-/* Run `/bin/sh -c cmd` in cwd (empty = current), stdout+stderr merged into out.
-   timeout_ms <= 0 means none. Returns exit code, 124 on timeout, -1 on spawn failure. */
-static int32_t jc_run(sl_u8 cmd, sl_u8 cwd, int64_t timeout_ms, gs_rref out) {
+/* The running command, one at a time. Goose code steps it itself when the window has to be redrawn meanwhile:
+   C may not call back into Goose. */
+static struct {
+    pid_t pid; int fd, timed_out, cancelled, reaped, status;
+    int64_t timeout_ms, out0, idle_after_exit;
+    struct timespec t0, t_exit;
+    void (*old_int)(int);
+} jc_r;
+
+/* Starts `/bin/sh -c cmd` in cwd (empty = current), stdout+stderr merged into out. timeout_ms <= 0 means none.
+   Returns 0, or -1 on spawn failure. After 0, call jc_run_step until it returns 0, then jc_run_end. */
+static int32_t jc_run_start(sl_u8 cmd, sl_u8 cwd, int64_t timeout_ms, gs_rref out) {
     int fds[2];
+    jc_run_cancel = 0;
     if (jc_pipe(fds) != 0) return -1;
     char *c = jc_cstr(cmd), *d = jc_cstr(cwd);
     pid_t pid = fork();
@@ -520,55 +530,66 @@ static int32_t jc_run(sl_u8 cmd, sl_u8 cwd, int64_t timeout_ms, gs_rref out) {
         } else execl("/bin/sh", "sh", "-c", c, (char *)NULL);
         _exit(127);
     }
-    int64_t jc_out0 = out.hdr->len;
     close(fds[1]);
     free(c); free(d);
-    struct timespec t0; clock_gettime(CLOCK_MONOTONIC, &t0);
-    char buf[8192];
-    int timed_out = 0, cancelled = 0, reaped = 0, status = 0;
-    int64_t idle_after_exit = 0;
-    struct timespec t_exit = t0;
+    memset(&jc_r, 0, sizeof jc_r);
+    jc_r.pid = pid; jc_r.fd = fds[0]; jc_r.timeout_ms = timeout_ms; jc_r.out0 = out.hdr->len;
+    clock_gettime(CLOCK_MONOTONIC, &jc_r.t0); jc_r.t_exit = jc_r.t0;
     /* Ctrl+C (plain mode, SIGINT) or Esc / Ctrl+C (TUI raw mode, read from stdin) cancels the command, not jgoose. */
-    jc_run_sigint = 0; jc_run_cancel = 0;
-    void (*old_int)(int) = signal(SIGINT, jc_run_on_sigint);
-    for (;;) {
-        if (jc_run_sigint) { jc_run_kill(pid); cancelled = 1; break; }
-        if (jc_raw_on && jc_input_cancel()) { jc_run_kill(pid); cancelled = 1; break; }
-        int r = jc_wait_fd(fds[0], 100);
-        if (r > 0) {
-            ssize_t n = read(fds[0], buf, sizeof buf);
-            if (n <= 0) break;
-            gs_bld_append(out, buf, (size_t)n);
-            idle_after_exit = 0;
-        } else if (r == 0 && reaped) {
-            /* The shell exited but a backgrounded grandchild still holds the pipe:
-               stop waiting after 300ms of silence instead of blocking until it dies. */
-            idle_after_exit += 100;
-            if (idle_after_exit >= 300) break;
-        }
-        if (!reaped && waitpid(pid, &status, WNOHANG) == pid) { reaped = 1; clock_gettime(CLOCK_MONOTONIC, &t_exit); }
-        if (reaped) {   /* a chatty background grandchild: give it at most 2s after the shell exits */
-            struct timespec t1; clock_gettime(CLOCK_MONOTONIC, &t1);
-            if ((t1.tv_sec - t_exit.tv_sec) * 1000 + (t1.tv_nsec - t_exit.tv_nsec) / 1000000 > 2000) break;
-        }
-        if (timeout_ms > 0) {
-            struct timespec t1; clock_gettime(CLOCK_MONOTONIC, &t1);
-            int64_t el = (t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000;
-            if (el > timeout_ms) { jc_run_kill(pid); timed_out = 1; break; }
-        }
+    jc_run_sigint = 0;
+    jc_r.old_int = signal(SIGINT, jc_run_on_sigint);
+    return 0;
+}
+
+static int64_t jc_ms_since(struct timespec t) {
+    struct timespec now; clock_gettime(CLOCK_MONOTONIC, &now);
+    return (int64_t)(now.tv_sec - t.tv_sec) * 1000 + (now.tv_nsec - t.tv_nsec) / 1000000;
+}
+
+/* Waits up to wait_ms for output. Returns 1 while the command runs, 0 when it is over. */
+static int32_t jc_run_step(int32_t wait_ms, gs_rref out) {
+    char buf[8192];
+    if (jc_run_sigint || (jc_raw_on && jc_input_cancel())) { jc_run_kill(jc_r.pid); jc_r.cancelled = 1; return 0; }
+    int r = jc_wait_fd(jc_r.fd, wait_ms);
+    if (r > 0) {
+        ssize_t n = read(jc_r.fd, buf, sizeof buf);
+        if (n <= 0) return 0;
+        gs_bld_append(out, buf, (size_t)n);
+        jc_r.idle_after_exit = 0;
+    } else if (r == 0 && jc_r.reaped) {
+        /* The shell exited but a backgrounded grandchild still holds the pipe:
+           stop waiting after 300ms of silence instead of blocking until it dies. */
+        jc_r.idle_after_exit += wait_ms;
+        if (jc_r.idle_after_exit >= 300) return 0;
     }
-    close(fds[0]);
-    signal(SIGINT, old_int);
-    if (!reaped) waitpid(pid, &status, 0);
+    if (!jc_r.reaped && waitpid(jc_r.pid, &jc_r.status, WNOHANG) == jc_r.pid) { jc_r.reaped = 1; clock_gettime(CLOCK_MONOTONIC, &jc_r.t_exit); }
+    if (jc_r.reaped && jc_ms_since(jc_r.t_exit) > 2000) return 0;   /* a chatty background grandchild: at most 2s after the shell exits */
+    if (jc_r.timeout_ms > 0 && jc_ms_since(jc_r.t0) > jc_r.timeout_ms) { jc_run_kill(jc_r.pid); jc_r.timed_out = 1; return 0; }
+    return 1;
+}
+
+/* Cleans up. Returns exit code, 124 on timeout, 130 when the user cancelled. */
+static int32_t jc_run_end(gs_rref out) {
+    close(jc_r.fd);
+    signal(SIGINT, jc_r.old_int);
+    if (!jc_r.reaped) waitpid(jc_r.pid, &jc_r.status, 0);
+    int status = jc_r.status;
     jc_run_pgid = 0;
-    jc_run_cancel = cancelled;
-    if (cancelled) { const char *m = "\n[cancelled by user]"; gs_bld_append(out, m, strlen(m)); return 130; }
-    if (timed_out) return 124;
+    jc_run_cancel = jc_r.cancelled;
+    if (jc_r.cancelled) { const char *m = "\n[cancelled by user]"; gs_bld_append(out, m, strlen(m)); return 130; }
+    if (jc_r.timed_out) return 124;
     if (jc_sb_argv && jc_sb_hint && jc_sb_hint[0] && !(WIFEXITED(status) && WEXITSTATUS(status) == 0)
-        && jc_sb_denied((const char *)out.hdr->base + jc_out0, (size_t)(out.hdr->len - jc_out0)))
+        && jc_sb_denied((const char *)out.hdr->base + jc_r.out0, (size_t)(out.hdr->len - jc_r.out0)))
         gs_bld_append(out, jc_sb_hint, strlen(jc_sb_hint));
     if (WIFEXITED(status)) return WEXITSTATUS(status);
     return 128 + (WIFSIGNALED(status) ? WTERMSIG(status) : 0);
+}
+
+/* All of it in one blocking call. Returns like jc_run_end, or -1 on spawn failure. */
+static int32_t jc_run(sl_u8 cmd, sl_u8 cwd, int64_t timeout_ms, gs_rref out) {
+    if (jc_run_start(cmd, cwd, timeout_ms, out) != 0) return -1;
+    while (jc_run_step(100, out)) {}
+    return jc_run_end(out);
 }
 
 static void jc_getcwd(gs_rref out) {

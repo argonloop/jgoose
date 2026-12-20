@@ -3,7 +3,7 @@
 // Serves bench/ on 127.0.0.1:8765 itself; needs Google Chrome and network access to esm.sh.
 const server = Bun.serve({ port: 8765, hostname: "127.0.0.1", fetch(req) { const p = new URL(req.url).pathname; return new Response(Bun.file(import.meta.dir + (p === "/scene.json" ? "/results.excalidraw" : "/render.html"))); } });
 const CH = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-const proc = Bun.spawn([CH, "--headless=new", "--disable-gpu", "--remote-debugging-port=9333", `--user-data-dir=${process.cwd()}/prof`, "--window-size=1600,1200", "about:blank"], { stderr: "ignore", stdout: "ignore" });
+const proc = Bun.spawn([CH, "--headless=new", "--disable-gpu", "--remote-debugging-port=9333", `--user-data-dir=${require("os").tmpdir()}/jgoose-render-chrome`, "--window-size=1600,1200", "about:blank"], { stderr: "ignore", stdout: "ignore" });
 let ws: WebSocket | null = null;
 for (let i = 0; i < 50 && !ws; i++) {
   await Bun.sleep(200);

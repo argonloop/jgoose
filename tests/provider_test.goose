@@ -1,4 +1,5 @@
 // Live test for provider::complete. Usage: provider_test <openai|openrouter|anthropic>
+// live-test (calls real provider APIs; needs API keys)
 import std;
 import os;
 import src.types;

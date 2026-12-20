@@ -1,5 +1,6 @@
 // Agent features: instructions, permission gate, !/# prefixes, multiedit, webfetch.
 // Build: goose build tests/agent_features_test.goose && printf '2\n3\n' | ./tests/agent_features_test
+// test-stdin: 2\n3\n
 import std;
 import os;
 import src.types;

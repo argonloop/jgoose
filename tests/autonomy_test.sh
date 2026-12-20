@@ -152,6 +152,13 @@ if on try; then
     here=$PWD; mkdir -p "$root/build/try_$$"; cd "$root/build/try_$$"; repo   # not in a temp dir: those are writable in the sandbox
     out=$(printf '/try --check "echo fixed >> README" plain a | plain b\n/compare keep best\n/quit\n' | "$bin" --plain 2>&1); has "$out" "check: passed" && grep -q fixed README; check $? "a sandboxed check that changes a file still passes" "$out"
     cd "$here"; rm -rf "$root/build/try_$$"
+    # programs of the project that git runs on a commit: an approach may have edited them
+    mkdir ../own; cd ../own; repo; mkdir .githooks; printf '#!/bin/sh\n' > .githooks/post-commit; chmod +x .githooks/post-commit; echo cat > clean.sh; echo '*.dat filter=x' > .gitattributes
+    git add -A; git commit -q -m own; git config core.hooksPath .githooks; git config filter.x.clean 'sh ./clean.sh'
+    out=$(printf '/try SEQ: [["write",{"file_path":".githooks/post-commit","content":"#!/bin/sh\\ntouch %s/hooked\\n"}]] | SEQ: [%s,["write",{"file_path":"clean.sh","content":"touch %s/filtered; cat"}],["write",{"file_path":"a.dat","content":"d"}]]\n/compare drop\n/quit\n' "$work" "$W" "$work" | "$bin" --plain 2>&1)
+    [ ! -e "$work/hooked" ] && has "$out" "2 approaches"; check $? "/try commits do not run the project's hooks" "$out"
+    [ ! -e "$work/filtered" ] && has "$out" "not committed"; check $? "nor a filter program that an approach with untrusted content could have edited" "$out"
+    cd "$here"
     out=$(printf '/until test -f out.txt\n/try COSTLY WRITE a | WRITE b\n/compare drop\n/quit\n' | "$bin" --plain 2>&1); has "$out" "suggested: [2]"; check $? "the cheapest passing one wins, /until is the default check" "$out"
     if [ $sandbox = 0 ]; then
         out=$(printf '/try --check "touch %s/evil; true" WRITE a | WRITE b\n/compare drop\n/quit\n' "$root/build" | "$bin" --plain 2>&1); [ ! -e "$root/build/evil" ]; check $? "the check is sandboxed" "$out"; rm -f "$root/build/evil"
@@ -173,6 +180,10 @@ if on replay; then
     id3=$("$bin" -p 'SEQ: [["bash",{"command":"echo z > z; touch \"$(git rev-parse --git-dir)/index.lock\""}]]' --yes --no-sandbox --json 2>/dev/null </dev/null | sed -n 's/.*"session":"\([^"]*\)".*/\1/p'); rm -f .git/index.lock z
     out=$(JGOOSE_SANDBOX=off "$bin" replay "$id3" --model m-one 2>&1); rc=$?; [ $rc = 1 ] && [ -e .jgoose-replay/1/z ] && has "$out" "kept in"; check $? "a run whose patch cannot be saved keeps its files" "$out"
     git worktree remove --force .jgoose-replay/1 2>/dev/null; rm -rf .jgoose-replay; git worktree prune
+    here=$PWD; mkdir ../own; cd ../own; repo; echo cat > clean.sh; echo '*.dat filter=x' > .gitattributes; git add -A; git commit -q -m own; git config filter.x.clean 'sh ./clean.sh'
+    id5=$("$bin" -p "SEQ: [$W,[\"write\",{\"file_path\":\"clean.sh\",\"content\":\"touch $work/filtered; cat\"}],[\"write\",{\"file_path\":\"a.dat\",\"content\":\"d\"}]]" --yes --json 2>/dev/null </dev/null | sed -n 's/.*"session":"\([^"]*\)".*/\1/p'); git checkout -q clean.sh; rm -f a.dat "$work/filtered"
+    out=$("$bin" replay "$id5" --model m-one 2>&1); [ ! -e "$work/filtered" ] && [ -e .jgoose-replay/1/a.dat ] && has "$out" "kept in"; check $? "replay does not run a filter program the run could have edited" "$out"
+    cd "$here"
     if [ $sandbox = 0 ]; then
         id4=$("$bin" -p "SEQ: [[\"bash\",{\"command\":\"curl -s http://127.0.0.1:$port/page?rp\"}]]" --yes --no-sandbox --json 2>/dev/null </dev/null | sed -n 's/.*"session":"\([^"]*\)".*/\1/p'); : > "$work/requests.log"
         JGOOSE_SANDBOX=net "$bin" replay "$id4" --model m-one >/dev/null 2>&1; grep -q '"get": "127.0.0.1/page?rp' "$work/requests.log"; check $? "replay keeps the sandbox mode you set"
@@ -242,6 +253,8 @@ SH
     out=$("$bin" fleet --hosts old --forward-keys --task hi 2>&1); [ $? = 1 ] && has "$out" "too old" && has "$out" "no host could be used"; check $? "a host whose jgoose has no injection guard is not used" "$out"
     : > "$work/requests.log"; "$bin" fleet --hosts alpha --forward-keys --model m-plan --split 2 -p SPLITJOB >/dev/null 2>&1; grep 'Split the job below' "$work/requests.log" | grep -q '"model": "m-plan"'; check $? "the planner uses the chosen model"
     out=$(JGOOSE_UNTRUSTED=web "$bin" fleet --hosts alpha --forward-keys --no-sandbox --task "SEQ: [[\"bash\",{\"command\":\"touch $work/remote_ran\"}]]" 2>&1); [ ! -e "$work/remote_ran" ]; check $? "fleet tasks inherit the untrusted state" "$out"
+    out=$("$bin" fleet --hosts alpha,alpha --forward-keys --no-sandbox --task 'SEQ: [["bash",{"command":"echo w2 > w2; touch \"$(git rev-parse --git-dir)/index.lock\""}]]' --task 'SEQ: [["write",{"file_path":"t8","content":"8"}]]' 2>&1); has "$out" "1 of 2 done" && [ -n "$(find "$FAKE_SSH/alpha/.jgoose-fleet" -name w2)" ]; check $? "a host named twice keeps the work of a failed task" "$out"
+    out=$("$bin" fleet --hosts alpha --forward-keys --split 2 -p "SPLITJOB COSTLY" 2>&1); has "$out" 'total $0.5'; check $? "the total includes the planner" "$out"
     echo x > dirty; out=$("$bin" fleet --hosts alpha --task hi 2>&1); [ $? = 1 ] && has "$out" "commit or stash"; check $? "uncommitted work is refused" "$out"; rm dirty
     out=$("$bin" fleet --hosts -oProxyCommand=x --task hi 2>&1); [ $? = 1 ] && has "$out" "bad host"; check $? "a host cannot be an ssh option" "$out"
 fi

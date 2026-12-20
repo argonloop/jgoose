@@ -11,13 +11,14 @@ import src.meta;
 import src.mcp_rpc;
 import src.ui;
 import src.branch_try;
+import src.inj;
 import src.sandbox;
 
 let DIR = ".jgoose-replay";
 let MAX_RUNS: i64 = 12;
 let PARALLEL: i64 = 4;
 
-struct Run { model: u8[..160], h: i32, state: i32, t0: f64, secs: f64, cost: f64, ok: bool, finished: bool, kept: bool, stat: u8[..200] }   // state 0 waiting 1 running 2 over
+struct Run { model: u8[..160], h: i32, state: i32, t0: f64, secs: f64, cost: f64, ok: bool, finished: bool, kept: bool, gd: u8[..1024], stat: u8[..200] }   // state 0 waiting 1 running 2 over
 
 // The prompts a person typed: no tool results and none of jgoose's own messages.
 fn prompts(history: const jc::Msg[:], out: const u8[:][>..]&, texts: u8[>..]&) -> i64 {
@@ -79,7 +80,7 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
     for md in split(models, ',') {
         let t = trim(md); guard t.len > 0;
         guard t.len <= 160 else { out.append("model id too long\n"); return false; }
-        for _r in 0..runs { list.push(Run { model: t, h: -1, state: 0, t0: 0.0, secs: 0.0, cost: 0.0, ok: false, finished: false, kept: false, stat: [] }); }
+        for _r in 0..runs { list.push(Run { model: t, h: -1, state: 0, t0: 0.0, secs: 0.0, cost: 0.0, ok: false, finished: false, kept: false, gd: [], stat: [] }); }
     }
     guard list.len >= 1 && list.len <= MAX_RUNS else { out.append(str("replay does 1 to ", MAX_RUNS, " runs at a time\n")); return false; }
     var o: u8[>..] = [];
@@ -108,6 +109,7 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
                 if brtry::git(top, str("worktree add -q --detach ", DIR, "/", n, " ", base), o) != 0 {
                     ::write_stderr(str("run ", n, ": ", trim(o), "\n")); r.state = 2; left--; continue;
                 }
+                o.clear(); brtry::git(w, "rev-parse --absolute-git-dir", o); meta::put(r.gd, trim(o), 1024);   // before anything runs in there
                 var c: u8[>..] = [];
                 for j in 1..np + 1 {
                     if j > 1 { c.append(" && "); }
@@ -127,19 +129,21 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
                 var junk: u8[>..] = [];
                 if sys::proc_read(r.h, 30, junk) != 1 {
                     sys::proc_close(r.h); r.state = 2; left--; r.secs = ::time() - r.t0;
-                    r.ok = true;
+                    r.ok = true; var wary = false;
                     for j in 1..np + 1 {
                         var res = brtry::Result { ok: false, is_error: false, cost: 0.0, text: [] };
                         brtry::read_result(str(d, "/", n, ".", j, ".json"), res);
-                        r.cost += res.cost;
+                        r.cost += res.cost; wary = wary || res.untrusted || !res.ok;
                         if !res.ok || res.is_error { r.ok = false; }
                         if j == np { r.finished = res.ok; ::write_file(str(keep, "/", tag, "-", n, ".txt"), res.text); }
                     }
-                    o.clear(); var saved = brtry::git(w, "add -A", o) == 0;
-                    o.clear(); brtry::git(w, str("diff --cached --shortstat ", base), o);
+                    var fl: u8[>..] = []; if wary && !inj::off { brtry::own_filter(r.gd, w, fl); }
+                    if fl.len > 0 { ::write_stderr(str("run ", n, " read untrusted content, and git would run a program of this repository on its files (", fl, ")\n")); }
+                    o.clear(); var saved = r.gd.len > 0 && fl.len == 0 && brtry::git_in(r.gd, w, "add -A", o) == 0;
+                    o.clear(); if saved { brtry::git_in(r.gd, w, str("diff --cached --no-ext-diff --no-textconv --shortstat ", base), o); }
                     var st: u8[>..] = []; ui::oneline(st, trim(o), 160); r.stat.append(st); if r.stat.len == 0 { r.stat.append("no changes"); }
                     var pq: u8[>..] = []; mcprpc::shell_quote(pq, str(keep, "/", tag, "-", n, ".patch"));
-                    o.clear(); if brtry::git(w, str("diff --cached --binary ", base, " > ", pq), o) != 0 || !saved {
+                    o.clear(); if !saved || brtry::git_in(r.gd, w, str("diff --cached --no-ext-diff --no-textconv --binary ", base, " > ", pq), o) != 0 {
                         r.ok = false; r.kept = true; r.stat.clear(); r.stat.append("patch not saved");
                     }
                     ::write_stderr(str("run ", n, " (", r.model, ") ", if r.ok { "finished" } else { "failed" }, "\n"));

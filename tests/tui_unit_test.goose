@@ -119,12 +119,6 @@ fn main() {
     tv::clear_input(); tv::edit_key(tv::KEY_HOME); check(tv::scroll > 1000, "Home on an empty prompt jumps to the top");
     tv::edit_key(tv::KEY_END); check(tv::scroll == 0, "End on an empty prompt returns to the bottom");
     tv::set_input("abc"); tv::edit_key(tv::KEY_HOME); check(tv::cur == 0 && tv::scroll == 0, "Home with text moves the cursor"); tv::clear_input();
-    // busy goose: 14 columns of pond, the goose swims right and wraps around
-    var pd: u8[>..] = []; tv::pond(1.0, pd);
-    check(md::vis_width(pd) == tv::POND_W && find(strip(pd), "(o>") >= 0, str("pond has the goose (", strip(pd), ")"));
-    var pd2: u8[>..] = []; tv::pond(1.5, pd2);
-    check(find(strip(pd2), "(o>") > find(strip(pd), "(o>"), "goose moves right");
-    var pd3: u8[>..] = []; tv::pond(0.0, pd3); check(find(strip(pd3), "(o>") < 0 && md::vis_width(pd3) == tv::POND_W, "goose offstage at the start of a lap");
     // drag selection -> copied text without gutters or padding
     tv::vl.clear(); tv::vo.clear(); tv::vg.clear();
     tv::emit("● ", "", "hello world"); tv::emit("  ", "", "second line");

@@ -115,12 +115,12 @@ fn summarize(out: u8[>..]&, input_json: const u8[:]) {
 
 var in_thinking = false;   // plain mode: break the line when reasoning ends
 fn stream_text(s: const u8[:]) {
-    if tv::active { tv::append(tv::K_TEXT, s); tv::draw_soon(); return; }
+    if tv::active { tlane::answering = true; tv::append(tv::K_TEXT, s); tv::draw_soon(); return; }
     if headless { return; }
     if in_thinking { in_thinking = false; ::write_stdout("\n\n"); }
     ::write_stdout(s); ::flush_stdout(); }   // assistant text delta
 fn stream_thinking(s: const u8[:]) {
-    if tv::active { tv::append(tv::K_THINK, s); tv::draw_soon(); return; }
+    if tv::active { tlane::answering = false; tv::append(tv::K_THINK, s); tv::draw_soon(); return; }
     if headless { return; }
     if !in_thinking { in_thinking = true; esc(DIM); ::write_stdout("thinking: "); esc(RESET); }
     esc(ITAL); ::write_stdout(s); esc(RESET); ::flush_stdout(); }
@@ -129,8 +129,9 @@ fn tool_start(name: const u8[:], input_json: const u8[:]) {
     var l: u8[>..] = [];
     if !summarize_tool(l, name, input_json) { summarize(l, input_json); }
     if tv::active {
-        if name == "bash" { var cv: u8[>..] = []; field_values(input_json, "command", cv, " "); tlane::tool_start(name, cv); }
-        else { tlane::tool_start(name, ""); }
+        var about: u8[>..] = [];
+        if name == "bash" { var cv: u8[>..] = []; field_values(input_json, "command", cv, " "); oneline(about, cv, 200); } else { about.append(l); }
+        tlane::tool_start(name, about);
         tv::add(tv::K_RUN, str(name, "\x1f", l)); tv::draw(); return;
     }
     in_thinking = false;
@@ -191,6 +192,9 @@ fn prompt(out: u8[>..]&) -> bool { ::write_stdout("\n"); esc(GREEN); esc(BOLD); 
 // Subagent lanes for the live dashboard (see tv::lanes for the format); empty clears it.
 // OWNER: tui-swarm lane. Plain/headless mode ignores it.
 fn lanes_set(text: const u8[:]) { if tv::active { tv::lanes.clear(); tv::lanes.append(text); tv::draw_soon(); } }
+
+// Keeps the chat window moving during a long wait.
+fn tick() { if tv::active { tv::draw_soon(); } }
 
 // Cancel hook: the provider calls this between stream polls; the TUI makes it
 // return true after Esc / Ctrl+C. Plain mode never cancels.

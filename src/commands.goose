@@ -24,6 +24,7 @@ import src.cmd_sandbox;
 import src.cmd_audit;
 import src.cmd_models;
 import src.router;
+import src.theme;
 import src.cmd_branch;
 
 // What the caller (TUI or plain REPL) does after dispatch.
@@ -45,7 +46,7 @@ let NAMES = ["help", "quit", "exit", "version", "id", "info", "context", "usage"
              "commit", "commit-push", "merge", "plan", "improve", "refactor", "orchestrate", "review", "fix", "triage", "btw", "compact",
              "effort", "fast", "init", "memory", "permissions", "plan-mode",
              "export", "copy", "undo", "cost", "fallback", "mcp", "hooks",
-             "sandbox", "audit", "keys", "budget", "router", "local", "branch", "try", "compare"];
+             "sandbox", "audit", "keys", "budget", "router", "local", "branch", "try", "compare", "themes"];
 let SHORT = ["Show commands, or /help <command>", "Exit jgoose", "Exit jgoose", "Show jgoose version", "Show session ID and version",
              "Show session metadata and token usage", "Show provider/model/cwd and context size", "Show session token usage",
              "Show config, /config init, /config edit", "Pick a model (picker), or /model <id>[@provider]",
@@ -64,7 +65,8 @@ let SHORT = ["Show commands, or /help <command>", "Exit jgoose", "Exit jgoose", 
              "Show MCP servers and tools", "Show configured tool hooks",
              "Sandbox for tools (/sandbox on|off|status)", "Tamper-evident activity log (/audit verify)", "Post-quantum keys (/keys init|show)",
              "Session spending cap (/budget <usd>|off)", "Pick cheap or strong model per turn (/router on|off)", "Use a local model (/local [model])",
-             "Branch the session at a message (/branch [N])", "Try two approaches in parallel worktrees (/try a | b)", "Compare /try results"];
+             "Branch the session at a message (/branch [N])", "Try two approaches in parallel worktrees (/try a | b)", "Compare /try results",
+             "Colors and moving shape of the status line (/themes [color] [shape])"];
 let UNAVAILABLE = ["mobile", "cloud", "local", "cache", "provider-test-coverage", "refresh-model-list", "agents", "swarm-prompt",
                    "subagent", "observe", "splitview", "merge-remote-release", "fast-release", "fast-macos-release", "remote-release",
                    "catchup", "back", "subagent-model", "autoreview", "autojudge", "judge", "log", "goals", "swarm", "loop",
@@ -125,6 +127,7 @@ fn long_help(name: const u8[:], out: u8[>..]&) -> bool {
     else if name == "memory" { out.append("/memory\nShow the instruction files loaded into the system prompt (AGENTS.md, CLAUDE.md, JGOOSE.md) and the global memory path.\n\n#<note>\nAppend a project note to ./JGOOSE.md."); }
     else if name == "permissions" { out.append("/permissions\nShow the permission mode, --yes state and the tools allowed for this session.\n\n/permissions reset\nClear the session allow-list."); }
     else if name == "plan-mode" { out.append("/plan-mode\nToggle plan mode: read-only research and planning, write/edit/bash are refused."); }
+    else if name == "themes" || name == "theme" { out.append("/themes\nPick the colors and the moving shape of the status line, with a live preview (plain mode: prints the list).\n\n/themes <color> <shape>\nSet one or both by name, for example /themes lavender breathing.\n\n/themes default\nGo back to gold and square."); }
     else if name == "fast" { out.append("/fast\nToggle fast mode. Not supported by this provider yet."); }
     else if cmdsb::help(name, out) || cmdau::help(name, out) || cmdmd::help(name, out) || cmdbr::help(name, out) {}
     else {
@@ -336,6 +339,12 @@ fn model_items(cfg: const jc::Config&, out: u8[>..]&) -> bool {
 
 // Public wrapper so the TUI picker can switch to "id@provider".
 fn select_model(cfg: jc::Config&, spec: const u8[:]) { switch_model(cfg, spec); }
+
+// Saves the current /themes choice and says what it is.
+fn save_theme(cfg: const jc::Config&) {
+    let saved = config::save_theme(cfg);
+    ui::info(str("theme: ", theme::COLORS[theme::color], " · ", theme::SHAPES[theme::shape], if saved { "  (saved)" } else { "  (this session only: cannot write config.json)" }));
+}
 
 fn switch_model(cfg: jc::Config&, arg: const u8[:]) {
     let name, prov, has = split_once(arg, '@');
@@ -659,6 +668,12 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
         if un.len > 0 { out.push('\n'); out.append(un); }
         ui::info(trim_end(out)); return NONE;
     }
+    if cmd == "themes" || cmd == "theme" {
+        if arg.len == 0 { var out: u8[>..] = []; theme::show(out); ui::info(out); }
+        else if theme::choose(arg) { save_theme(cfg); }
+        else { ui::error(str("unknown theme: ", arg, " (/help themes; /themes lists them)")); }
+        return NONE;
+    }
     if cmd == "sandbox" { return cmdsb::run(cfg, history, usage, cmd, arg, prompt); }
     if cmd == "audit" || cmd == "keys" { return cmdau::run(cfg, history, usage, cmd, arg, prompt); }
     if cmd == "budget" || cmd == "router" || cmd == "local" { return cmdmd::run(cfg, history, usage, cmd, arg, prompt); }
@@ -689,7 +704,7 @@ fn list(out: u8[>..]&) {
     while i < NAMES.len { out.push('/'); out.append(NAMES[i]); out.push('\t'); out.append(SHORT[i]); out.push('\n'); i++; }
 }
 
-fn is_builtin(name: const u8[:]) -> bool { for n in NAMES { if n == name { return true; } } return name == "q" || name == "?"; }
+fn is_builtin(name: const u8[:]) -> bool { for n in NAMES { if n == name { return true; } } return name == "q" || name == "?" || name == "theme"; }
 
 // Appends "/name\tdescription\n" for every custom command whose name is not a built-in, for TUI autocomplete.
 fn list_custom(cfg: const jc::Config&, out: u8[>..]&) {

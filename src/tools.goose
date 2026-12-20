@@ -6,6 +6,7 @@ import json;
 import regex;
 import src.types;
 import src.sys;
+import src.ui;
 import src.diff;
 import src.undo;
 import src.mcp;
@@ -216,7 +217,11 @@ fn t_bash(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
     var to, has = json::as_i64(json::member(root, "timeout_ms"));
     if !has || to <= 0 { to = 120000; }
     let start = out.len;
-    let code = sys::run(cmd, cfg.cwd, to, out);
+    var code: i32 = -1;
+    if sys::run_start(cmd, cfg.cwd, to, out) == 0 {
+        while sys::run_step(50, out) != 0 { ui::tick(); }
+        code = sys::run_end(out);
+    }
     if sys::run_cancelled() != 0 { sys::tool_cancelled = true; }
     truncate(out, start);
     if code == 124 { out.append("\n[timed out after "); format(out, to); out.append(" ms]"); return false; }

@@ -4,7 +4,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- `/themes`: six color sets and seven moving shapes for the status line, with a live preview. The choice is saved.
+
+### Changed
+- The status line shows the real step ("[2/5] Running npm test") beside a small dotted loader in pastel colors, and "Done in 48s" when a turn ends. Open tasks are listed under the input box; finished ones leave the list, and the list goes when the turn ends. The swimming goose, its moods and the joke words are gone. Small windows get a one-line version.
+
 ### Fixed
+- The status line and its clock stood still while a shell command ran.
 - A reply cut off at the output token limit ended the turn, often with no answer at all, and `-p` runs reported success. jgoose now raises the limit and retries, continues half-written answers, and never runs a half-written tool call.
 - The pre-commit hook allowed a commit when the review said BLOCK and then ended with an error. Run `jgoose hook install pre-commit` again to update a hook you already have.
 - `-p` printed no answer when the session was summarized on the way.

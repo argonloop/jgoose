@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+# Fake provider server for offline end-to-end tests (tests/cli_test.sh). Usage: fake_provider.py PORT LOGFILE
+# OpenAI-compatible POST .../chat/completions (SSE), scripted by the last user message text:
+#   contains "WRITE"   -> tool call write(out.txt, "hello from tool"); after the tool result: text "done writing"
+#   contains "FAIL500" -> HTTP 500 with an error body
+#   anything else      -> text "pong: <last user text>"
+# Anthropic POST /v1/messages (SSE): "WRITE" -> tool_use write(a.txt, "anthropic tool") then "anthropic done",
+#   else "claude: <last user text>".
+# Every request is appended to LOGFILE as one JSON line {path, auth, x-api-key, body}.
+import json, sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+PORT = int(sys.argv[1])
+LOG = sys.argv[2]
+
+
+def last_user_text(msgs):
+    for m in reversed(msgs):
+        if m.get("role") == "user":
+            c = m.get("content")
+            if isinstance(c, str):
+                return c
+            if isinstance(c, list):
+                return "".join(p.get("text", "") for p in c if isinstance(p, dict))
+    return ""
+
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def sse(self, chunks):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for c in chunks:
+            self.wfile.write(b"data: " + json.dumps(c).encode() + b"\n\n")
+        self.wfile.write(b"data: [DONE]\n\n")
+
+    def anthropic(self, body):
+        msgs = body.get("messages", [])
+        text = last_user_text(msgs)
+        last = msgs[-1] if msgs else {}
+        tool_result = isinstance(last.get("content"), list) and any(
+            isinstance(p, dict) and p.get("type") == "tool_result" for p in last["content"])
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+
+        def ev(name, data):
+            self.wfile.write(("event: " + name + "\ndata: " + json.dumps(data) + "\n\n").encode())
+        ev("message_start", {"type": "message_start", "message": {"usage": {"input_tokens": 50, "output_tokens": 1}}})
+        if "WRITE" in text and not tool_result:
+            args = json.dumps({"file_path": "a.txt", "content": "anthropic tool"})
+            ev("content_block_start", {"type": "content_block_start", "index": 0,
+                                       "content_block": {"type": "tool_use", "id": "toolu_1", "name": "write", "input": {}}})
+            ev("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": args[:7]}})
+            ev("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": args[7:]}})
+            ev("content_block_stop", {"type": "content_block_stop", "index": 0})
+            stop = "tool_use"
+        else:
+            reply = "anthropic done" if tool_result else "claude: " + text
+            ev("content_block_start", {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})
+            ev("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": reply[:4]}})
+            ev("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": reply[4:]}})
+            ev("content_block_stop", {"type": "content_block_stop", "index": 0})
+            stop = "end_turn"
+        ev("message_delta", {"type": "message_delta", "delta": {"stop_reason": stop}, "usage": {"output_tokens": 9}})
+        ev("message_stop", {"type": "message_stop"})
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
+        with open(LOG, "a") as f:
+            f.write(json.dumps({"path": self.path, "auth": self.headers.get("Authorization"),
+                                "x-api-key": self.headers.get("x-api-key"), "body": body}) + "\n")
+        if self.path.endswith("/v1/messages"):
+            self.anthropic(body)
+            return
+        msgs = body.get("messages", [])
+        text = last_user_text(msgs)
+        last_user = max([i for i, m in enumerate(msgs) if m.get("role") == "user"], default=-1)
+        has_tool_result = any(m.get("role") == "tool" for m in msgs[last_user + 1:])
+        usage = {"choices": [], "usage": {"prompt_tokens": 100, "completion_tokens": 7}}
+        if "FAIL500" in text:
+            data = b'{"error":{"message":"boom from fake"}}'
+            self.send_response(500)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if "WRITE" in text and not has_tool_result:
+            args = json.dumps({"file_path": "out.txt", "content": "hello from tool"})
+            self.sse([
+                {"choices": [{"index": 0, "delta": {"role": "assistant", "tool_calls": [
+                    {"index": 0, "id": "call_1", "type": "function", "function": {"name": "write", "arguments": ""}}]}}]},
+                {"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "function": {"arguments": args[:10]}}]}}]},
+                {"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "function": {"arguments": args[10:]}}]}}]},
+                {"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]},
+                usage,
+            ])
+            return
+        reply = "done writing" if has_tool_result else "pong: " + text
+        self.sse([
+            {"choices": [{"index": 0, "delta": {"role": "assistant", "content": reply[:3]}}]},
+            {"choices": [{"index": 0, "delta": {"content": reply[3:]}}]},
+            {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+            usage,
+        ])
+
+
+ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()

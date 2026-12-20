@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# End-to-end CLI test: real ./jgoose binary against tests/fixtures/fake_llm.py (offline).
+# End-to-end CLI test: real ./jgoose binary against tests/fixtures/fake_provider.py (offline).
 # Run from repo root after `goose build jgoose.goose`. Prints ok/FAIL lines, exits 1 on any failure.
 set -u
 root=$(pwd)
@@ -7,7 +7,7 @@ bin="$root/jgoose"
 [ -x "$bin" ] || { echo "FAIL jgoose binary missing (goose build jgoose.goose)"; exit 1; }
 work=$(mktemp -d)
 port=$((20000 + RANDOM % 20000))
-python3 "$root/tests/fixtures/fake_llm.py" "$port" "$work/requests.log" &
+python3 "$root/tests/fixtures/fake_provider.py" "$port" "$work/requests.log" &
 srv=$!
 trap 'kill $srv 2>/dev/null; rm -rf "$work"' EXIT
 for _ in $(seq 50); do (echo > /dev/tcp/127.0.0.1/$port) 2>/dev/null && break; sleep 0.1; done
@@ -69,5 +69,16 @@ grep -q '"x-api-key": "ak-test"' "$work/requests.log"; check $? "anthropic sends
 grep -q '"type": "tool_result"' "$work/requests.log"; check $? "anthropic tool_result sent back"
 
 out=$(printf 'hi plain\n/quit\n' | "$bin" --plain 2>&1); has "$out" "pong: hi plain"; check $? "--plain REPL turn" "$out"
+
+if command -v tmux >/dev/null; then
+    s=jgoose-cli-test-$$
+    tmux new-session -d -x 120 -y 40 -s "$s" -c "$work/proj" "env JGOOSE_HOME=$JGOOSE_HOME JGOOSE_PROVIDER=openai OPENAI_API_KEY=sk-test JGOOSE_BASE_URL=$JGOOSE_BASE_URL JGOOSE_MODEL=fake-model $bin"
+    sleep 1; tmux send-keys -t "$s" 'hello tui' Enter
+    pane=""; for _ in $(seq 50); do pane=$(tmux capture-pane -p -t "$s"); has "$pane" "pong: hello tui" && break; sleep 0.1; done
+    has "$pane" "pong: hello tui"; check $? "TUI chat turn renders reply" "$pane"
+    tmux send-keys -t "$s" '/quit' Enter; sleep 0.5
+    tmux has-session -t "$s" 2>/dev/null; [ $? != 0 ]; check $? "TUI /quit exits"
+    tmux kill-session -t "$s" 2>/dev/null
+fi
 
 if [ $fails = 0 ]; then echo "ALL PASS"; else echo "$fails FAILED"; exit 1; fi

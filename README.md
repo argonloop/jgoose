@@ -130,6 +130,12 @@ git diff | jgoose -p - --model anthropic/claude-sonnet-5.5@openrouter
 - Hooks in Claude Code format: `.jgoose/hooks.json` or `~/.jgoose/hooks.json`, with `PreToolUse` and `PostToolUse` events.
 - Project instructions from `AGENTS.md`, `CLAUDE.md` and `JGOOSE.md`. `/init` writes one for you.
 
+## How it works
+
+![How a coding turn runs: prompt to front end, agent loop, provider client and LLM APIs; tool calls pass the permission gate and hooks to tool dispatch, which edits the workspace, calls MCP servers, fetches the web or spawns subagents](docs/jgoose-how-a-coding-turn-runs.png)
+
+A prompt goes from the front end (TUI, REPL or headless) to the agent loop, which streams the history to the model. Each tool call passes the permission gate and hooks before tool dispatch runs it against the workspace, an MCP server, the web or a subagent. Sessions and config live in `~/.jgoose`.
+
 ## Slash commands
 
 Type `/help` for the full list, or `/help <command>` for details.

@@ -221,7 +221,9 @@ fn run_turn(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) -
             if c != 0 { ui::error(str("stopped after ", limit, " steps")); return false; }
             limit += STEP_LIMIT;
         }
+        compact_stopped = false;
         maybe_compact(cfg, history, usage);
+        if compact_stopped { ui::error("cancelled"); return false; }
         var err: u8[>..] = [];
         guard provider::complete(cfg, system, schema, history, usage, err) else { ui::error(err); return false; }
         var results: jc::Block[>..] = [];

@@ -101,7 +101,9 @@ fn compact(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, er
 }
 
 // After a failed auto-compact, skip this many maybe_compact calls before trying again.
-var compact_backoff: i64 = 0;
+var compact_backoff: i64  = 0;
+var compact_len:     i64  = 0;       // messages in history right after the last automatic compaction, 0 = none yet
+var compact_stopped: bool = false;   // the user cancelled the last automatic compaction
 
 // Called before each provider request in run_turn. Compacts when over 80% and leaves history ending in a
 // user message so the turn can continue. Returns true if it compacted.
@@ -111,7 +113,9 @@ fn maybe_compact(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usag
     if compact_backoff > 0 { compact_backoff--; return false; }
     ui::info(str("⟳ context ", pct, "% full, compacting…"));
     var err: u8[>..] = [];
+    compact_stopped = false;
     guard compact(cfg, history, usage, err) else {
+        if provider::stopped { compact_stopped = true; return false; }
         compact_backoff = 10;
         ui::error(str("auto-compact failed: ", err, " (will retry in 10 steps)"));
         return false;
@@ -119,5 +123,6 @@ fn maybe_compact(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usag
     var last_user = false;
     for m in history { last_user = m.role == jc::USER; }
     if !last_user { history.push(ctext_msg(jc::USER, "Context was compacted automatically. Continue the current task from the summary above.")); }
+    compact_len = history.len;
     return true;
 }

@@ -36,7 +36,7 @@ var rewound_at: i64 = 0;
 // ---- command table: name, short description (for /help and autocomplete) ----
 let NAMES = ["help", "quit", "exit", "version", "id", "info", "context", "usage", "config", "model", "auth",
              "clear", "cls", "rewind", "resume", "sessions", "save", "unsave", "rename", "todos", "git",
-             "commit", "commit-push", "merge", "plan", "improve", "refactor", "review", "fix", "triage", "btw", "compact",
+             "commit", "commit-push", "merge", "plan", "improve", "refactor", "orchestrate", "review", "fix", "triage", "btw", "compact",
              "effort", "fast", "init", "memory", "permissions", "plan-mode",
              "export", "undo", "cost", "fallback", "mcp", "hooks"];
 let SHORT = ["Show commands, or /help <command>", "Exit jgoose", "Exit jgoose", "Show jgoose version", "Show session ID and version",
@@ -47,7 +47,7 @@ let SHORT = ["Show commands, or /help <command>", "Exit jgoose", "Exit jgoose", 
              "Bookmark this session (/save [label])", "Remove this session's bookmark", "Name this session (/rename <name>)",
              "Show the todo list", "Show git status", "Make logical commits", "Commit then push", "Merge branch into main/master",
              "Draft a plan without implementing (/plan [goal])", "Autonomous improvement loop (/improve [focus])",
-             "Refactor loop (/refactor [focus])", "Review current changes", "Recover when the model cannot continue",
+             "Refactor loop (/refactor [focus])", "Split a task across parallel subagents (/orchestrate <task>)", "Review current changes", "Recover when the model cannot continue",
              "Triage GitHub issues (/triage [focus])", "Ask a side question (/btw <question>)", "Summarize history to free context",
              "Show/set reasoning effort", "Toggle fast mode", "Analyse the repo and write JGOOSE.md",
              "Show loaded instruction files (AGENTS.md, CLAUDE.md, JGOOSE.md)", "Show permission mode and session allow-list",
@@ -97,6 +97,7 @@ fn long_help(name: const u8[:], out: u8[>..]&) -> bool {
     else if name == "plan" { out.append("/plan [goal]\nDraft a plan without implementing anything. The model inspects the repo, then presents a structured plan (Goal, Scope, Approach, Validation, Open questions).\n\nNothing is edited: it stops after presenting the plan. Once you approve, it converts the plan into a todo list and starts the work.\n\n/plan with no goal plans the task currently in focus."); }
     else if name == "improve" { out.append("/improve [focus]\nStart an autonomous repo-improvement loop. The model inspects the project, writes a ranked todo list, implements the highest-leverage safe improvements, validates them, then keeps going until further work has diminishing returns."); }
     else if name == "refactor" { out.append("/refactor [focus]\nStart a refactor loop aimed at moving the repo toward a practical 10/10. The agent inspects the project, writes a ranked refactor todo list, implements the best safe refactors, and validates each batch."); }
+    else if name == "orchestrate" { out.append("/orchestrate <task>\nCoordinate a larger task with parallel subagents. The agent inspects the repo, splits the task into independent parts with disjoint files, runs them through the subagent tool (up to 6 at once), then integrates the reports, resolves conflicts and verifies the combined result with builds and tests.\n\nSubagents inherit your permission mode and session allow-list. If they cannot edit files, they do research and analysis and the main agent makes the edits."); }
     else if name == "review" { out.append("/review\nAsk the agent for a skeptical, read-only review of the current changes."); }
     else if name == "fix" { out.append("/fix\nRun recovery when the model cannot continue: the agent re-reads the conversation and repo state and continues from where it stopped."); }
     else if name == "triage" { out.append("/triage [focus]\nTriage open GitHub issues for the current repo, then autonomously fix the safe ones.\n\nOptional focus text narrows the triage, for example /triage only crash reports."); }
@@ -572,6 +573,10 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
     if cmd == "plan" { cmdp::plan(arg, prompt); return SEND; }
     if cmd == "improve" { cmdp::improve(arg, prompt); return SEND; }
     if cmd == "refactor" { cmdp::refactor(arg, prompt); return SEND; }
+    if cmd == "orchestrate" {
+        guard arg.len > 0 else { ui::error("usage: /orchestrate <task>"); return NONE; }
+        cmdp::orchestrate(arg, prompt); return SEND;
+    }
     if cmd == "review" { cmdp::review(prompt); return SEND; }
     if cmd == "fix" { cmdp::fix(prompt); return SEND; }
     if cmd == "triage" { cmdp::triage(arg, prompt); return SEND; }

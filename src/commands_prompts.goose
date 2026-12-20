@@ -63,6 +63,20 @@ fn refactor(focus: const u8[:], out: u8[>..]&) {
     out.append("Avoid broad speculative rewrites, cosmetic churn, and busywork. Do not invent work just to stay busy.");
 }
 
+fn orchestrate(task: const u8[:], out: u8[>..]&) {
+    out.append("You are the coordinator for this task. Split it across parallel subagents, then own the combined result.\n\n");
+    out.append("Task: "); out.append(task); out.append("\n\n");
+    out.append("(1) Inspect the repo and the current state first (structure, build and test commands, git status) so the split is grounded in the real code.\n");
+    out.append("(2) Write a short plan with `todo`: the parts, which files each part owns, and what depends on what. Keep dependent steps sequential. Only parallelize parts that are independent.\n");
+    out.append("(3) Give every parallel part a disjoint set of files. Two subagents must never edit the same file. Shared files (types, configs, entry points) stay with you and are changed before or after the parallel batch.\n");
+    out.append("(4) Run each batch with one `subagent` call (1-6 tasks). Each prompt must be self-contained: the goal, the files it owns and may edit, the files it must not touch, the interfaces and conventions to follow, how to verify its part, and what to report back (files changed, commands run, results, open problems). Subagents only see their prompt.\n");
+    out.append("Subagents inherit your permission mode and session allow-list. If they cannot edit files, use them for research, analysis and drafting, and make the edits yourself.\n");
+    out.append("(5) Integrate: read every report, check the changed files yourself, resolve conflicts and gaps, and do the remaining work. Do not trust a report you have not checked.\n");
+    out.append("(6) Verify the combined result end to end with the repo's builds and tests, fix what fails, and update the todo list as you go.\n");
+    out.append("(7) Finish with a brief summary: what each part did, what you verified and how, and anything left undone.\n\n");
+    out.append("If the task is small or cannot be split into independent parts, say so and do it directly without subagents.");
+}
+
 fn review(out: u8[>..]&) {
     out.append("Review the current uncommitted changes and the most recent work in this session as an independent, skeptical reviewer. Inspect git status and git diff (staged and unstaged). ");
     out.append("Do not edit files or change git state. Report concrete bugs, regressions, missing tests, risky assumptions, and simpler alternatives, each with file:line references and a severity, then a short verdict on whether the work is ready.");

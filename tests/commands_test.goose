@@ -49,6 +49,8 @@ fn main() {
     check(run(cfg, h, u, "/plan add caching", p) == commands::SEND && find(p, "Goal: add caching") >= 0, "/plan goal");
     check(run(cfg, h, u, "/improve tests", p) == commands::SEND && find(p, "Focus area: tests") >= 0, "/improve focus");
     check(run(cfg, h, u, "/refactor", p) == commands::SEND && find(p, "Focus area") < 0, "/refactor no focus");
+    check(run(cfg, h, u, "/orchestrate add a CSV exporter", p) == commands::SEND && find(p, "Task: add a CSV exporter") >= 0 && find(p, "`subagent`") >= 0, "/orchestrate sends the coordinator prompt");
+    check(run(cfg, h, u, "/orchestrate", p) == commands::NONE && p.len == 0, "/orchestrate without a task shows usage");
     check(run(cfg, h, u, "/review", p) == commands::SEND && run(cfg, h, u, "/fix", p) == commands::SEND, "/review /fix");
     check(run(cfg, h, u, "/triage crashes", p) == commands::SEND && find(p, "Additional focus from the user: crashes") >= 0, "/triage focus");
     check(run(cfg, h, u, "/btw what is 2+2", p) == commands::SIDE && p == "what is 2+2", "/btw SIDE");

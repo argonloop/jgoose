@@ -144,9 +144,11 @@ Type `/help` for the full list, or `/help <command>` for details.
 |---|---|
 | Session | `/clear` `/resume` `/sessions` `/rewind` `/save` `/rename` `/export` `/compact` `/info` `/cost` `/usage` |
 | Model | `/model` `/fallback` `/effort` `/fast` `/auth` `/config` |
-| Work | `/plan` `/plan-mode` `/review` `/commit` `/commit-push` `/fix` `/improve` `/refactor` `/btw` `/todos` `/git` |
+| Work | `/plan` `/plan-mode` `/review` `/commit` `/commit-push` `/fix` `/improve` `/refactor` `/orchestrate` `/btw` `/todos` `/git` |
 | Safety | `/undo` `/permissions` `/hooks` `/hooks trust` |
 | Project | `/init` `/memory` `/mcp` `/context` |
+
+`/orchestrate <task>` makes the agent a coordinator: it splits the task into independent parts with disjoint files, runs them in parallel subagents (up to 6 at once), then checks every report and verifies the combined result with your builds and tests.
 
 ## Configuration
 

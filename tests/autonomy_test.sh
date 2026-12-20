@@ -232,7 +232,10 @@ if on jobs; then
     n0=$(wc -l < steps); "$bin" jobs resume "$id" >/dev/null; sleep 0.8; "$bin" jobs stop "$id" >/dev/null; "$bin" jobs resume "$id" >/dev/null; sleep 0.7; s=$(state "$id"); [ "$s" = running ] || [ "$s" = "done" ]; check $? "resume right after stop works" "$s $("$bin" jobs log "$id")"
     id=$(new -p hi --bogus-flag); until_state "$id" failed && has "$("$bin" jobs log "$id")" "unknown flag"; check $? "a bad option fails with a reason" "$("$bin" jobs log "$id")"
     id2=$(new -p "SEQ: [$S,$S]" --yes); sleep 0.5; "$bin" jobs stop "$id2" >/dev/null; chmod 400 "$HOME/.jgoose/jobs/$id2/log"; out=$("$bin" jobs resume "$id2" 2>&1); rc=$?
-    [ $rc = 1 ] && has "$out" "cannot resume"; check $? "resume says when the run could not be started" "$out"; chmod 600 "$HOME/.jgoose/jobs/$id2/log"
+    if [ "$(id -u)" = 0 ]; then echo "ok   skip: root ignores file modes"; else
+        [ $rc = 1 ] && has "$out" "cannot resume"; check $? "resume says when the run could not be started" "$out"
+        "$bin" jobs resume "$id2" <&- >&- 2>/dev/null; [ $? = 1 ]; check $? "also with stdin and stdout closed"
+    fi; chmod 600 "$HOME/.jgoose/jobs/$id2/log"
     t0=$SECONDS; out=$( (ulimit -n 1024; exec 300>&1; "$bin" bg -p 'SEQ: [["bash",{"command":"sleep 5"}]]' --yes) 2>&1); [ $((SECONDS-t0)) -lt 4 ] && has "$out" "jobs"; check $? "a background run lets go of every open file of its caller" "$out"
     t0=$SECONDS; out=$( (ulimit -n 1024; exec 300>&1; ulimit -n 128; "$bin" bg -p 'SEQ: [["bash",{"command":"sleep 5"}]]' --yes) 2>&1); [ $((SECONDS-t0)) -lt 4 ] && has "$out" "jobs"; check $? "also one opened before the caller lowered its limit" "$out"
     id=$(new -p "it's; touch injected" --yes); until_state "$id" "done"; [ ! -e injected ]; check $? "the task text is never run by a shell"

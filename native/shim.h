@@ -722,6 +722,7 @@ static int32_t jc_spawn_detached(sl_u8 cmd, sl_u8 cwd, sl_u8 log) {
     pid_t pid = fork();
     if (pid == 0) {
         int up = p[1];
+        if (up < 3) { int n = fcntl(up, F_DUPFD, 3); if (n < 0) _exit(127); up = n; }   /* stdin/out/err are replaced below */
         if (setsid() < 0) goto fail;
         signal(SIGINT, SIG_DFL); signal(SIGTERM, SIG_DFL); signal(SIGHUP, SIG_IGN); signal(SIGPIPE, SIG_DFL);
         int in = open("/dev/null", O_RDONLY), out = open(l, O_WRONLY | O_CREAT | O_APPEND, 0600);

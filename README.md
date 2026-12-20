@@ -158,4 +158,4 @@ CI (`.github/workflows/ci.yml`) runs the suite on Linux and macOS for every push
 
 ## License
 
-MIT, see [LICENSE](LICENSE). jgoose is a port of [jcode](https://github.com/1jehuang/jcode) (MIT, Copyright (c) 2025 Jeremy Huang).
+MIT, see [LICENSE](LICENSE).

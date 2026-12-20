@@ -12,6 +12,10 @@ It is one small native binary with a full-screen chat, file and shell tools, MCP
 
 ![jgoose demo: a turn that writes a file after a permission prompt](docs/demo.gif)
 
+[![Watch the 2-minute jgoose video](docs/jgoose-thumb.jpg)](docs/jgoose.mp4)
+
+▶ [Watch the 2-minute video](docs/jgoose.mp4)
+
 ```
  ╭──────────────────────────────────────────────────────────────────────╮
  │    __     jgoose v0.3.1                                              │
@@ -194,6 +198,10 @@ CI (`.github/workflows/ci.yml`) runs the suite on Linux and macOS for every push
 
 Bug reports and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md), the [Code of Conduct](CODE_OF_CONDUCT.md) and the [changelog](CHANGELOG.md). Questions go to [Discussions](https://github.com/argonloop/jgoose/discussions). Report security issues privately as described in [SECURITY.md](SECURITY.md).
 
+## Credits
+
+jgoose is a rebuild of [jcode](https://github.com/1jehuang/jcode), a Rust coding agent by Jeremy Huang (MIT), whose behavior served as the reference.
+
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). Inspired by jcode.

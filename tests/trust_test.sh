@@ -71,6 +71,12 @@ git init -q .
 out=$("$bin" -p "EDITGIT" --mode auto-edit 2>&1 </dev/null)
 ! grep -q fsmonitor .git/config; check $? "file tools cannot write .git/config" "$out"
 
+# only a real loopback host may be reached without TLS (.invalid never resolves)
+fresh loop
+for u in 'http://evil.invalid?@localhost' 'http://evil.invalid#@127.0.0.1' 'http://127.evil.invalid/v1' 'http://localhost.evil.invalid/v1'; do
+    out=$(JGOOSE_BASE_URL="$u" timeout 20 "$bin" -p hi 2>&1 </dev/null); has "$out" "refusing unencrypted"; check $? "no plain http to $u" "$out"
+done
+
 # 6. the approval question shows the whole command
 fresh full
 pad=$(printf 'echo harmless; %.0s' $(seq 12))

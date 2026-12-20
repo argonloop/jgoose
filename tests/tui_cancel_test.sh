@@ -49,6 +49,10 @@ marker_case() {
     open_win mark --yes
     say mark "BASHCMD: echo '[cancelled by user]'"
     wait_for mark "bash said:" 6; report mark $? "tool output that mentions the cancel marker does not stop the turn"; }
+tty_case() {
+    open_win tty --yes
+    say tty "BASHCMD: (exec 3</dev/tty) 2>/dev/null && echo has\$((1+1))tty || echo no\$((1+1))tty"
+    wait_for tty "bash said: no2tty" 6; report tty $? "a command cannot open the user's terminal"; }
 typeahead_case() {
     open_win ahead --yes
     say ahead "BASHCMD: touch started; sleep 2; echo fin\$((40+2))"
@@ -76,6 +80,7 @@ prompt_case() { local s=$1 keys=$2 label=$3
     cancels  mixed  "Esc after a wheel event cancels"    1b 5b 3c 36 34 3b 31 30 3b 31 30 4d 1b &
     marker_case &
     typeahead_case &
+    tty_case &
     prompt_case yes1 "1" "typed '1' does not approve a command before the box is shown" &
     prompt_case no3  "3" "typed '3' does not deny a command before the box is shown" &
     while [ "$(jobs -rp | wc -l)" -gt 1 ]; do sleep 0.2; done   # the provider job keeps running

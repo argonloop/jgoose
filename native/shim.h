@@ -110,20 +110,17 @@ static int jc_url_is(const char *u, const char *scheme) {
     size_t n = strlen(scheme);
     return strncasecmp(u, scheme, n) == 0;
 }
-/* Loopback host (localhost, 127.x, [::1]) in an http(s) URL. */
+/* Loopback host (localhost, 127.x.x.x, [::1]) in an http(s) URL. libcurl's own parser picks the host, so this check
+   and the connection can never disagree (http://evil?@localhost/ goes to evil). Unparsable URLs are not loopback. */
 static int jc_url_loopback(const char *u) {
-    const char *h = strstr(u, "://");
-    if (!h) return 0;
-    h += 3;
-    const char *at = strpbrk(h, "@/");
-    if (at && *at == '@') h = at + 1;
-    if (strncasecmp(h, "localhost", 9) == 0 && (h[9] == 0 || h[9] == ':' || h[9] == '/')) return 1;
-    if (strncmp(h, "127.", 4) == 0) {   /* an IPv4 literal, not a name such as 127.example.com */
-        size_t n = strspn(h, "0123456789.");
-        return h[n] == 0 || h[n] == ':' || h[n] == '/';
-    }
-    if (strncmp(h, "[::1]", 5) == 0) return 1;
-    return 0;
+    CURLU *p = curl_url();
+    char *h = NULL;
+    int ok = 0;
+    if (p && curl_url_set(p, CURLUPART_URL, u, 0) == CURLUE_OK && curl_url_get(p, CURLUPART_HOST, &h, 0) == CURLUE_OK && h)
+        ok = strcasecmp(h, "localhost") == 0 || strcmp(h, "[::1]") == 0
+            || (strncmp(h, "127.", 4) == 0 && h[strspn(h, "0123456789.")] == 0);   /* a literal, not 127.example.com */
+    curl_free(h); curl_url_cleanup(p);
+    return ok;
 }
 
 /* TLS roots. SSL_CERT_FILE wins. On macOS, a libcurl built with Apple SecTrust (Homebrew curl,
@@ -459,6 +456,8 @@ static int jc_sb_denied(const char *o, size_t n) {
     return 0;
 }
 
+/* Kills the command's process group, or the process itself if it has not made its own group yet. */
+static void jc_run_kill(pid_t pid) { if (kill(-pid, SIGKILL) != 0) kill(pid, SIGKILL); }
 /* Run `/bin/sh -c cmd` in cwd (empty = current), stdout+stderr merged into out.
    timeout_ms <= 0 means none. Returns exit code, 124 on timeout, -1 on spawn failure. */
 static int32_t jc_run(sl_u8 cmd, sl_u8 cwd, int64_t timeout_ms, gs_rref out) {
@@ -468,9 +467,11 @@ static int32_t jc_run(sl_u8 cmd, sl_u8 cwd, int64_t timeout_ms, gs_rref out) {
     pid_t pid = fork();
     if (pid < 0) { free(c); free(d); close(fds[0]); close(fds[1]); return -1; }
     jc_install_cleanup();
-    if (pid > 0) { setpgid(pid, pid); jc_run_pgid = pid; }
+    if (pid > 0) jc_run_pgid = pid;
     if (pid == 0) {
-        setpgid(0, 0);
+        /* Own session, so no controlling terminal: otherwise a sandboxed command could open /dev/tty and push
+           keystrokes (TIOCSTI) into jgoose or the user's shell. Also makes pid a process group for kill(-pid). */
+        if (setsid() < 0) _exit(127);
         dup2(fds[1], 1); dup2(fds[1], 2);
         close(fds[0]); close(fds[1]);
         int devnull = open("/dev/null", O_RDONLY); if (devnull >= 0) { dup2(devnull, 0); close(devnull); }
@@ -495,8 +496,8 @@ static int32_t jc_run(sl_u8 cmd, sl_u8 cwd, int64_t timeout_ms, gs_rref out) {
     jc_run_sigint = 0; jc_run_cancel = 0;
     void (*old_int)(int) = signal(SIGINT, jc_run_on_sigint);
     for (;;) {
-        if (jc_run_sigint) { kill(-pid, SIGKILL); cancelled = 1; break; }
-        if (jc_raw_on && jc_input_cancel()) { kill(-pid, SIGKILL); cancelled = 1; break; }
+        if (jc_run_sigint) { jc_run_kill(pid); cancelled = 1; break; }
+        if (jc_raw_on && jc_input_cancel()) { jc_run_kill(pid); cancelled = 1; break; }
         int r = jc_wait_fd(fds[0], 100);
         if (r > 0) {
             ssize_t n = read(fds[0], buf, sizeof buf);
@@ -517,7 +518,7 @@ static int32_t jc_run(sl_u8 cmd, sl_u8 cwd, int64_t timeout_ms, gs_rref out) {
         if (timeout_ms > 0) {
             struct timespec t1; clock_gettime(CLOCK_MONOTONIC, &t1);
             int64_t el = (t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000;
-            if (el > timeout_ms) { kill(-pid, SIGKILL); timed_out = 1; break; }
+            if (el > timeout_ms) { jc_run_kill(pid); timed_out = 1; break; }
         }
     }
     close(fds[0]);
@@ -722,7 +723,7 @@ static int32_t jc_proc_read(int32_t h, int32_t wait_ms, gs_rref out) {
     return 1;
 }
 static void jc_kill_children(void) {
-    if (jc_run_pgid > 0) kill(-jc_run_pgid, SIGKILL);
+    if (jc_run_pgid > 0) jc_run_kill(jc_run_pgid);
     for (int i = 0; i < JC_MAXPROCS; i++) if (jc_procs[i].pid && !jc_procs[i].exited) kill(-jc_procs[i].pid, SIGKILL);
 }
 /* Asks the child's process group to stop (SIGTERM), so a jgoose child can clean up its own children. */

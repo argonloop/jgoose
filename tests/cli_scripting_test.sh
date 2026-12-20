@@ -61,6 +61,11 @@ echo two > f.txt; git add f.txt
 err=$(git commit -qm two 2>&1); rc=$?
 [ $rc != 0 ]; check $? "commit blocked when the reply starts with BLOCK" "$err"
 grep -q '+two' "$work/requests.log"; check $? "hook sends the staged diff"
+# the review said BLOCK and then ended with an error (cut off, over budget): the verdict counts
+printf '#!/bin/sh\necho "BLOCK: half a review"\nexit 1\n' > "$work/halfbin"; chmod +x "$work/halfbin"
+sed "s|'$bin'|'$work/halfbin'|" .git/hooks/pre-commit > "$work/hook" && cp "$work/hook" .git/hooks/pre-commit
+grep -q halfbin .git/hooks/pre-commit && ! git commit -qm two >/dev/null 2>&1; check $? "BLOCK stops the commit even when the review ended with an error"
+printf '#!/bin/sh\nexit 1\n' > "$work/halfbin"; git commit -qm two >/dev/null 2>&1; check $? "a review that failed without a verdict allows the commit"
 "$bin" hook uninstall pre-commit >/dev/null; [ ! -e .git/hooks/pre-commit ]; check $? "hook uninstall removes it"
 printf '#!/bin/sh\nexit 0\n' > .git/hooks/pre-commit
 "$bin" hook install pre-commit >/dev/null 2>&1; [ $? = 1 ]; check $? "refuses to overwrite a foreign hook"

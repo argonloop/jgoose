@@ -132,6 +132,41 @@ class H(BaseHTTPRequestHandler):
         usage = {"choices": [], "usage": {"prompt_tokens": 100, "completion_tokens": 7}}
         if "COSTLY" in text:  # OpenRouter-style exact cost, for budget tests
             usage["usage"]["cost"] = 0.5
+        if text.startswith("Summarize this conversation") and "SUMFAIL" in text:
+            data = b'{"error":{"message":"upstream request cancelled"}}'
+            self.send_response(400)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if "CUTOFF" in text:
+            # CUTOFF:<think|text|tool>:<limit the model needs>[:<limit above which the API says 400>[:bad]] (bad: the 400 is about something else)
+            kind, need, top, why = (text.split("CUTOFF:", 1)[1].split()[0].split(":") + ["0", ""])[:4]
+            limit = body.get("max_tokens") or body.get("max_completion_tokens") or 0
+            if int(top) and limit > int(top):
+                msg = "unsupported message content" if why == "bad" else "max_tokens: %d > %s, the maximum allowed" % (limit, top)
+                data = json.dumps({"error": {"message": msg}}).encode()
+                self.send_response(400)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            if limit < int(need) and not has_tool_result:
+                delta = {"think": {"reasoning": "hmm " * 20}, "text": {"content": "first half, "},
+                         "tool": {"tool_calls": [{"index": 0, "id": "call_c", "type": "function", "function": {
+                             "name": "write", "arguments": '{"file_path":"cut.txt","content":"par'}}]}}[kind]
+                self.sse([{"choices": [{"index": 0, "delta": delta, "finish_reason": "length"}]}, usage])
+            elif kind == "tool" and not has_tool_result:
+                self.sse([{"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "id": "call_d", "type": "function", "function": {
+                    "name": "write", "arguments": json.dumps({"file_path": "cut.txt", "content": "whole"})}}]}, "finish_reason": "tool_calls"}]}, usage])
+            else:
+                self.sse([{"choices": [{"index": 0, "delta": {"content": "complete answer"}, "finish_reason": "stop"}]}, usage])
+            return
+        if text.startswith("[jgoose] Your reply was cut off"):
+            self.sse([{"choices": [{"index": 0, "delta": {"content": "second half"}, "finish_reason": "stop"}]}, usage])
+            return
         if "DELAY1" in text:
             time.sleep(1)
         if "FAIL500" in text:

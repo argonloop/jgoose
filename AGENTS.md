@@ -1,14 +1,14 @@
-# jcode-goose
+# jgoose
 
 Rebuild of jcode (https://github.com/1jehuang/jcode, Rust) in the Goose language (~/goose, docs in ~/goose/docs:
 tutorial.md, reference.md, stdlib.md, "Goose for C++ and Rust Programmers Translating Common Patterns.md").
 The Rust original is cloned read-only at ./upstream-ref for behavior reference (tools in upstream-ref/src/tool, providers in crates/jcode-provider-*).
 
-Build: `goose build jcode.goose && ./jcode "prompt"` (needs a real C compiler; `goose run` does not link libcurl).
-Check only: `goose check jcode.goose`.
+Build: `goose build jgoose.goose && ./jgoose "prompt"` (needs a real C compiler; `goose run` does not link libcurl).
+Check only: `goose check jgoose.goose`.
 
 Layout (one owner per file, keep the public signatures stable):
-- jcode.goose        entry, REPL (coordinator)
+- jgoose.goose        entry, REPL (coordinator)
 - src/types.goose    shared data model jc::Block / jc::Msg / jc::Config (coordinator only)
 - src/sys.goose + native/shim.h   HTTP (libcurl, blocking + streaming), subprocess, cwd (coordinator; ask before changing)
 - src/agent.goose    turn loop (coordinator)
@@ -37,5 +37,5 @@ Goose gotchas found so far:
 - sys proc API (native/shim.h): proc_open/write/close_stdin/read/exit_code/kill/close, self_exe. See tests/proc_test.goose.
 - Stub modules with fixed signatures: src/undo.goose, src/hooks.goose (agent-tools lane), src/pricing.goose (provider-cost lane),
   src/mcp.goose, src/subagent.goose (mcp-subagents lane).
-- Headless: `jgoose -p "task" [--json] [--yes] [--model id@provider]` (ui-commands lane, in jcode.goose) prints the final answer,
+- Headless: `jgoose -p "task" [--json] [--yes] [--model id@provider]` (ui-commands lane, in jgoose.goose) prints the final answer,
   or with --json one object: {"result","session","model","usage":{"input_tokens","output_tokens"},"cost_usd","is_error"}.

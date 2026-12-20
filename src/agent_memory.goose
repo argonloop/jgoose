@@ -19,7 +19,7 @@ fn run_trim(cmd: const u8[:], cwd: const u8[:], out: u8[>..]&) -> bool {
 
 fn global_path(cfg: const jc::Config&, out: u8[>..]&) {
     if cfg.home.len > 0 { out.append(cfg.home); }
-    else { var h: u8[>..] = []; ::env("HOME", h); out.append(h); out.append("/.jcode-goose"); }
+    else { var h: u8[>..] = []; ::env("HOME", h); out.append(h); out.append("/.jgoose"); }
     out.append("/JGOOSE.md");
 }
 

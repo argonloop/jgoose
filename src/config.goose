@@ -42,10 +42,10 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
     cfg.cwd.clear(); cfg.cwd.append(cwd);
     // home
     var home: u8[>..] = [];
-    if !::env("JCODE_HOME", home) || home.len == 0 {
-        home.clear(); var h: u8[>..] = []; ::env("HOME", h); home.append(h); home.append("/.jcode-goose");
+    if !::env("JGOOSE_HOME", home) || home.len == 0 {
+        home.clear(); var h: u8[>..] = []; ::env("HOME", h); home.append(h); home.append("/.jgoose");
     }
-    guard fits(home, 1000, "JCODE_HOME", err) else { return false; }
+    guard fits(home, 1000, "JGOOSE_HOME", err) else { return false; }
     cfg.home.clear(); cfg.home.append(home);
     ::make_dir(home); ::make_dir(str(home, "/sessions"));
 
@@ -118,7 +118,7 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
     }
 
     var prov: u8[>..] = [];
-    var env_p: u8[>..] = []; ::env("JCODE_PROVIDER", env_p);
+    var env_p: u8[>..] = []; ::env("JGOOSE_PROVIDER", env_p);
     if flag_provider.len > 0 { prov.append(flag_provider); }
     else if env_p.len > 0 { prov.append(env_p); }
     else if file_provider.len > 0 { prov.append(file_provider); }
@@ -146,8 +146,8 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
     if file_fb.len > 0 && file_fb.len <= 128 { cfg.fallback_model.clear(); cfg.fallback_model.append(file_fb); }
 
     var em: u8[>..] = []; var eu: u8[>..] = [];
-    ::env("JCODE_MODEL", em); ::env("JCODE_BASE_URL", eu);
-    guard fits(em, 128, "JCODE_MODEL", err) && fits(eu, 256, "JCODE_BASE_URL", err) && fits(flag_model, 128, "--model", err) else { return false; }
+    ::env("JGOOSE_MODEL", em); ::env("JGOOSE_BASE_URL", eu);
+    guard fits(em, 128, "JGOOSE_MODEL", err) && fits(eu, 256, "JGOOSE_BASE_URL", err) && fits(flag_model, 128, "--model", err) else { return false; }
     guard cfg.api_key.len < 512 else { err.append("API key is too long"); return false; }
     if em.len > 0 { cfg.model.clear(); cfg.model.append(em); }
     if eu.len > 0 { cfg.base_url.clear(); cfg.base_url.append(eu); }
@@ -155,7 +155,7 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
     return true;
 }
 
-// Fills cfg from defaults, ~/.jcode-goose/config.json, env and CLI args. Returns false + err on bad args.
+// Fills cfg from defaults, ~/.jgoose/config.json, env and CLI args. Returns false + err on bad args.
 fn load(cfg: jc::Config&, args: Args&, err: u8[>..]&) -> bool {
     let a = ::args();
     return load_from(cfg, args, a, err);
@@ -176,8 +176,8 @@ fn usage() {
     print("  --verbose, -v  verbose output");
     print("  --help, -h     this help");
     print("  --version, -V  print version");
-    print("env: ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY JCODE_PROVIDER JCODE_MODEL JCODE_BASE_URL JCODE_HOME");
-    print("config: ~/.jcode-goose/config.json {provider, model, base_url, max_tokens, fallback_model}");
+    print("env: ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY JGOOSE_PROVIDER JGOOSE_MODEL JGOOSE_BASE_URL JGOOSE_HOME");
+    print("config: ~/.jgoose/config.json {provider, model, base_url, max_tokens, fallback_model}");
 }
 
 // User-facing provider name: OpenRouter runs on the OpenAI-compatible client, so derive it from the URL.

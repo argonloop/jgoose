@@ -1,4 +1,4 @@
-// Slash commands, ported from jcode (upstream-ref/crates/jcode-tui/src/tui/app/input_help.rs
+// Slash commands (help texts follow input_help.rs in the reference implementation
 // and commands*.rs). OWNER: slash-commands lane. Keep the signatures stable.
 namespace commands;
 import std;
@@ -70,7 +70,7 @@ let MODELS_OPENAI = ["gpt-5.5", "gpt-5.4", "gpt-5.4-mini"];
 let MODELS_OPENROUTER = ["anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5", "openai/gpt-6.3-astra",
                          "x-ai/grok-4.7", "z-ai/glm-5.4", "moonshotai/kimi-k3.1-pro"];
 
-// Detailed help, wording from jcode's input_help.rs adapted to jgoose. False if unknown.
+// Detailed help for each command. False if unknown.
 fn long_help(name: const u8[:], out: u8[>..]&) -> bool {
     if name == "help" { out.append("/help\nShow general command list.\n\n/help <command>\nShow detailed help for one command."); }
     else if name == "quit" || name == "exit" { out.append("/quit  or  /exit\nExit jgoose."); }
@@ -208,13 +208,10 @@ fn show_help(cfg: const jc::Config&, out: u8[>..]&) {
     }
     var cl: u8[>..] = []; list_custom(cfg, cl);
     if cl.len > 0 {
-        out.append("Custom commands (.jgoose/commands, .claude/commands, ~/.jcode-goose/commands):\n");
+        out.append("Custom commands (.jgoose/commands, .claude/commands, ~/.jgoose/commands):\n");
         each_split(cl, '\n') { guard it.len > 0; let n, d, _h = split_once(it, '\t');
             out.append(str("  ", n)); var w = 14 - n.len; while w > 0 { out.push(32); w--; } out.append(d); out.push('\n'); };
     }
-    out.append("Not available in jgoose: ");
-    var first = true;
-    for u in UNAVAILABLE { if !first { out.append(", "); } first = false; out.push('/'); out.append(u); }
 }
 
 // Live model ids from the active provider's GET {base_url}/models (OpenAI, OpenRouter and Anthropic
@@ -427,7 +424,7 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
         } else { show_help(cfg, out); }
         ui::info(out); return NONE;
     }
-    if cmd == "version" { ui::info(str("jgoose ", jc::VERSION, " (Goose rebuild of jcode)")); return NONE; }
+    if cmd == "version" { ui::info(str("jgoose ", jc::VERSION, "")); return NONE; }
     if cmd == "id" { ui::info(str("session: ", cfg.session_id, "\nversion: jgoose ", jc::VERSION)); return NONE; }
     if cmd == "info" {
         var bms: Bm[>..] = []; load_bookmarks(cfg, bms);

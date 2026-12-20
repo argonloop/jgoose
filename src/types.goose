@@ -34,7 +34,7 @@ struct Config {
     base_url: u8[..256],    // e.g. https://api.anthropic.com or https://api.openai.com/v1
     max_tokens: i64,
     cwd: u8[..1024],        // working directory tools run in
-    home: u8[..1024],       // ~/.jcode-goose
+    home: u8[..1024],       // ~/.jgoose
     session_id: u8[..64],
     auto_approve: bool,     // run bash without asking
     mode: u8,               // MODE_NORMAL | MODE_AUTO_EDIT | MODE_PLAN (Shift+Tab cycles)

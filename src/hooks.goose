@@ -195,5 +195,5 @@ fn status(cfg: const jc::Config&, out: u8[>..]&) {
             };
         };
     };
-    if out.len == start { out.append("no hooks configured (~/.jcode-goose/hooks.json, ./.jgoose/hooks.json)"); }
+    if out.len == start { out.append("no hooks configured (~/.jgoose/hooks.json, ./.jgoose/hooks.json)"); }
 }

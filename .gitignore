@@ -1,14 +1,12 @@
 upstream-ref/
-/jcode
+/jgoose
 *.o
 tests/tools_test
 tests/session_cli_test
 tests/provider_test
-/jgoose
 tests/commands_test
 tests/agent_features_test
 tests/render_test
-tests/provider_test
 tests/proc_test
 /build/
 /dist/

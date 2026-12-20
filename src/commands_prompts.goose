@@ -1,4 +1,4 @@
-// Prompt-template texts for workflow slash commands, ported from jcode
+// Prompt-template texts for workflow slash commands, ported from the reference implementation
 // (commands.rs, commands_improve.rs, commands_plan.rs). OWNER: slash-commands lane.
 namespace cmdp;
 import std;

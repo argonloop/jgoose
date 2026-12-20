@@ -1,8 +1,8 @@
-/* jcode-goose native shim: the parts Goose v1 stdlib lacks.
+/* jgoose native shim: the parts Goose v1 stdlib lacks.
    HTTP (libcurl), subprocesses, cwd. Uses Goose generated types:
    sl_u8 (data,len) for const u8[:] and gs_rref + gs_bld_append for u8[>..]&. */
-#ifndef JCODE_SHIM_H
-#define JCODE_SHIM_H
+#ifndef JGOOSE_SHIM_H
+#define JGOOSE_SHIM_H
 #include <curl/curl.h>
 #include <stdio.h>
 #include <stdlib.h>

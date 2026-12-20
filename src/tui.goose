@@ -1,4 +1,4 @@
-// Full-screen chat window, modelled on jcode's TUI (upstream-ref/crates/jcode-tui).
+// Full-screen chat window.
 // OWNER: tui-window lane. Keep `run` stable. Rendering and terminal state live in tui_view.
 namespace tui;
 import std;

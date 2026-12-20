@@ -1,4 +1,4 @@
-// Run: JCODE_HOME=$(mktemp -d) ./ui_commands_test
+// Run: JGOOSE_HOME=$(mktemp -d) ./ui_commands_test
 import std;
 import os;
 import src.types;
@@ -15,7 +15,7 @@ fn blk(kind: u8, id: const u8[:], name: const u8[:], text: const u8[:], err: boo
 
 fn main() {
     var home: u8[>..] = [];
-    guard ::env("JCODE_HOME", home) && home.len > 0 else { print("set JCODE_HOME to a temp dir"); exit(2); }
+    guard ::env("JGOOSE_HOME", home) && home.len > 0 else { print("set JGOOSE_HOME to a temp dir"); exit(2); }
     let cwd = str(home, "/proj");
     ::make_dir(home); ::make_dir(str(home, "/sessions")); ::make_dir(cwd);
 

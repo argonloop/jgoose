@@ -8,11 +8,11 @@
 #
 # Environment:
 #   JGOOSE_INSTALL_DIR   where the binary goes (default: ~/.local/bin)
-#   JGOOSE_REPO          GitHub owner/repo for downloads (default: Marius-prog/jcode-goose)
+#   JGOOSE_REPO          GitHub owner/repo for downloads (default: Marius-prog/jgoose)
 #   JGOOSE_VERSION       release to download, e.g. 0.3.1 (default: latest)
 set -eu
 
-REPO=${JGOOSE_REPO:-Marius-prog/jcode-goose}
+REPO=${JGOOSE_REPO:-Marius-prog/jgoose}
 DEST=${JGOOSE_INSTALL_DIR:-$HOME/.local/bin}
 
 say() { printf '%s\n' "$*"; }

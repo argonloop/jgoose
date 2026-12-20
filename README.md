@@ -1,6 +1,6 @@
 # jgoose
 
-**A terminal coding agent, rebuilt from [jcode](https://github.com/1jehuang/jcode) in the [Goose](https://github.com/aardappel/goose) language.**
+**A terminal coding agent written in the [Goose](https://github.com/aardappel/goose) language.**
 
 It is one small native binary with a full-screen chat, file and shell tools, MCP, subagents, and every model on OpenRouter.
 
@@ -35,7 +35,7 @@ It is one small native binary with a full-screen chat, file and shell tools, MCP
 ./install.sh jgoose-0.3.1-linux-x86_64.tar.gz
 
 # or straight from GitHub releases
-curl -fsSL https://raw.githubusercontent.com/Marius-prog/jcode-goose/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Marius-prog/jgoose/main/install.sh | sh
 ```
 
 The installer picks the right archive for your OS and CPU and checks it against `SHA256SUMS`. It installs to `~/.local/bin/jgoose`. Set `JGOOSE_INSTALL_DIR` to install somewhere else, `JGOOSE_REPO` to download from a different `owner/repo`, and `JGOOSE_VERSION` to pin a release.
@@ -95,9 +95,9 @@ git diff | jgoose -p - --model anthropic/claude-sonnet-5.5@openrouter
 **Long sessions.** Sessions are saved automatically, with `/resume`, `/rewind`, `/export` to markdown, and `/cost`. The conversation is compacted automatically at 80% of the context window.
 
 **Extending it.**
-- MCP servers over stdio or HTTP: `.mcp.json` in the project, or `~/.jcode-goose/mcp.json`.
+- MCP servers over stdio or HTTP: `.mcp.json` in the project, or `~/.jgoose/mcp.json`.
 - Custom slash commands: `.jgoose/commands/<name>.md`, using `$ARGUMENTS`, `$1`, `$2`, ...
-- Hooks in Claude Code format: `.jgoose/hooks.json` or `~/.jcode-goose/hooks.json`, with `PreToolUse` and `PostToolUse` events.
+- Hooks in Claude Code format: `.jgoose/hooks.json` or `~/.jgoose/hooks.json`, with `PreToolUse` and `PostToolUse` events.
 - Project instructions from `AGENTS.md`, `CLAUDE.md` and `JGOOSE.md`. `/init` writes one for you.
 
 ## Slash commands
@@ -114,7 +114,7 @@ Type `/help` for the full list, or `/help <command>` for details.
 
 ## Configuration
 
-`~/.jcode-goose/config.json` (written by `/model` and `/fallback`):
+`~/.jgoose/config.json` (written by `/model` and `/fallback`):
 
 ```json
 {
@@ -125,15 +125,15 @@ Type `/help` for the full list, or `/help <command>` for details.
 }
 ```
 
-Environment variables: `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` for keys. `JCODE_PROVIDER`, `JCODE_MODEL` and `JCODE_BASE_URL` override the config file, with any OpenAI-compatible endpoint accepted as the base URL. `JCODE_HOME` changes the data directory, which defaults to `~/.jcode-goose`. On Linux, `SSL_CERT_FILE` points to a custom CA bundle.
+Environment variables: `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` for keys. `JGOOSE_PROVIDER`, `JGOOSE_MODEL` and `JGOOSE_BASE_URL` override the config file, with any OpenAI-compatible endpoint accepted as the base URL. `JGOOSE_HOME` changes the data directory, which defaults to `~/.jgoose`. On Linux, `SSL_CERT_FILE` points to a custom CA bundle.
 
 ## Building from source
 
 You need [Goose](https://github.com/aardappel/goose), a C compiler and libcurl.
 
 ```sh
-goose build jcode.goose && ./jgoose      # dev build for this machine
-goose check jcode.goose                  # typecheck only
+goose build jgoose.goose && ./jgoose      # dev build for this machine
+goose check jgoose.goose                  # typecheck only
 
 scripts/release.sh                       # all release archives into dist/
 scripts/release.sh macos                 # just the macOS universal binary (needs Xcode CLT)
@@ -143,7 +143,3 @@ scripts/release.sh linux                 # static Linux x86_64 + arm64 (needs Do
 The release build turns the program into one portable C file (`goose -o jgoose.c --standalone`). On macOS it compiles that for arm64 and x86_64 and joins them with `lipo`. For Linux it compiles in Alpine containers against a static libcurl and OpenSSL.
 
 Tests are self-checking programs in `tests/`. Build one and run it from the repo root: `goose build tests/tools_test.goose && ./tests/tools_test`. See `AGENTS.md` for the source layout and Goose notes.
-
-## Credits
-
-jgoose rebuilds [jcode](https://github.com/1jehuang/jcode) by Jeremy Huang (MIT), following its tools, providers and slash commands.

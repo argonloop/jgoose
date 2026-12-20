@@ -17,7 +17,7 @@ rm -rf "$B"; mkdir -p "$B" "$D"
 
 # 1. One portable C file (program + Goose runtime), next to the native shim.
 echo "== goose -> C (v$VER)"
-goose -o "$B/jgoose.c" jcode.goose --standalone
+goose -o "$B/jgoose.c" jgoose.goose --standalone
 sed -i.bak 's|#include ".*native/shim.h"|#include "shim.h"|' "$B/jgoose.c" && rm -f "$B/jgoose.c.bak"
 cp native/shim.h native/anchor.c "$B/"
 

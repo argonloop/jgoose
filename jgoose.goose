@@ -1,4 +1,4 @@
-// jcode-goose: a coding agent in Goose. Entry point. OWNER: coordinator.
+// jgoose: a coding agent in Goose. Entry point. OWNER: coordinator.
 import std;
 import os;
 import src.types;

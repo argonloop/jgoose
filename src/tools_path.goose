@@ -89,7 +89,7 @@ fn check_write(cfg: const jc::Config&, path: const u8[:], err: u8[>..]&) -> bool
     }
     var h: u8[>..] = []; ::env("HOME", h);
     var protected_dirs: u8[>..] = [];
-    if h.len > 0 { protected_dirs.append(str(h, "/.jcode-goose\n")); }
+    if h.len > 0 { protected_dirs.append(str(h, "/.jgoose\n")); }
     if cfg.home.len > 0 { protected_dirs.append(str(cfg.home, "\n")); }
     var bad = false;
     each_split(protected_dirs, '\n') { d =>

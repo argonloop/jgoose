@@ -11,7 +11,7 @@ fn main() {
     // args
     var cfg = config::new_config(); var args = config::new_args(); var err: u8[>..] = [];
     var argv: (const u8[:])[>..] = [];
-    argv.push("jcode"); argv.push("--provider"); argv.push("openrouter"); argv.push("--model"); argv.push("x/y");
+    argv.push("jgoose"); argv.push("--provider"); argv.push("openrouter"); argv.push("--model"); argv.push("x/y");
     argv.push("--yes"); argv.push("--resume"); argv.push("abc"); argv.push("fix"); argv.push("the bug");
     check(config::load_from(cfg, args, argv, err), "load_from ok");
     check(cfg.provider == "openai", "openrouter maps to openai");
@@ -21,7 +21,7 @@ fn main() {
     check(args.resume == "abc", "--resume");
     check(args.prompt == "fix the bug", "prompt joined");
     var c2 = config::new_config(); var a2 = config::new_args(); var e2: u8[>..] = [];
-    var bad: (const u8[:])[>..] = []; bad.push("jcode"); bad.push("--bogus");
+    var bad: (const u8[:])[>..] = []; bad.push("jgoose"); bad.push("--bogus");
     check(!config::load_from(c2, a2, bad, e2), "unknown flag rejected");
 
     // session round trip

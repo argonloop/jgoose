@@ -55,7 +55,7 @@ fn is_digit(c: u8) -> bool { return c >= '0' && c <= '9'; }
 fn cache_path(cfg: const jc::Config&, out: u8[>..]&) {
     if cfg.home.len > 0 { out.append(cfg.home); out.append("/models_cache.json"); return; }
     var h: u8[>..] = [];
-    if ::env("HOME", h) { out.append(h); out.append("/.jcode-goose/models_cache.json"); }
+    if ::env("HOME", h) { out.append(h); out.append("/.jgoose/models_cache.json"); }
 }
 
 // Loads (refreshing if older than 24h or missing) the compact cache text into out.

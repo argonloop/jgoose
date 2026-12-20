@@ -10,6 +10,8 @@ import src.types;
 import src.sys;
 import src.ui;
 import src.sandbox;
+import src.proof;
+import src.inj;
 
 let DIR = ".jgoose-try";
 
@@ -28,8 +30,31 @@ fn sq(s: const u8[:], out: u8[>..]&) {
 }
 
 fn git(cwd: const u8[:], args: const u8[:], out: u8[>..]&) -> i32 {
-    return sys::run(str("git ", args), cwd, 120000, out);
+    return sys::run(str(sys::GIT, " ", args), cwd, 120000, out);
 }
+
+// git for a worktree whose files nobody looked at: names its git dir instead of trusting the .git file in there.
+fn git_in(gd: const u8[:], wt: const u8[:], args: const u8[:], out: u8[>..]&) -> i32 {
+    var c: u8[>..] = []; c.append(sys::GIT);
+    c.append(" -c core.fsmonitor=false -c core.hooksPath=/dev/null -c diff.ignoreSubmodules=dirty --git-dir="); sq(gd, c); c.append(" --work-tree="); sq(wt, c); c.push(' '); c.append(args);
+    return sys::run(c, wt, 120000, out);
+}
+// Git runs the repository's filter programs when it adds files, and one like "sh ./clean.sh" is a project file that the run
+// could have edited. name = the first such filter. Only the exact commands that git-lfs installs are known to be safe, and
+// only without extensions, which are programs git-lfs runs itself. Empty: safe to add and commit.
+let LFS = ["git-lfs clean -- %f", "git-lfs filter-process", "git-lfs filter-process --skip"];
+fn own_filter(gd: const u8[:], wt: const u8[:], name: u8[>..]&) {
+    var o: u8[>..] = [];
+    git_in(gd, wt, "config -z --get-regexp '^(filter[.].*[.](clean|process)|lfs[.]extension[.].*)$'", o);
+    each_split(o, 0) {
+        let key, val, _v = split_once(it, '\n');
+        guard key.len > 0 && name.len == 0;
+        var known = false;
+        if !starts_with(key, "lfs.") { for l in LFS { if val == l { known = true; } } }
+        if !known { name.append(key); }
+    };
+}
+let AS_JGOOSE = "-c user.name=jgoose -c user.email=jgoose@localhost -c commit.gpgsign=false ";
 
 // Repo top level of cwd, false if not a git repo.
 fn toplevel(cwd: const u8[:], top: u8[>..]&) -> bool {
@@ -46,7 +71,8 @@ fn dirty(top: const u8[:], what: u8[>..]&) -> bool {
     return false;
 }
 
-fn ensure_excluded(top: const u8[:]) {
+fn ensure_excluded(top: const u8[:]) { exclude(top, ".jgoose-try/"); }
+fn exclude(top: const u8[:], what: const u8[:]) {
     var p: u8[>..] = [];
     guard git(top, "rev-parse --git-path info/exclude", p) == 0 else { return; }
     var path: u8[>..] = [];
@@ -54,9 +80,9 @@ fn ensure_excluded(top: const u8[:]) {
     if rel.len > 0 && rel[0] != '/' { path.append(str(top, "/")); }
     path.append(rel);
     var t: u8[>..] = []; ::read_file(path, t);
-    guard find(t, ".jgoose-try/") < 0 else { return; }
+    guard find(t, what) < 0 else { return; }
     if t.len > 0 && t[t.len - 1] != '\n' { t.push('\n'); }
-    t.append(".jgoose-try/\n");
+    t.append(what); t.push('\n');
     var d: u8[>..] = []; let dd, _r, _ok = split_once(path, "/exclude"); d.append(dd);
     ::make_dir(d);
     ::write_file(path, t);
@@ -95,7 +121,8 @@ fn goal(history: const jc::Msg[:], out: u8[>..]&) {
     }
 }
 
-struct Result { ok: bool, is_error: bool, cost: f64, text: u8[>..] }
+struct GitDir { p: u8[..1024] }   // empty = the worktree could not be made
+struct Result { ok: bool, is_error: bool, untrusted: bool = false, cost: f64, text: u8[>..] }
 
 fn read_result(path: const u8[:], r: Result&) {
     var t: u8[>..] = [];
@@ -106,6 +133,7 @@ fn read_result(path: const u8[:], r: Result&) {
         if k == "result" { scratch.clear(); r.text.append(json::read_string(rd, scratch)); }
         else if k == "is_error" { r.is_error = json::read_bool(rd); }
         else if k == "cost_usd" { r.cost = json::read_number(rd); }
+        else if k == "untrusted" { r.untrusted = json::read_bool(rd); }
         else { json::skip(rd); }
     };
     r.ok = json::finish(rd);
@@ -122,12 +150,87 @@ fn tests_line(text: const u8[:], out: u8[>..]&) {
     };
 }
 
+// Exit code of the check in approach i, -1 when none ran.
+fn check_result(top: const u8[:], i: i64) -> i64 {
+    var t: u8[>..] = [];
+    guard ::read_file(str(top, "/", DIR, "/", i, ".check"), t) else { return -1; }
+    let c, _tip, _s = split_once(trim(t), ' ');
+    let n, ok = parse_int(c);
+    return if ok && n >= 0 { n } else { -1 };
+}
+// The check's verdict is about one commit. False when the branch has moved since.
+fn still_checked(top: const u8[:], i: i64, id: u8[>..]&) -> bool {
+    var t: u8[>..] = []; ::read_file(str(top, "/", DIR, "/", i, ".check"), t);
+    let _c, tip, _s = split_once(trim(t), ' ');
+    var now: u8[>..] = [];
+    guard git(top, str("rev-parse --verify refs/heads/jgoose-try/", i), now) == 0 && tip.len > 0 && trim(now) == tip else { return false; }
+    id.append(tip); return true;
+}
+// The cheapest approach that passed the check, 0 when there is none.
+fn best(top: const u8[:], st: const State&) -> i64 {
+    var b: i64 = 0; var cost = 0.0;
+    for i in 1..st.n + 1 {
+        guard check_result(top, i) == 0;
+        var r = Result { ok: false, is_error: false, cost: 0.0, text: [] };
+        read_result(str(top, "/", DIR, "/", i, ".json"), r);
+        if r.ok && (b == 0 || r.cost < cost) { b = i; cost = r.cost; }
+    }
+    return b;
+}
+// Runs the check in every worktree. The code there was written without anyone looking, so it is sandboxed like the runs were.
+// False when the user cancelled.
+fn run_checks(cfg: const jc::Config&, d: const u8[:], gds: const GitDir[:], check: const u8[:]) -> bool {
+    let m = if sandbox::mode == sandbox::OFF && !sandbox::chosen { sandbox::ON } else { sandbox::mode };
+    let old = sandbox::mode; let old_strict = sandbox::strict;
+    var w: u8[>..] = []; var go = true; var i = 0;
+    for gd in gds {
+        i++;
+        let wt = str(d, "/", i);
+        ::delete_file(str(wt, ".check"));
+        guard go && gd.p.len > 0 && ::is_dir(wt) && wt.len <= 1024;
+        var r = Result { ok: false, is_error: false, cost: 0.0, text: [] }; read_result(str(wt, ".json"), r);
+        let wary = !inj::off && (!r.ok || r.untrusted || inj::active());   // what it read (unknown without a result) may have told it to change what the check runs
+        var c2 = copy(cfg); c2.cwd.clear(); c2.cwd.append(wt);
+        sandbox::strict = old_strict || wary;
+        sandbox::apply(c2, m, w);
+        if wary && !(sandbox::mode == sandbox::ON && sandbox::enforced && (sandbox::backend() != "bwrap" || !sandbox::host_socket(c2))) {
+            if ui::choose(str("Approach ", i, " may have read untrusted content and the check is not contained by the sandbox. Run it?"), "Yes, run the check\nNo, skip it") != 0 { ui::info(str("approach ", i, ": check skipped")); continue; }
+        }
+        ui::info(str("checking approach ", i, ": ", check));
+        var o: u8[>..] = [];
+        let code = sys::run(check, wt, proof::CHECK_MS, o);
+        if sys::run_cancelled() != 0 { go = false; continue; }
+        // What the check changed in tracked files belongs to the version that passed. New files do not: everything was
+        // committed before, so they are the check's own output and the next run makes them again. The sandbox keeps the check away
+        // from the repository, so this part runs outside it.
+        sandbox::apply(cfg, sandbox::OFF, w);
+        var ch: u8[>..] = []; var tip: u8[>..] = []; var saved = true;
+        git_in(gd.p, wt, "status --porcelain --untracked-files=no --ignore-submodules=dirty", ch);
+        if trim(ch).len > 0 {
+            ch.clear();
+            saved = git_in(gd.p, wt, str(AS_JGOOSE, "commit -q -a --no-verify -m 'jgoose try ", i, ": changes made by the check'"), ch) == 0;
+        }
+        git_in(gd.p, wt, "rev-parse HEAD", tip);
+        if !saved { ::write_file(str(wt, ".unsaved"), ""); }
+        ::write_file(str(wt, ".check"), str(if saved { code } else { 1 }, " ", trim(tip), "\n"));
+        ::write_file(str(wt, ".check.out"), o);
+    }
+    sandbox::strict = old_strict;
+    w.clear(); sandbox::apply(cfg, old, w);
+    return go;
+}
+
+// True when approach i has changes that are only in its worktree: its branch says nothing about them.
+fn refused(top: const u8[:], i: i64) -> bool { return ::file_exists(str(top, "/", DIR, "/", i, ".refused")); }
+
 fn summary(top: const u8[:], st: const State&, out: u8[>..]&) {
     out.append(str("try base ", st.base[0..min(12, st.base.len)], ", ", st.n, " approaches\n"));
+    var checked = false;
     for i in 1..st.n + 1 {
         var ap: u8[>..] = []; ::read_file(str(top, "/", DIR, "/", i, ".prompt.approach"), ap);
         var r = Result { ok: false, is_error: false, cost: 0.0, text: [] };
         read_result(str(top, "/", DIR, "/", i, ".json"), r);
+        let chk = check_result(top, i);
         let status = if !r.ok { "failed (no result)" } else if r.is_error { "error" } else { "done" };
         out.append(str("[", i, "] ")); ui::oneline(out, ap, 70); out.append(str("\n    status: ", status, "  cost: $"));
         format_flt(out, r.cost, 4);
@@ -135,16 +238,35 @@ fn summary(top: const u8[:], st: const State&, out: u8[>..]&) {
         git(top, str("diff --stat ", st.base, " jgoose-try/", i), stat);
         let lines = split(trim(stat), '\n');
         out.append("\n    changes: ");
-        if lines.len == 0 || trim(stat).len == 0 { out.append("none"); } else { out.append(trim(lines[lines.len - 1])); }
+        if refused(top, i) { out.append(str("not committed, see ", DIR, "/", i)); }
+        else if lines.len == 0 || trim(stat).len == 0 { out.append("none"); } else { out.append(trim(lines[lines.len - 1])); }
         out.push('\n');
         if lines.len > 1 { for l in lines[0..lines.len - 1] { out.append(str("      ", trim(l), "\n")); } }
         var tl: u8[>..] = []; tests_line(r.text, tl);
         if tl.len > 0 { out.append(str("    tests: ", tl, "\n")); }
+        if chk >= 0 { checked = true; out.append(str("    check: ", if chk == 0 { "passed" } else { "FAILED" }, "\n")); }
     }
+    let b = best(top, st);
+    if b > 0 { out.append(str("suggested: [", b, "], the cheapest that passed the check (/compare keep best)\n")); }
+    else if checked { out.append("no approach passed the check\n"); }
     out.append("/compare <n> shows a diff, /compare keep <n> merges it, /compare drop discards all");
 }
 
-fn run_try(cfg: const jc::Config&, history: const jc::Msg[:], arg: const u8[:]) {
+// --check "cmd" in front of the approaches; without it the /until check is used.
+fn take_check(arg: const u8[:], check: u8[>..]&) -> const u8[:] {
+    let t = trim(arg);
+    guard starts_with(t, "--check ") else { check.append(proof::check); return t; }
+    let r = trim(t[8..]);
+    if r.len > 1 && (r[0] == '"' || r[0] == '\'') {
+        for i in 1..r.len { if r[i] == r[0] { check.append(r[1..i]); return r[i + 1..]; } }
+    }
+    let a, b, _f = split_once(r, ' ');
+    check.append(a); return b;
+}
+
+fn run_try(cfg: const jc::Config&, history: const jc::Msg[:], arg0: const u8[:]) {
+    var check: u8[>..] = [];
+    let arg = take_check(arg0, check);
     var aps: const u8[:][>..] = [];
     let perr = parse_approaches(arg, aps);
     guard perr.len == 0 else { ui::error(perr); return; }
@@ -160,16 +282,19 @@ fn run_try(cfg: const jc::Config&, history: const jc::Msg[:], arg: const u8[:]) 
     let base = trim(head);
     let d = str(top, "/", DIR);
     ::make_dir(d);
-    var g:       u8[>..]  = []; goal(history, g);
-    var exe:     u8[>..]  = []; sys::self_exe(exe);
-    var handles: i32[>..] = [];
+    var g:       u8[>..]     = []; goal(history, g);
+    var exe:     u8[>..]     = []; sys::self_exe(exe);
+    var handles: i32[>..]    = [];
+    var gds:     GitDir[>..] = []; // git dir of each worktree, read before anything runs in it
     var i = 0;
     for a in aps {
         i++;
         var o: u8[>..] = [];
         if git(top, str("worktree add -q -b jgoose-try/", i, " ", DIR, "/", i, " ", base), o) != 0 {
-            ui::error(str("git worktree add failed: ", trim(o))); handles.push(-1); continue;
+            ui::error(str("git worktree add failed: ", trim(o))); handles.push(-1); gds.push(GitDir { p: [] }); continue;
         }
+        o.clear(); git(str(d, "/", i), "rev-parse --absolute-git-dir", o);
+        let gp = trim(o); gds.push(GitDir { p: if gp.len <= 1024 { gp } else { "" } });
         var p: u8[>..] = [];
         p.append(str("Implement this approach: ", a));
         if g.len > 0 { p.append(str("\n\nGoal: ", g)); }
@@ -199,11 +324,31 @@ fn run_try(cfg: const jc::Config&, history: const jc::Msg[:], arg: const u8[:]) 
         }
     }
     // commit each approach on its branch so /compare and keep work on plain git refs
-    for k in 1..aps.len + 1 {
-        var o: u8[>..] = [];
-        git(str(d, "/", k), str("add -A && git -c user.name=jgoose -c user.email=jgoose@localhost commit -q --no-verify -m 'jgoose try ", k, "'"), o);
+    let old = sandbox::mode; var sw: u8[>..] = [];
+    sandbox::apply(cfg, sandbox::OFF, sw);
+    var k = 0;
+    for &gd in gds {
+        k++;
+        guard gd.p.len > 0;
+        var o: u8[>..] = []; let wt = str(d, "/", k);
+        var r = Result { ok: false, is_error: false, cost: 0.0, text: [] }; read_result(str(wt, ".json"), r);
+        var fl: u8[>..] = []; if !inj::off && (!r.ok || r.untrusted || inj::active()) { own_filter(gd.p, wt, fl); }
+        if fl.len > 0 {
+            ::write_file(str(wt, ".refused"), "");
+            ui::error(str("approach ", k, " was not committed or checked: it may have read untrusted content, and git would run a program of this repository on its files (", fl, "). They are in ", DIR, "/", k, " until /compare drop"));
+            gd.p.clear(); continue;
+        }
+        var saved = git_in(gd.p, wt, "add -A", o) == 0;
+        if saved && git_in(gd.p, wt, "diff --cached --quiet --no-ext-diff", o) != 0 { saved = git_in(gd.p, wt, str(AS_JGOOSE, "commit -q --no-verify -m 'jgoose try ", k, "'"), o) == 0; }
+        if !saved {
+            ::write_file(str(wt, ".refused"), "");
+            ui::error(str("approach ", k, " could not be committed, its files are in ", DIR, "/", k, " until /compare drop:\n", trim(o)));
+            gd.p.clear();
+        }
     }
+    sandbox::apply(cfg, old, sw);
     st.base.clear(); st.base.append(base); st.n = aps.len;
+    if check.len > 0 && !cancelled { cancelled = !run_checks(cfg, d, gds, check); }
     var out: u8[>..] = [];
     if cancelled { out.append("cancelled\n"); }
     summary(top, st, out);
@@ -232,8 +377,16 @@ fn run_compare(cfg: const jc::Config&, arg: const u8[:]) {
     let w, rest, _s = split_once(a, ' ');
     let keep = w == "keep";
     let ns = if keep { trim(rest) } else { a };
-    let n, ok = parse_int(ns);
+    var n, ok = parse_int(ns);
+    var id: u8[>..] = [];   // the commit that was checked: the branch could move before the merge
+    if keep && ns == "best" {
+        n = best(top, st); ok = n > 0;
+        guard ok else { ui::error("no approach passed a check (/try --check \"command\" a | b)"); return; }
+        guard still_checked(top, n, id) else { ui::error(str("approach ", n, " changed after it passed the check. Look at it with /compare ", n, ", then /compare keep ", n)); return; }
+    }
     guard ok && n >= 1 && n <= st.n else { ui::error(str("usage: /compare [n] | keep <n> | drop   (n in 1..", st.n, ")")); return; }
+    if refused(top, n) { ui::error(str("approach ", n, " was not committed. Its files are in ", DIR, "/", n, ": copy what you want from there, then /compare drop")); return; }
+    if keep && ::file_exists(str(top, "/", DIR, "/", n, ".unsaved")) { ui::error(str("the check changed files of approach ", n, " and they could not be committed. They are in ", DIR, "/", n, ": copy what you want from there, then /compare drop")); return; }
     if !keep {
         var o: u8[>..] = [];
         git(top, str("diff ", st.base, " jgoose-try/", n), o);
@@ -244,7 +397,8 @@ fn run_compare(cfg: const jc::Config&, arg: const u8[:]) {
     var why: u8[>..] = [];
     guard !dirty(top, why) else { ui::error(str("refusing to merge: the worktree has uncommitted changes:\n", why)); return; }
     var o: u8[>..] = [];
-    if git(top, str("merge --no-edit jgoose-try/", n), o) != 0 {
+    if id.len == 0 { id.append(str("jgoose-try/", n)); }
+    if git(top, str("merge --no-edit -m 'Merge approach ", n, " of jgoose try' ", id), o) != 0 {
         var x: u8[>..] = []; git(top, "merge --abort", x);
         ui::error(str("merge failed (aborted, nothing changed, try worktrees kept):\n", trim(o))); return;
     }

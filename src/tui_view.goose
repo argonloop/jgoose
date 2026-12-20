@@ -717,7 +717,7 @@ fn draw_picker(f: u8[>..]&, h: i64, w: i64) -> i64 {
 fn draw_step(f: u8[>..]&, row: i64, n: i64, w: i64) {
     let t = ::clock();
     var step: u8[>..] = [];
-    theme::paint(theme::STEP, step); step.append("\x1b[1m"); if !tlane::todo_old { tlane::progress(todo, step); }
+    theme::paint(theme::STEP, step); step.append("\x1b[1m"); tlane::progress(todo, step);
     step.append(if tlane::verb.len > 0 { tlane::verb[..] } else if tlane::answering { "Answering" } else { "Thinking" }); step.append(RESET);
     if tlane::what.len > 0 {
         step.append(" "); if theme::color > 0 { theme::paint(theme::FILE, step); }
@@ -738,7 +738,8 @@ fn draw_step(f: u8[>..]&, row: i64, n: i64, w: i64) {
         if pk_preview > 0 || tlane::has_event(t) { tail.append(RESET); tail.append(last); } else { tail.append(nums); tail.append(" · esc to stop\x1b[0m"); }
         for r in 0..n { goto(f, row + r, 1); f.append("\x1b[K"); }
         goto(f, row + n / 2, 1); f.append("  "); theme::spin(t, f); f.append("\x1b[0m ");
-        trunc(f, step, max(w - 5 - vcols(tail), 10)); f.append(RESET); trunc(f, tail, max(w - 5 - vcols(step), 0)); f.append(RESET);
+        let sw = min(vcols(step), max(w - 5 - vcols(tail), 10));
+        trunc(f, step, sw); f.append(RESET); trunc(f, tail, max(w - 5 - sw, 0)); f.append(RESET);
         return;
     }
     var g: u8[>..] = []; theme::paint(theme::SPINNER, g);
@@ -863,7 +864,7 @@ fn draw() {
     let top = clamp(crow - shown + 1, 0, nrows - shown);
     // Open tasks of the running turn, between the box and the footer. Finished ones leave the list.
     var tl: u8[>..] = []; var ntodo = 0; var open = 0;
-    if busy && !pk_on && !tlane::todo_old {
+    if busy && !pk_on {
         let room = min(6, h / 5);
         each_split(todo, '\n') { if it.len > 4 && it[0..3] != "[x]" { open++; } };
         let show = if open > room { room - 1 } else { open };
@@ -883,7 +884,7 @@ fn draw() {
     let dash_top = box_top - ndash;
     // The square loader takes three rows, or one in a small window. The /themes preview keeps three, so the rows stay put.
     let preview = pk_on && pk_preview > 0;
-    let nstatus = if h >= 20 && (preview || (busy && !pk_on && theme::shape == 0)) { tlane::LOAD_H } else { 1 };
+    let nstatus = if preview || (busy && !pk_on && theme::shape == 0) { tlane::status_h(h, dash_top) } else { 1 };
     let status_row = dash_top - nstatus;
     let t_rows = max(status_row - 1, 1);   // transcript rows 1..status_row-1
 

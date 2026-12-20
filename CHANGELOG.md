@@ -6,9 +6,18 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 - `/themes`: six color sets and seven moving shapes for the status line, with a live preview. The choice is saved.
+- Injection guard, on by default: after a session has read a web page, search result, MCP output or outside file, `--yes` and remembered approvals no longer cover risky actions. Contained sandboxed commands and project edits still run, with `.git` read-only. `/guard`, `--no-guard`.
+- Proof of done: `--until CMD` and `/until` keep the model working until a command passes, then write a signed receipt. `jgoose receipt verify`.
+- `jgoose replay` reruns a past task with other models and compares result, cost and time.
+- `/try --check CMD` tests every approach and suggests the cheapest that passes. `/compare keep best`.
+- Earned rules: a command approved 5 times in a row can be allowed for good in that project. `/rules`.
+- Background runs that survive a closed terminal and a crash: `jgoose bg`, `jgoose jobs`.
+- `jgoose fleet` shares a job between machines over ssh and returns each result as a branch.
 
 ### Changed
 - The status line shows the real step ("[2/5] Running npm test") beside a small dotted loader in pastel colors, and "Done in 48s" when a turn ends. Open tasks are listed under the input box; finished ones leave the list, and the list goes when the turn ends. The swimming goose, its moods and the joke words are gone. Small windows get a one-line version.
+- Web searches ask once a session has read untrusted content, because the query could carry private text.
+- `--yes` runs that fetch pages and then commit, or run commands with `--no-sandbox`, are now refused part way. Use `--no-guard` for the old behavior.
 
 ### Fixed
 - The status line and its clock stood still while a shell command ran.

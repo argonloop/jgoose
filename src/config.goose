@@ -8,11 +8,22 @@ import src.sys;
 import src.sandbox;
 import src.router;
 import src.theme;
+import src.inj;
+import src.proof;
 
 // allow: comma-separated tools pre-approved for the session (--allow, used by subagents to inherit grants).
-struct Args { resume: u8[..64], allow: u8[..512] = "", list_sessions: bool, help: bool, version: bool, tls_info: bool = false, plain: bool, print: bool = false, json: bool = false, stdin_read: bool = false, prompt: u8[>..] }
+struct Args { resume: u8[..64], allow: u8[..512] = "", list_sessions: bool, help: bool, version: bool, tls_info: bool = false, plain: bool, print: bool = false, json: bool = false, stdin_read: bool = false, session: u8[..64] = "", go_on: bool = false, prompt: u8[>..] }
 fn new_args() -> Args { return Args { resume: [], list_sessions: false, help: false, version: false, plain: false, prompt: [] }; }
 fn new_config() -> jc::Config { return jc::Config { provider: [], model: [], api_key: [], base_url: [], max_tokens: 8192, cwd: [], home: [], session_id: [], auto_approve: false, mode: 0, verbose: false }; }
+
+// Only the jgoose home directory, for subcommands that need no provider.
+fn home_only(cfg: jc::Config&) {
+    var home: u8[>..] = [];
+    if !::env("JGOOSE_HOME", home) || home.len == 0 { home.clear(); var h: u8[>..] = []; ::env("HOME", h); home.append(h); home.append("/.jgoose"); }
+    if home.len <= 1000 { cfg.home.clear(); cfg.home.append(home); }
+    var cwd: u8[>..] = []; sys::getcwd(cwd);
+    if cwd.len <= 1024 { cfg.cwd.clear(); cfg.cwd.append(cwd); }
+}
 
 fn set_provider_defaults(cfg: jc::Config&, p: const u8[:]) {
     cfg.provider.clear(); cfg.model.clear(); cfg.base_url.clear();
@@ -75,7 +86,7 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
     var i = 1;
     while i < argv.len {
         let a = argv[i];
-        let need = a == "--provider" || a == "--model" || a == "--resume" || a == "-p" || a == "--mode" || a == "--allow" || a == "--budget";
+        let need = a == "--provider" || a == "--model" || a == "--resume" || a == "-p" || a == "--mode" || a == "--allow" || a == "--budget" || a == "--until" || a == "--until-max" || a == "--session";
         if need && i + 1 >= argv.len { err.append(str("missing value for ", a)); return false; }
         if a == "--provider" { flag_provider.append(argv[i + 1]); i += 2; }
         else if a == "--model" { flag_model.append(argv[i + 1]); i += 2; }
@@ -100,6 +111,21 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
             guard ok && v >= 0.0 else { err.append(str("bad --budget: ", argv[i + 1], " (USD, e.g. 2.50)")); return false; }
             flag_budget = v; i += 2;
         }
+        else if a == "--until" {
+            guard trim(argv[i + 1]).len > 0 && argv[i + 1].len <= 2048 else { err.append("--until needs a command (up to 2048 bytes)"); return false; }
+            proof::check.clear(); proof::check.append(trim(argv[i + 1])); i += 2;
+        }
+        else if a == "--until-max" {
+            let n, ok = parse_int(argv[i + 1]);
+            guard ok && n >= 1 && n <= 1000 else { err.append(str("bad --until-max: ", argv[i + 1])); return false; }
+            proof::max_tries = n; i += 2;
+        }
+        else if a == "--session" {
+            guard argv[i + 1].len > 0 && argv[i + 1].len <= 64 else { err.append("bad --session id"); return false; }
+            args.session.clear(); args.session.append(argv[i + 1]); i += 2;
+        }
+        else if a == "--continue" { args.go_on = true; i++; }
+        else if a == "--no-guard" { inj::off = true; sys::setenv("JGOOSE_GUARD", "off"); i++; }
         else if a == "-p" { args.print = true; if p.len > 0 { p.push(' '); } p.append(argv[i + 1]); i += 2; }
         else if a == "--print" { args.print = true; i++; }
         else if a == "--json" { args.json = true; i++; }
@@ -117,6 +143,7 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
         else if a.len > 1 && a[0] == '-' { err.append(str("unknown flag: ", a)); return false; }
         else { if p.len > 0 { p.push(' '); } p.append(a); i++; }
     }
+    if cfg.mode == jc::MODE_PLAN && proof::check.len > 0 { err.append("--until needs a run that can change something; it does not work with plan mode"); return false; }
     if p == "-" { p.clear(); ::read_stdin(p); args.stdin_read = true; }
     args.prompt.append(p);
     if args.print || args.json { cfg.headless = true; }
@@ -194,6 +221,7 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
     if ::env("JGOOSE_ROUTER", er) && er.len > 0 { router::on = er == "1" || er == "on" || er == "true"; }
     guard router::cheap.len <= 128 && router::strong.len <= 128 else { err.append("router model name too long"); return false; }
     sandbox::init(cfg, sb_flag);
+    inj::init();
     return true;
 }
 
@@ -216,6 +244,9 @@ fn usage() {
     print("  --mode M       normal | auto-edit | plan");
     print("  --budget USD   stop before any model request once this run's cost reaches USD");
     print("  --allow T,..   tools allowed without asking (e.g. bash,write; read = files outside the project)");
+    print("  --until CMD    not finished until CMD exits 0; then writes a receipt (--until-max N attempts, default 10)");
+    print("  --no-guard     let --yes cover risky actions even after web pages or other untrusted text was read");
+    print("  --session ID   use ID for the new session; --resume ID --continue goes on with an interrupted run");
     print("  --sandbox      sandbox shell commands (default with --yes); --no-sandbox disables");
     print("  --verbose, -v  verbose output");
     print("  --help, -h     this help");
@@ -227,7 +258,11 @@ fn usage() {
     print("  ssh [--forward-keys] HOST [args...]   copy or install jgoose on HOST, then run it there over ssh -t");
     print("  keys init|show                     ML-KEM-768 + ML-DSA-65 keys; when present, sessions are saved encrypted and signed");
     print("  audit [verify] [SESSION]           show or verify the hash-chained tool audit log");
-    print("env: ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY JGOOSE_PROVIDER JGOOSE_MODEL JGOOSE_BASE_URL JGOOSE_HOME JGOOSE_SANDBOX=on|off|net");
+    print("  receipt [list | FILE | verify FILE [--pub KEY]]   receipts written by --until");
+    print("  replay SESSION --model M[,M2] [--runs N] [--until CMD] [--at COMMIT]   rerun a past task and compare");
+    print("  bg -p TASK [options]               run in the background; jobs [show|log|stop|resume] [ID] manages the runs");
+    print("  fleet --hosts A,B (--task T ... | --split N -p TASK) [--forward-keys] [options]   share a job between machines");
+    print("env: ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY JGOOSE_PROVIDER JGOOSE_MODEL JGOOSE_BASE_URL JGOOSE_HOME JGOOSE_SANDBOX=on|off|net JGOOSE_GUARD=off");
     print("     JGOOSE_BUDGET=<usd>  spend cap   JGOOSE_ROUTER=1  cheap/strong model router");
     print("     JGOOSE_PQ_TLS=require|prefer|off  post-quantum (ML-KEM) TLS key exchange, default require");
     print("config: ~/.jgoose/config.json {provider, model, base_url, max_tokens, fallback_model, budget, router, router_cheap, router_strong}");

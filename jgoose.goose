@@ -16,6 +16,11 @@ import json;
 import src.cli_pipe;
 import src.cli_cmds;
 import src.cmd_audit;
+import src.cmd_trust;
+import src.inj;
+import src.proof;
+import src.meta;
+import src.jobs;
 
 fn user_msg(text: const u8[:]) -> jc::Msg {
     var bs: jc::Block[>..] = [];
@@ -28,6 +33,8 @@ fn main() {
     if rc >= 0 { exit(rc); }
     let kc = cmdau::cli();
     if kc >= 0 { exit(kc); }
+    let tc = cmdtr::cli();
+    if tc >= 0 { exit(tc); }
     var cfg = config::new_config();
     var args = config::new_args();
     var err: u8[>..] = [];
@@ -43,16 +50,28 @@ fn main() {
         if !session::load(cfg, args.resume, history, err) { ui::error(err); exit(1); }
         cfg.session_id.clear(); cfg.session_id.append(args.resume);
     } else {
-        var id: u8[>..] = []; session::new_id(id); cfg.session_id.clear(); cfg.session_id.append(id);
+        var id: u8[>..] = [];
+        if args.session.len > 0 {
+            var sp: u8[>..] = []; session::path_of(cfg, args.session, sp);
+            if !session::valid_id(args.session) || ::file_exists(sp) || ::file_exists(str(sp, ".pqe")) { ui::error(str("session id is invalid or already used: ", args.session)); exit(2); }
+            id.append(args.session);
+        } else { session::new_id(id); }
+        cfg.session_id.clear(); cfg.session_id.append(id);
     }
     var usage = jc::Usage { 0, 0 };
     ui::headless = cfg.headless;
+    guard !args.go_on || (args.resume.len > 0 && cfg.headless) else { ui::error("--continue needs --resume ID and -p or --json"); exit(2); }
     mcp::start(cfg);
+    if args.go_on {   // an interrupted unattended run: the cost so far counts against the budget
+        var m = meta::M {}; if meta::load(cfg, cfg.session_id, m) { usage.cost_usd = m.cost; }
+        args.prompt.clear();
+        args.prompt.append("[jgoose] The run was interrupted and has been restarted. The last step may have been done only partly, so check the current state first. Then finish the task.");
+    }
     if cfg.headless || args.prompt.len > 0 {
         var mn: u8[>..] = []; mcp::untrusted_notice(cfg, mn);
         if mn.len > 0 { ui::error(mn); }
         guard args.prompt.len > 0 else { ui::error("no prompt (use -p \"task\" or -p - to read stdin)"); mcp::stop(); exit(2); }
-        if args.print && !args.stdin_read {
+        if args.print && !args.stdin_read && !args.go_on {
             var piped: u8[>..] = [];
             let tr = clipipe::read(piped, 1000);
             clipipe::attach(args.prompt, piped, tr);
@@ -84,6 +103,12 @@ fn main() {
             json::format_key(o, "output_tokens"); json::format_int(o, usage.output_tokens); o.push('}');
             o.push(','); json::format_key(o, "cost_usd"); format_flt(o, usage.cost_usd, 6);
             o.push(','); json::format_key(o, "is_error"); json::format_bool(o, !ok);
+            o.push(','); json::format_key(o, "untrusted"); json::format_bool(o, inj::source.len > 0);
+            if proof::check.len > 0 {
+                o.push(','); json::format_key(o, "check_passed"); json::format_bool(o, proof::passed);
+                o.push(','); json::format_key(o, "attempts"); json::format_int(o, proof::tries);
+                o.push(','); json::format_key(o, "receipt"); json::format_string(o, proof::receipt);
+            }
             o.append("}\n");
             ::write_stdout(o);
         } else if result.len > 0 { ::write_stdout(trim_end(result)); ::write_stdout("\n"); }
@@ -101,6 +126,8 @@ fn main() {
     if hn.len > 0 { ui::info(hn); }
     var mn: u8[>..] = []; mcp::untrusted_notice(cfg, mn);
     if mn.len > 0 { ui::info(mn); }
+    var jn: u8[>..] = []; jobs::notice(cfg, jn);
+    if jn.len > 0 { ui::info(jn); }
     loop {
         var line: u8[>..] = [];
         guard ui::prompt(line) else { break; }

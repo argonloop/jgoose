@@ -128,6 +128,7 @@ fn hist_search() {
 fn turn(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, msg: const jc::Msg&, shown: const u8[:], keep: bool, echo: bool) {
     if echo { tv::add(tv::K_USER, shown); }
     let n0 = history.len;
+    tools::todo_turn++;
     history.push(copy(msg));
     update_status(cfg, history, usage);
     tv::tok_in = tv::ctx_tokens; tv::tok_out = usage.output_tokens; tv::stream_bytes = 0; tv::turn_t0 = ::clock();

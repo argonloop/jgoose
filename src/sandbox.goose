@@ -14,6 +14,9 @@ let NET: i32 = 2;
 
 var mode:         i32     = 0;
 var backend_name: u8[>..] = [];   // "" = not probed yet
+var enforced = false;   // a backend that restricts both writes and network is installed
+var strict = false;     // set by the injection guard: also protect .git, and cut local sockets and other apps
+var git_safe = false;   // strict mode can keep commands from planting something git runs later
 var warned = false;
 var chosen = false;   // the user picked the mode (flag, env or /sandbox); false = it is only the default
 
@@ -89,6 +92,55 @@ fn bwrap_protect(dirs: const u8[:], out: u8[>..]&) {
     };
 }
 
+// strict: git runs hooks and config entries outside the sandbox later, and has many files that point to others
+// (commondir, gitdir, modules). So everything in any .git is read-only, and no new repository can be made, bare ones
+// (a HEAD file) included. The project folder itself may not be renamed, or a command could swap it.
+fn profile_strict(cfg: const jc::Config&, net: bool, out: u8[>..]&) {
+    out.append("(deny file-write* (regex #\"/\\.[gG][iI][tT](/|$)\") (regex #\"/[hH][eE][aA][dD]$\"))\n");
+    var c: u8[>..] = []; add_dir(c, cfg.cwd);
+    out.append("(deny file-write* (literal "); sbpl_str(out, trim(c)); out.append("))\n");
+    if !net { out.append("(deny network*)\n"); }   // local sockets too: DNS, Docker, agents
+    out.append("(deny lsopen)\n(deny appleevent-send)\n(deny job-creation)\n");
+}
+fn below(p: const u8[:], dir: const u8[:]) -> bool { return p == dir || (p.len > dir.len && starts_with(p, dir) && p[dir.len] == '/'); }
+
+// bwrap can only protect paths that exist: the project's own .git. /run and /tmp hold sockets of services outside the
+// sandbox (Docker, ssh-agent, X11), so a command gets empty ones; the project and an own temp dir are put back.
+fn bwrap_strict(cfg: const jc::Config&, dirs: const u8[:], prot: const u8[:], out: u8[>..]&) {
+    var c: u8[>..] = []; add_dir(c, cfg.cwd);
+    let cwd = trim(c);
+    arg(out, "--tmpfs"); arg(out, "/run");
+    if cwd != "/tmp" {
+        arg(out, "--tmpfs"); arg(out, "/tmp");
+        each_split(dirs, '\n') { if it != "/tmp" && it != cwd && below(it, "/tmp") { arg(out, "--dir"); arg(out, it); } };
+        if below(cwd, "/tmp") { arg(out, "--bind"); arg(out, cwd); arg(out, cwd); }
+        bwrap_protect(prot, out);
+    }
+    bwrap_protect(str(cwd, "/.git\n"), out);
+}
+// A listening socket of some service that a strict bwrap command could still reach: paths are not cut off by the missing
+// network. Looked up before each command, because services come and go.
+fn host_socket(cfg: const jc::Config&) -> bool {
+    var t: u8[>..] = [];
+    guard ::read_file("/proc/net/unix", t) else { return true; }
+    var c: u8[>..] = []; add_dir(c, cfg.cwd);
+    let cwd = trim(c);
+    var hit = false;
+    each_split(t, '\n') {
+        let k = find(it, " /");
+        if !hit && k >= 0 {
+            let p = it[k + 1..];
+            let hidden = (below(p, "/tmp") && cwd != "/tmp" && !below(p, cwd)) || below(p, "/run") || below(p, "/var/run");
+            if !hidden && sys::can_write(p) == 1 { hit = true; }
+        }
+    };
+    return hit;
+}
+// Whether that is enough here. Submodules, and a project folder without its own .git directory, are not covered.
+fn bwrap_covers(cfg: const jc::Config&) -> bool {
+    return ::is_dir(str(cfg.cwd, "/.git")) && !::file_exists(str(cfg.cwd, "/.gitmodules"));
+}
+
 fn add_dir(out: u8[>..]&, p: const u8[:]) {
     guard p.len > 0 else { return; }
     var r: u8[>..] = [];
@@ -129,13 +181,15 @@ fn hint(cfg: const jc::Config&, m: i32, out: u8[>..]&) {
     out.append(mode_name(m));
     out.append(": writes only under the project dir and temp dirs, never ");
     out.append(cfg.home);
+    if strict { out.append(", nor .git after untrusted content was read"); }
+    if strict && backend() == "bwrap" { out.append(", with an empty /tmp for each command"); }
     if m == ON { out.append(", no network"); }
     out.append("). To allow it: /sandbox net (network) or /sandbox off, or restart with --no-sandbox or JGOOSE_SANDBOX=off.");
 }
 
 // Activates mode m for jc_run and exports it. Returns false (with a warning in warn) when no backend can enforce it.
 fn apply(cfg: const jc::Config&, m: i32, warn: u8[>..]&) -> bool {
-    mode = m;
+    mode = m; enforced = false; git_safe = false;
     sys::setenv("JGOOSE_SANDBOX", mode_name(m));
     sys::sandbox_set("", "");
     guard m != OFF else { return true; }
@@ -146,10 +200,14 @@ fn apply(cfg: const jc::Config&, m: i32, warn: u8[>..]&) -> bool {
     if b == "sandbox-exec" {
         var p: u8[>..] = []; profile(dirs, m == NET, p);
         profile_protect(prot, p);
+        if strict { profile_strict(cfg, m == NET, p); }
+        enforced = true; git_safe = true;
         arg(spec, "sandbox-exec"); arg(spec, "-p"); arg(spec, p);
     } else if b == "bwrap" {
         bwrap_spec(dirs, m == NET, spec);
         bwrap_protect(prot, spec);
+        if strict { bwrap_strict(cfg, dirs, prot, spec); }
+        enforced = true; git_safe = bwrap_covers(cfg);
     } else if b == "unshare" && m == ON {
         arg(spec, "unshare"); arg(spec, "-rn");
         warn.append("sandbox: bwrap not found, using `unshare -rn` (network only, file writes are not restricted)");

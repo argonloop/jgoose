@@ -26,6 +26,7 @@ import src.cmd_models;
 import src.router;
 import src.theme;
 import src.cmd_branch;
+import src.cmd_trust;
 
 // What the caller (TUI or plain REPL) does after dispatch.
 let NONE:        i32 = 0;  // handled; output already shown via ui::info / ui::error
@@ -46,7 +47,8 @@ let NAMES = ["help", "quit", "exit", "version", "id", "info", "context", "usage"
              "commit", "commit-push", "merge", "plan", "improve", "refactor", "orchestrate", "review", "fix", "triage", "btw", "compact",
              "effort", "fast", "init", "memory", "permissions", "plan-mode",
              "export", "copy", "undo", "cost", "fallback", "mcp", "hooks",
-             "sandbox", "audit", "keys", "budget", "router", "local", "branch", "try", "compare", "themes"];
+             "sandbox", "audit", "keys", "budget", "router", "local", "branch", "try", "compare", "themes",
+             "until", "guard", "rules", "receipt", "jobs"];
 let SHORT = ["Show commands, or /help <command>", "Exit jgoose", "Exit jgoose", "Show jgoose version", "Show session ID and version",
              "Show session metadata and token usage", "Show provider/model/cwd and context size", "Show session token usage",
              "Show config, /config init, /config edit", "Pick a model (picker), or /model <id>[@provider]",
@@ -66,7 +68,10 @@ let SHORT = ["Show commands, or /help <command>", "Exit jgoose", "Exit jgoose", 
              "Sandbox for tools (/sandbox on|off|status)", "Tamper-evident activity log (/audit verify)", "Post-quantum keys (/keys init|show)",
              "Session spending cap (/budget <usd>|off)", "Pick cheap or strong model per turn (/router on|off)", "Use a local model (/local [model])",
              "Branch the session at a message (/branch [N])", "Try two approaches in parallel worktrees (/try a | b)", "Compare /try results",
-             "Colors and moving shape of the status line (/themes [color] [shape])"];
+             "Colors and moving shape of the status line (/themes [color] [shape])",
+             "A turn is done only when this command passes (/until <command>|off)", "Injection guard (/guard on|off|trust)",
+             "Commands always allowed in this project (/rules remove <n>)", "Receipts of checked work (/receipt verify <file>)",
+             "Background runs (/jobs show|log|stop|resume <id>)"];
 let UNAVAILABLE = ["mobile", "cloud", "local", "cache", "provider-test-coverage", "refresh-model-list", "agents", "swarm-prompt",
                    "subagent", "observe", "splitview", "merge-remote-release", "fast-release", "fast-macos-release", "remote-release",
                    "catchup", "back", "subagent-model", "autoreview", "autojudge", "judge", "log", "goals", "swarm", "loop",
@@ -129,7 +134,7 @@ fn long_help(name: const u8[:], out: u8[>..]&) -> bool {
     else if name == "plan-mode" { out.append("/plan-mode\nToggle plan mode: read-only research and planning, write/edit/bash are refused."); }
     else if name == "themes" || name == "theme" { out.append("/themes\nPick the colors and the moving shape of the status line, with a live preview (plain mode: prints the list).\n\n/themes <color> <shape>\nSet one or both by name, for example /themes lavender breathing.\n\n/themes default\nGo back to gold and square."); }
     else if name == "fast" { out.append("/fast\nToggle fast mode. Not supported by this provider yet."); }
-    else if cmdsb::help(name, out) || cmdau::help(name, out) || cmdmd::help(name, out) || cmdbr::help(name, out) {}
+    else if cmdsb::help(name, out) || cmdau::help(name, out) || cmdmd::help(name, out) || cmdbr::help(name, out) || cmdtr::help(name, out) {}
     else {
         for u in UNAVAILABLE { if u == name { out.append(str("/", name, "\nNot available in jgoose.")); return true; } }
         return false;
@@ -677,6 +682,7 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
     if cmd == "sandbox" { return cmdsb::run(cfg, history, usage, cmd, arg, prompt); }
     if cmd == "audit" || cmd == "keys" { return cmdau::run(cfg, history, usage, cmd, arg, prompt); }
     if cmd == "budget" || cmd == "router" || cmd == "local" { return cmdmd::run(cfg, history, usage, cmd, arg, prompt); }
+    if cmd == "until" || cmd == "guard" || cmd == "rules" || cmd == "receipt" || cmd == "jobs" { return cmdtr::run(cfg, cmd, arg); }
     if cmd == "branch" || cmd == "try" || cmd == "compare" { return cmdbr::run(cfg, history, usage, cmd, arg, prompt); }
     if cmd == "hooks" {
         var out: u8[>..] = [];

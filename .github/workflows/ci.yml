@@ -24,7 +24,11 @@ jobs:
 
       - name: System dependencies (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update -q && sudo apt-get install -y -q libcurl4-openssl-dev tmux
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q libcurl4-openssl-dev tmux bubblewrap
+          # Ubuntu 24.04 blocks the user namespaces bwrap needs; without them the sandbox tests are skipped
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          bwrap --ro-bind / / --dev /dev --unshare-net true
 
       - name: System dependencies (macOS)
         if: runner.os == 'macOS'

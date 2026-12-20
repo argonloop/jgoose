@@ -72,6 +72,9 @@ let LAP:    i64 = 32;
 let BAR:    i64 = 7;
 let LAP_S:  f64 = 2.0;
 
+// Rows for the status line in a window of h rows when it ends above row below: the loader must leave some transcript.
+fn status_h(h: i64, below: i64) -> i64 { return if h >= 20 && below - LOAD_H >= 4 { LOAD_H } else { 1 }; }
+
 fn loader_pos(t: f64) -> i64 { return ((t / LAP_S * LAP) as i64) % LAP; }
 
 fn in_bar(pos: i64, x: i64, y: i64) -> bool {
@@ -103,11 +106,13 @@ fn loader_row(pos: i64, r: i64, bar_colour: const u8[:], square_colour: const u8
 }
 
 // ---------- current step ----------
-let EVENT_S: f64 = 3.0;
+let EVENT_S:   f64 = 3.0;
+let EVENT_CMD: i64 = 50;   // bytes of the command shown with its result
 
 var verb:      u8[>..];       // what the turn is doing now; empty = thinking
 var answering: bool = false;  // with no tool running: the reply is streaming
 var what:      u8[>..];       // the file, command or pattern it is doing it to
+var testing:   bool = false;  // the running command is a test run; what may be cut too short to tell
 var event:     u8[>..];       // result of the last tool worth a mention
 var event_ok:  bool = false;
 var event_t:   f64  = -100.0;
@@ -137,22 +142,27 @@ fn verb_for(tool: const u8[:]) -> const u8[:] {
 fn set_step(v: const u8[:], w: const u8[:]) { answering = false; verb.clear(); verb.append(v); what.clear(); what.append(w); }
 
 fn tool_start(name: const u8[:], about: const u8[:]) {
-    let v = verb_for(name);
+    let v = verb_for(name); testing = name == "bash" && is_test_cmd(about);
     set_step(v, if v == "Using" { name } else if name == "todo" { "" } else { about });
 }
 
 // A bash run counts as failed when the tool reports a non-zero exit ("[exit code N]" suffix) or a timeout.
 fn tool_end(name: const u8[:], output: const u8[:], is_error: bool, now: f64) {
     let failed = is_error || (name == "bash" && (find(output, "\n[exit code ") >= 0 || find(output, "\n[timed out after ") >= 0));
-    if failed || (name == "bash" && is_test_cmd(what)) {
-        event.clear(); event.append(if name == "bash" { what[..] } else { name }); event.append(if failed { " failed" } else { " passed" });
+    if failed || testing {
+        event.clear();
+        if name != "bash" { event.append(name); }
+        else if what.len <= EVENT_CMD { event.append(what); }
+        else {   // a long command must not push the result off the screen
+            var e = EVENT_CMD; while e > 0 && (what[e] & 0xC0) == 0x80 { e--; }
+            event.append(trim_end(what[0..e])); event.append("...");
+        }
+        event.append(if failed { " failed" } else { " passed" });
         event_ok = !failed; event_t = now;
     }
-    if name == "todo" { todo_old = false; }
     set_step("", "");
 }
 
-var todo_old: bool = true;   // the list is from a finished turn (models often leave the last tasks unticked)
 fn turn_start() { set_step("", ""); event_t = -100.0; done.clear(); }
 fn turn_end(secs: i64, stopped: bool) {
     done.clear();
@@ -160,7 +170,6 @@ fn turn_end(secs: i64, stopped: bool) {
     if secs >= 60 { done.append(str(secs / 60, "m ")); }
     done.append(str(secs % 60, "s"));
     event_ok = !stopped;
-    if !stopped { todo_old = true; }
 }
 fn has_event(now: f64) -> bool { return now - event_t < EVENT_S; }
 

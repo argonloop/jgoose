@@ -142,4 +142,4 @@ scripts/release.sh linux                 # static Linux x86_64 + arm64 (needs Do
 
 The release build turns the program into one portable C file (`goose -o jgoose.c --standalone`). On macOS it compiles that for arm64 and x86_64 and joins them with `lipo`. For Linux it compiles in Alpine containers against a static libcurl and OpenSSL.
 
-Tests are self-checking programs in `tests/`. Build one and run it from the repo root: `goose build tests/tools_test.goose && ./tests/tools_test`. See `AGENTS.md` for the source layout and Goose notes.
+Tests are self-checking programs in `tests/`. Run them all from the repo root with `scripts/test.sh` (or `scripts/test.sh <name>` for one suite). They work offline: `tests/cli_test.sh` drives the real binary against a fake provider. `LIVE=1 scripts/test.sh` also runs the checks that call real APIs. See `AGENTS.md` for the source layout and Goose notes.

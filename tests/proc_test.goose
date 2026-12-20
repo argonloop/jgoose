@@ -20,5 +20,7 @@ fn main() {
     sys::proc_close(h);
     var exe: u8[>..] = []; sys::self_exe(exe); print("self=", exe);
     var u = jc::Usage { 1, 2 }; print(u.cost_usd);
-    print(if out == "hello\nworld\n" && rc == 0 { "ALL PASS" } else { "FAIL" });
+    let ok = out == "hello\nworld\n" && rc == 0;
+    print(if ok { "ALL PASS" } else { "FAIL" });
+    if !ok { exit(1); }
 }

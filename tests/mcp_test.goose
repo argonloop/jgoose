@@ -83,4 +83,5 @@ fn main() {
     var so3: u8[>..] = [];
     check("subagent bad input", !subagent::exec(cfg, "{\"tasks\":[]}", so3), so3);
     print(if fails == 0 { "ALL PASS" } else { "FAIL" });
+    if fails > 0 { exit(1); }
 }

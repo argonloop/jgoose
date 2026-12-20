@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build and run every tests/*_test.goose from the repo root.
+# Build and run every tests/*_test.goose, then tests/*_test.sh (end-to-end against ./jgoose), from the repo root.
 # Usage: scripts/test.sh [name_filter]     LIVE=1 also runs tests marked "// live-test" (network, API keys).
 # Optional header line in a test file: "// test-stdin: <printf format>" is piped to the test's stdin.
 # A suite passes when it builds, exits 0, and prints no line starting with FAIL.
@@ -10,18 +10,30 @@ mkdir -p "$logs"
 home=$(mktemp -d)
 trap 'rm -rf "$home"' EXIT
 total_fail=0
-for t in tests/*_test.goose; do
-    n=$(basename "$t" .goose)
+built_main=0
+for t in tests/*_test.goose tests/*_test.sh; do
+    n=$(basename "$t"); n=${n%.goose}; n=${n%.sh}
     if [ $# -gt 0 ] && [[ "$n" != *"$1"* ]]; then continue; fi
-    if grep -q '^// live-test' "$t" && [ "${LIVE:-0}" != 1 ]; then echo "skip $n (live, set LIVE=1)"; continue; fi
-    if ! goose build "$t" > "$logs/$n.build" 2>&1; then
-        echo "BUILD-FAIL $n"; tail -20 "$logs/$n.build"; total_fail=$((total_fail+1)); continue
+    if [[ "$t" == *.sh ]]; then
+        if [ $built_main = 0 ]; then
+            if ! goose build jgoose.goose > "$logs/jgoose.build" 2>&1; then
+                echo "BUILD-FAIL jgoose"; tail -20 "$logs/jgoose.build"; total_fail=$((total_fail+1)); continue
+            fi
+            built_main=1
+        fi
+        timeout 300 bash "$t" > "$logs/$n.out" 2>&1
+        rc=$?
+    else
+        if grep -q '^// live-test' "$t" && [ "${LIVE:-0}" != 1 ]; then echo "skip $n (live, set LIVE=1)"; continue; fi
+        if ! goose build "$t" > "$logs/$n.build" 2>&1; then
+            echo "BUILD-FAIL $n"; tail -20 "$logs/$n.build"; total_fail=$((total_fail+1)); continue
+        fi
+        stdin_fmt=$(sed -n 's|^// test-stdin: ||p' "$t" | head -1)
+        mkdir -p "$home/$n"
+        # shellcheck disable=SC2059
+        printf "$stdin_fmt" | JGOOSE_HOME="$home/$n" timeout 300 "./tests/$n" > "$logs/$n.out" 2>&1
+        rc=$?
     fi
-    stdin_fmt=$(sed -n 's|^// test-stdin: ||p' "$t" | head -1)
-    # shellcheck disable=SC2059
-    mkdir -p "$home/$n"
-    printf "$stdin_fmt" | JGOOSE_HOME="$home/$n" timeout 300 "./tests/$n" > "$logs/$n.out" 2>&1
-    rc=$?
     p=$(grep -cE '^(PASS|ok )' "$logs/$n.out")
     f=$(grep -c '^FAIL' "$logs/$n.out")
     if [ "$rc" -ne 0 ] || [ "$f" -ne 0 ]; then

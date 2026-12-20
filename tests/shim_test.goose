@@ -23,4 +23,5 @@ fn main() {
     print("bg: code=", code, " out=", o2);
     if code != 0 { ok = false; }
     print(if ok { "ALL PASS" } else { "FAIL" });
+    if !ok { exit(1); }
 }

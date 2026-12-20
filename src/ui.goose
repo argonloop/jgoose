@@ -25,6 +25,71 @@ fn oneline(out: u8[>..]&, s: const u8[:], n: i64) {
     if s.len > n { out.append("..."); }
 }
 
+// Every string value of "key" in a JSON text, in order (simple scan, enough for tool inputs).
+fn field_values(input_json: const u8[:], key: const u8[:], vals: u8[>..]&, sep: const u8[:]) -> i64 {
+    let pat = str("\"", key, "\"");
+    var n = 0;
+    var rest = input_json[..];
+    loop {
+        let _b, after, found = split_once(rest, pat);
+        guard found else { break; }
+        var i = 0;
+        while i < after.len && (after[i] == ' ' || after[i] == ':') { i++; }
+        guard i < after.len && after[i] == '"' else { rest = after; continue; }
+        i++;
+        var v: u8[>..] = [];
+        while i < after.len && after[i] != '"' {
+            if after[i] == '\\' && i + 1 < after.len { let c = after[i + 1]; v.push(if c == 'n' || c == 't' || c == 'r' { ' ' } else { c }); i += 2; }
+            else { v.push(after[i]); i++; }
+        }
+        if n > 0 { vals.append(sep); }
+        vals.append(v); n++;
+        rest = after[min(i + 1, after.len)..];
+    }
+    return n;
+}
+
+// Tool-specific one-line summaries; false to fall back to the generic one.
+fn summarize_tool(out: u8[>..]&, name: const u8[:], input_json: const u8[:]) -> bool {
+    if name == "subagent" {
+        var d: u8[>..] = [];
+        let n = field_values(input_json, "description", d, " · ");
+        guard n > 0 else { return false; }
+        out.append(str(n, " task", if n == 1 { "" } else { "s" }, ": ")); oneline(out, d, 100);
+        return true;
+    }
+    if name == "todo" {
+        var a:  u8[>..] = []; field_values(input_json, "action", a, "");
+        var c:  u8[>..] = []; field_values(input_json, "content", c, " · ");
+        var st: u8[>..] = []; field_values(input_json, "status", st, "");
+        guard a.len > 0 else { return false; }
+        out.append(a);
+        if c.len > 0 { out.append(": "); oneline(out, c, 90); }
+        else if st.len > 0 { var id: u8[>..] = []; let _b, af, f = split_once(input_json, "\"id\""); if f { for ch in af { if ch >= '0' && ch <= '9' { id.push(ch); } else if id.len > 0 { break; } } }
+            out.append(str(" #", id, " → ", st)); }
+        return true;
+    }
+    return false;
+}
+
+// Subagent results as one line per task with a blank line between them.
+fn subagent_preview(output: const u8[:], out: u8[>..]&) {
+    var desc: u8[>..] = [];
+    var first = true;
+    each_split(output, '\n') {
+        if starts_with(it, "## Subagent ") { let _h, d, f = split_once(it, ": "); desc.clear(); if f { desc.append(d); } }
+        else if starts_with(it, "status: ") && desc.len > 0 {
+            let ok = starts_with(it, "status: ok");
+            let _s, cost, hc = split_once(it, "cost: ");
+            if !first { out.append("\n\n"); }
+            out.append(if ok { "✓ " } else { "✗ " });
+            oneline(out, desc, 100);
+            if hc { out.append("  · "); oneline(out, trim(cost), 40); }
+            first = false; desc.clear();
+        } else if starts_with(it, "total cost: ") { out.append("\n\n"); out.append(it); }
+    };
+}
+
 // A short summary of a tool's JSON input: the most telling string field, else the raw JSON.
 fn summarize(out: u8[>..]&, input_json: const u8[:]) {
     let keys = ["command", "file_path", "path", "pattern", "query", "url"];
@@ -61,7 +126,7 @@ fn stream_thinking(s: const u8[:]) {
 
 fn tool_start(name: const u8[:], input_json: const u8[:]) {
     var l: u8[>..] = [];
-    summarize(l, input_json);
+    if !summarize_tool(l, name, input_json) { summarize(l, input_json); }
     if tv::active { tv::add(tv::K_RUN, str(name, "\x1f", l)); tv::draw(); return; }
     in_thinking = false;
     if headless { w(str("> ", name, " ", l, "\n")); return; }
@@ -77,6 +142,10 @@ fn tool_end(name: const u8[:], output: const u8[:], is_error: bool) {
     if tv::active {
         tv::finish_tool(!is_error);
         if name == "todo" { tv::todo.clear(); tools::todo_lines(tv::todo); }
+        if name == "subagent" && find(output, "## Subagent ") >= 0 {
+            var sp: u8[>..] = []; subagent_preview(output, sp);
+            tv::add(tv::K_PREV, sp); tv::draw(); return;
+        }
         if total > lines + 1 { prev.append(str("... (", total, " lines, ", output.len, " bytes)\n")); }
         if is_error && output.len == 0 { prev.append(str(name, " failed\n")); }
         var t: u8[>..] = [];

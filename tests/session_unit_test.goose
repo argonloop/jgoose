@@ -141,6 +141,12 @@ fn main() {
         o.clear(); ui::summarize(o, "{\"command\":\"ls -la\",\"timeout\":5}"); check(o == "ls -la", str("summarize command: ", o));
         o.clear(); ui::summarize(o, "{\"file_path\":\"/a/b.txt\",\"content\":\"x\"}"); check(o == "/a/b.txt", str("summarize file_path: ", o));
         o.clear(); ui::summarize(o, "{\"path\": \"src\"}"); check(o == "src", str("summarize path spaced: ", o));
+        o.clear(); check(ui::summarize_tool(o, "subagent", "{\"tasks\":[{\"description\":\"Write A\",\"prompt\":\"p\"},{\"description\":\"Write B\",\"prompt\":\"q\"}]}") && o == "2 tasks: Write A · Write B", str("summarize subagent: ", o));
+        o.clear(); check(ui::summarize_tool(o, "todo", "{\"action\":\"add\",\"content\":\"Ship it\"}") && o == "add: Ship it", str("summarize todo add: ", o));
+        o.clear(); check(ui::summarize_tool(o, "todo", "{\"action\":\"update\",\"id\":3,\"status\":\"completed\"}") && o == "update #3 → completed", str("summarize todo update: ", o));
+        o.clear(); check(!ui::summarize_tool(o, "bash", "{\"command\":\"ls\"}"), "summarize_tool falls back for other tools");
+        o.clear(); ui::subagent_preview("## Subagent 1: Write A\nstatus: ok  cost: $0.0007\nreport\n\n## Subagent 2: Write B\nstatus: error  cost: $0\nx\n\ntotal cost: $0.0007", o);
+        check(o == "✓ Write A  · $0.0007\n\n✗ Write B  · $0\n\ntotal cost: $0.0007", str("subagent_preview: ", o));
         o.clear(); ui::summarize(o, "{\"pattern\":\"a\\\"b\\\\c\"}"); check(o == "a\"b\\c", str("summarize escapes: ", o));
         o.clear(); ui::summarize(o, "{\"command\":\"a\\nb\\tc\"}"); check(o == "a b c", str("summarize \\n \\t: ", o));
         o.clear(); ui::summarize(o, "{\"url\":\"https://x\",\"query\":\"q\"}"); check(o == "q", str("summarize key priority: ", o));

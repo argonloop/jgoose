@@ -176,17 +176,32 @@ fn emit(prefix: const u8[:], style: const u8[:], body: const u8[:]) {
     paint(line, vl);
 }
 
-// Pastel cards: each kind of row gets its own soft background with dark text.
+// Soft cards: each kind of row gets a dark, slightly tinted background with pastel text
+// (blue for you, orange for tools, red for errors). 24-bit colour when the terminal says it has
+// it (COLORTERM), else the nearest 256-colour shades.
+var truecolor: bool = false;
+fn tc(out: u8[>..]&, fg: bool, r: i64, g: i64, b: i64, c256: i64) {
+    if truecolor { out.append(str(if fg { "\x1b[38;2;" } else { "\x1b[48;2;" }, r, ";", g, ";", b, "m")); }
+    else { out.append(str(if fg { "\x1b[38;5;" } else { "\x1b[48;5;" }, c256, "m")); }
+}
 fn set_paint(kind: u8) {
     pbg.clear(); pfg.clear();
-    if kind == K_USER { pbg.append("\x1b[48;5;189m"); pfg.append("\x1b[38;5;236m"); }        // lavender
-    else if kind == K_THINK { pbg.append("\x1b[48;5;153m"); pfg.append("\x1b[38;5;239m"); }  // sky
-    else if is_tool(kind) { pbg.append("\x1b[48;5;194m"); pfg.append("\x1b[38;5;236m"); }   // mint
-    else if kind == K_INFO { pbg.append("\x1b[48;5;230m"); pfg.append("\x1b[38;5;238m"); }   // cream
-    else if kind == K_ERR { pbg.append("\x1b[48;5;224m"); pfg.append("\x1b[38;5;124m"); }    // blush
+    if kind == K_USER { tc(pbg, false, 40, 46, 60, 236); tc(pfg, true, 170, 200, 255, 153); }          // pastel blue
+    else if kind == K_THINK { tc(pbg, false, 36, 38, 46, 235); tc(pfg, true, 150, 160, 185, 146); }    // misty blue
+    else if is_tool(kind) { tc(pbg, false, 52, 44, 36, 236); tc(pfg, true, 255, 200, 155, 223); }     // pastel orange
+    else if kind == K_INFO { tc(pbg, false, 44, 41, 36, 235); tc(pfg, true, 235, 210, 175, 187); }     // sand
+    else if kind == K_ERR { tc(pbg, false, 58, 38, 40, 236); tc(pfg, true, 255, 160, 160, 217); }     // pastel red
 }
-// Copies line onto the current pastel background, padded to pw columns. Resets re-apply the
-// background, and bright terminal colours are swapped for darker ones that read on pastel.
+// Soft replacements for the bright ANSI colours inside painted rows.
+fn soft(q: const u8[:], out: u8[>..]&) -> bool {
+    if q == "\x1b[32m" { tc(out, true, 166, 227, 161, 151); return true; }   // green
+    if q == "\x1b[31m" { tc(out, true, 243, 139, 168, 217); return true; }   // red
+    if q == "\x1b[33m" { tc(out, true, 249, 226, 175, 223); return true; }   // yellow
+    if q == "\x1b[36m" { tc(out, true, 137, 220, 235, 152); return true; }   // cyan
+    return false;
+}
+// Copies line onto the current card background, padded to pw columns. Resets re-apply the
+// background and text colour, and bright terminal colours are swapped for soft ones.
 fn paint(line: const u8[:], out: u8[>..]&) {
     var on: u8[>..] = []; on.append(pbg); on.append(pfg);
     out.append(on);
@@ -197,10 +212,7 @@ fn paint(line: const u8[:], out: u8[>..]&) {
         let q = line[i..i + e];
         if q == "\x1b[0m" || q == "\x1b[m" { out.append("\x1b[0m"); out.append(on); }
         else if starts_with(q, "\x1b[0;") { out.append("\x1b[0m"); out.append(on); out.append("\x1b["); out.append(q[4..]); }
-        else if q == "\x1b[32m" { out.append("\x1b[38;5;28m"); }
-        else if q == "\x1b[31m" { out.append("\x1b[38;5;124m"); }
-        else if q == "\x1b[33m" { out.append("\x1b[38;5;130m"); }
-        else if q == "\x1b[36m" { out.append("\x1b[38;5;30m"); }
+        else if soft(q, out) {}
         else if q == "\x1b[37m" || q == "\x1b[39m" { out.append(pfg); }
         else if q == "\x1b[49m" { out.append(pbg); }
         else { out.append(q); }
@@ -935,7 +947,13 @@ fn draw() {
     goto(f, h, 1);
     var ft: u8[>..] = [];
     ft.append("  "); mode_badge(ft);
-    ft.append("\x1b[2m (shift+tab to cycle)\x1b[0m");
+    if model_label.len > 0 {   // the model in use, without the provider and vendor prefixes
+        var m = model_label[..];
+        let ms = rfind(m, " · "); if ms >= 0 { m = m[ms + 4..]; }
+        let sl = rfind(m, "/"); if sl >= 0 { m = m[sl + 1..]; }
+        ft.append("\x1b[2m · \x1b[0m"); tc(ft, true, 170, 200, 255, 153); trunc(ft, m, max(w / 2 - 12, 12)); ft.append(RESET);
+    }
+    else { ft.append("\x1b[2m (shift+tab to cycle)\x1b[0m"); }
     let win = if ctx_win > 0 { ctx_win } else { 200000 };
     let pct = if live.last_input_tokens > 0 && ctx_win > 0 { live.last_input_tokens * 100 / ctx_win } else { ctx_tokens * 100 / win };
     let pc = if pct >= 80 { "\x1b[31m" } else if pct >= 50 { "\x1b[33m" } else { "\x1b[2m" };
@@ -944,7 +962,9 @@ fn draw() {
     else {
         right.append(pc); right.append(str("◔ ", pct, "% ctx")); right.append("\x1b[0;2m · ");
         if live.cost_usd > 0.0 { var c: u8[>..] = []; format_flt(c, live.cost_usd, 3); right.append(str("$", c, " · ")); }
-        right.append(if busy { "esc interrupt" } else if file_popup() { "tab insert file" } else { "? / for commands · ctrl+r history" });
+        let hint = if busy { "esc interrupt" } else if file_popup() { "tab insert file" } else { "? / for commands · ctrl+r history" };
+        // narrow terminals drop the key hint first, keeping context use and cost
+        if w - vcols(ft) - vcols(right) - cols(hint) - 2 > 0 { right.append(hint); } else { right.append("/ commands"); }
         right.append(RESET);
     }
     let gap = w - vcols(ft) - vcols(right) - 2;
@@ -977,6 +997,8 @@ fn enter() {
     var mv: u8[>..] = [];
     if ::env("JGOOSE_MOUSE", mv) && (mv == "0" || mv == "off") { mouse = false; }
     if mouse { sys::term_write("\x1b[?1002h\x1b[?1006h"); }
+    var ct: u8[>..] = [];
+    truecolor = ::env("COLORTERM", ct) && (ct == "truecolor" || ct == "24bit");
     active = true; full_clear = true; last_total = 0;
 }
 fn leave() {

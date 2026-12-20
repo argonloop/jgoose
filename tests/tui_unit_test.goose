@@ -60,7 +60,7 @@ fn main() {
     tv::emit("p", "", "x"); check(tv::vo.len == 1 && tv::vl[..] == "px\x1b[0m", "emit");
     tv::vl.clear(); tv::vo.clear();
     tv::pw = 10; tv::set_paint(tv::K_USER); tv::emit("p", "", "ab\x1b[0mc"); tv::pbg.clear(); tv::pfg.clear();
-    check(tv::cols(tv::vl) == 10 && find(tv::vl, "\x1b[0m\x1b[48;5;189m") >= 0, "painted row: padded, background survives resets");
+    check(tv::cols(tv::vl) == 10 && find(tv::vl, "\x1b[0m\x1b[48;5;236m") >= 0, "painted row: padded, background survives resets");
     check(tv::vg.len >= 1 && tv::vg[tv::vg.len - 1] == 1, "gutter width recorded");
     tv::vl.clear(); tv::vo.clear();
     tv::wrap_line("aaaa bbbb cccc dddd", 13, "> ", "  ", "", true, false);

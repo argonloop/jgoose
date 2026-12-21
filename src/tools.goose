@@ -159,28 +159,45 @@ fn count_occ(hay: const u8[:], needle: const u8[:]) -> i64 {
     return n;
 }
 
-// Glob match with *, ?, ** (** may cross '/').
-recursive fn glob_match(p: const u8[:], s: const u8[:]) -> bool {
-    if p.len == 0 { return s.len == 0; }
-    if p[0] == '*' {
-        if p.len > 1 && p[1] == '*' {
-            var rest = p[2..];
-            if rest.len > 0 && rest[0] == '/' {
-                // "**/" also matches zero directories
-                if glob_match(rest[1..], s) { return true; }
+// Glob match in O((p.len + 1) * (s.len + 1)) time and O(s.len + 1) space.
+fn glob_match(p: const u8[:], s: const u8[:]) -> bool {
+    // reachable[j] says that the processed pattern matches s[..j].
+    var reachable: u8[>..] = [];
+    reachable.resize(s.len + 1, 0);
+    reachable[0] = 1;
+    var i = 0;
+    while i < p.len {
+        let c = p[i];
+        i++;
+        if c == '*' {
+            let deep = i < p.len && p[i] == '*';
+            if deep { i++; }
+            if deep && i < p.len && p[i] == '/' {
+                // "**/" keeps existing offsets (zero directories) and can end at any later slash.
+                i++;
+                var seen = false;
+                for j in 0..s.len {
+                    if reachable[j] != 0 { seen = true; }
+                    if seen && s[j] == '/' { reachable[j + 1] = 1; }
+                }
+            } else {
+                // Scan forward to extend each reachable offset across bytes the star can consume.
+                for j in 0..s.len {
+                    if reachable[j] != 0 && (deep || s[j] != '/') { reachable[j + 1] = 1; }
+                }
             }
-            for i in 0..s.len + 1 { if glob_match(rest, s[i..]) { return true; } }
-            return false;
+        } else {
+            // Scan backward so a literal or '?' consumes exactly one byte.
+            var j = s.len;
+            while j > 0 {
+                let b = s[j - 1];
+                reachable[j] = if (c == '?' && b != '/') || c == b { reachable[j - 1] } else { 0 };
+                j--;
+            }
+            reachable[0] = 0;
         }
-        for i in 0..s.len + 1 {
-            if glob_match(p[1..], s[i..]) { return true; }
-            if i < s.len && s[i] == '/' { return false; }
-        }
-        return false;
     }
-    if s.len == 0 { return false; }
-    if p[0] == '?' { return s[0] != '/' && glob_match(p[1..], s[1..]); }
-    return p[0] == s[0] && glob_match(p[1..], s[1..]);
+    return reachable[s.len] != 0;
 }
 
 fn basename(s: const u8[:]) -> const u8[:] {

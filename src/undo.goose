@@ -5,7 +5,6 @@ namespace undo;
 import std;
 import os;
 import src.types;
-import src.sys;
 import src.tools_path;
 
 // Label of the current user turn; its checkpoint dir is created lazily on the first snapshot.

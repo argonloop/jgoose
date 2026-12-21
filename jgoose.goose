@@ -22,12 +22,6 @@ import src.proof;
 import src.meta;
 import src.jobs;
 
-fn user_msg(text: const u8[:]) -> jc::Msg {
-    var bs: jc::Block[>..] = [];
-    bs.push(jc::Block { kind: jc::TEXT, is_error: false, id: "", name: "", text: text });
-    return jc::Msg { role: jc::USER, blocks: copy(bs) };
-}
-
 fn main() {
     let rc = clicmd::maybe_run();
     if rc >= 0 { exit(rc); }
@@ -52,8 +46,7 @@ fn main() {
     } else {
         var id: u8[>..] = [];
         if args.session.len > 0 {
-            var sp: u8[>..] = []; session::path_of(cfg, args.session, sp);
-            if !session::valid_id(args.session) || ::file_exists(sp) || ::file_exists(str(sp, ".pqe")) { ui::error(str("session id is invalid or already used: ", args.session)); exit(2); }
+            if !session::valid_id(args.session) || session::exists(cfg, args.session) { ui::error(str("session id is invalid or already used: ", args.session)); exit(2); }
             id.append(args.session);
         } else { session::new_id(id); }
         cfg.session_id.clear(); cfg.session_id.append(id);
@@ -137,7 +130,7 @@ fn main() {
             let act = commands::dispatch(cfg, history, usage, line, p);
             if act == commands::QUIT { break; }
             guard act == commands::SEND || act == commands::SIDE else { continue; }
-            history.push(user_msg(p));
+            history.push(agent::ctext_msg(jc::USER, p));
         } else {
             if agent::preprocess(cfg, line, p) == 1 { continue; }
             var notes: u8[>..] = [];

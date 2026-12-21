@@ -25,11 +25,7 @@ var hist_idx:  i64 = -1;  // entry being shown while browsing, -1 = draft
 var draft:     u8[>..];
 var hist_path: u8[>..];
 
-fn user_msg(text: const u8[:]) -> jc::Msg {
-    var bs: jc::Block[>..] = [];
-    bs.push(jc::Block { kind: jc::TEXT, is_error: false, id: "", name: "", text: text });
-    return jc::Msg { role: jc::USER, blocks: copy(bs) };
-}
+fn user_msg(text: const u8[:]) -> jc::Msg { return agent::ctext_msg(jc::USER, text); }
 
 fn short_cwd(cfg: const jc::Config&, out: u8[>..]&) {
     var home: u8[>..] = []; ::env("HOME", home);
@@ -46,9 +42,6 @@ fn update_status(cfg: const jc::Config&, history: const jc::Msg[:], usage: const
     tv::ctx_win = pricing::context_window(cfg);
     if !tv::busy { tv::live = usage; }
     tv::todo.clear(); tools::todo_lines(tv::todo);
-    var cwd: u8[>..] = []; short_cwd(cfg, cwd);
-    tv::set_header(str("jgoose ", jc::VERSION, " · ", config::provider_label(cfg), " · ", cfg.model, " · ", cfg.session_id,
-        " · ↑", usage.input_tokens, " ↓", usage.output_tokens, " tok · ", cwd));
 }
 
 fn banner(cfg: const jc::Config&) {
@@ -129,9 +122,8 @@ fn hist_search() {
 
 // ---------- turns ----------
 
-// One agent turn on `text`. keep=false (/btw) drops the exchange afterwards.
-fn turn(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, msg: const jc::Msg&, shown: const u8[:], keep: bool, echo: bool) {
-    if echo { tv::add(tv::K_USER, shown); }
+// One agent turn on `msg`. keep=false (/btw) drops the exchange afterwards.
+fn turn(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, msg: const jc::Msg&, keep: bool) {
     let n0 = history.len;
     tools::todo_turn++;
     history.push(copy(msg));
@@ -283,30 +275,32 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
             hist_push(shown);
             tv::clear_input(); tv::scroll = 0;
             var text: u8[>..] = []; tv::expand_pastes(shown, text);
+            tv::add(tv::K_USER, shown);
             if text[0] == '/' {
-                if trim(text) == "/resume" { tv::add(tv::K_USER, shown); resume_picker(cfg, history); continue; }
-                if trim(text) == "/ui" { tv::add(tv::K_USER, shown); ui_picker(cfg); continue; }
-                if trim(text) == "/themes" || trim(text) == "/theme" { tv::add(tv::K_USER, shown); theme_picker(cfg); continue; }
-                if trim(text) == "/model" { tv::add(tv::K_USER, shown); model_picker(cfg); update_status(cfg, history, usage); continue; }
+                let tc = trim(text);
+                if tc == "/resume" { resume_picker(cfg, history); continue; }
+                if tc == "/ui" { ui_picker(cfg); continue; }
+                if tc == "/themes" || tc == "/theme" { theme_picker(cfg); continue; }
+                if tc == "/model" { model_picker(cfg); update_status(cfg, history, usage); continue; }
                 var p: u8[>..] = [];
-                tv::add(tv::K_USER, shown); tv::draw();
+                tv::draw();
                 let act = commands::dispatch(cfg, history, usage, text, p);
                 tv::mode = cfg.mode;
                 if act == commands::QUIT { break; }
                 if act == commands::CLEAR_VIEW { tv::clear_transcript(); }
                 if act == commands::RELOAD_VIEW { render_history(history); }
-                if act == commands::SEND { let um = user_msg(p); turn(cfg, history, usage, um, p, true, false); }
-                if act == commands::SIDE { let um = user_msg(p); turn(cfg, history, usage, um, p, false, false); }
+                if act == commands::SEND { let um = user_msg(p); turn(cfg, history, usage, um, true); }
+                if act == commands::SIDE { let um = user_msg(p); turn(cfg, history, usage, um, false); }
             } else {
                 var p: u8[>..] = [];
-                tv::add(tv::K_USER, shown); tv::draw();
+                tv::draw();
                 if agent::preprocess(cfg, text, p) == 1 { continue; }
                 var notes: u8[>..] = [];
                 let msg = att::build(cfg, p, notes);
                 if notes.len > 0 { ui::error(trim_end(notes)); }
                 var nimg = 0; for b in msg.blocks { if b.kind == jc::IMAGE { nimg++; } }
                 if nimg > 0 { ui::info(str("  attached ", nimg, " image", if nimg > 1 { "s" } else { "" })); }
-                turn(cfg, history, usage, msg, shown, true, false);
+                turn(cfg, history, usage, msg, true);
             }
             continue;
         }

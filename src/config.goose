@@ -79,7 +79,10 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
     guard fits(home, 1000, "JGOOSE_HOME", err) else { return false; }
     cfg.home.clear(); cfg.home.append(home);
     // private to you: sessions hold whole conversations, and everything else in the home is jgoose's own state
-    pq::native_mkdir_private(home); pq::native_mkdir_private(str(home, "/sessions"));
+    // The home may be a symlink you made (a dotfiles setup); sessions inside it must be a real folder you own.
+    let sd = str(home, "/sessions");
+    if pq::native_mkdir_private(home, 1) != 0 { ::write_stderr(str("warning: could not make ", home, " private to you (is it a folder you own?)\n")); }
+    if pq::native_mkdir_private(sd, 0) != 0 { ::write_stderr(str("warning: could not make ", sd, " private to you (it must be a folder you own, not a link)\n")); }
 
     // provider selection: flags > env > config file > key-based default
     var flag_provider: u8[>..] = []; var flag_model: u8[>..] = [];

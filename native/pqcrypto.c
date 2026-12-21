@@ -26,9 +26,18 @@
 #endif
 
 /* Private-file helpers, independent of OpenSSL. */
-int pq_mkdir_private(const char *path) {
+/* Creates a folder private to you (0700), or tightens an existing one. The folder is opened first and checked through
+   that handle: it must be a folder you own, and with follow == 0 a symlink in the last part of the path is refused, so a
+   planted link cannot make this change the mode of some other folder. -1 when the folder cannot be made private. */
+int pq_mkdir_private(const char *path, int follow) {
     if (mkdir(path, 0700) != 0 && errno != EEXIST) return -1;
-    return chmod(path, 0700) == 0 ? 0 : -1;
+    int fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | (follow ? 0 : O_NOFOLLOW));
+    if (fd < 0) return -1;
+    struct stat st;
+    int ok = fstat(fd, &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == geteuid();
+    if (ok && (st.st_mode & 0777) != 0700) ok = fchmod(fd, 0700) == 0;
+    close(fd);
+    return ok ? 0 : -1;
 }
 int pq_write_private(const char *path, const uint8_t *d, size_t n) {
     unlink(path);

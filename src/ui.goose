@@ -128,7 +128,8 @@ fn stream_thinking(s: const u8[:]) {
 // Paths inside the project folder shown from it: "out.txt" for "<cwd>/out.txt". Chat window only.
 fn path_char(c: u8) -> bool {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-        || c == '/' || c == '.' || c == '_' || c == '-' || c == '~';
+        || c == '/' || c == '.' || c == '_' || c == '-' || c == '~'
+        || c == '+' || c == '@' || c == '%' || c == ',' || c >= 0x80;   // = and : stay breaks, so x=<cwd>/f is still shortened
 }
 fn rel(s: const u8[:], out: u8[>..]&) {
     guard tv::active && tv::files_root.len > 1 else { out.append(s); return; }

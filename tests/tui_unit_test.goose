@@ -261,6 +261,8 @@ fn main() {
         tv::active = true; tv::files_root.clear(); tv::files_root.append("/a/b");
         var r1: u8[>..] = []; ui::rel("/a/b/cache/a/b/out.txt", r1);
         var r2: u8[>..] = []; ui::rel("cat /a/b/x.txt /a/bc/y", r2);
+        var r3: u8[>..] = []; ui::rel("/outside/part+/a/b/f /x@/a/b/g é/a/b/h x=/a/b/i", r3);
+        check(r3[..] == "/outside/part+/a/b/f /x@/a/b/g é/a/b/h x=i", str("project folder inside another path is kept: ", r3));
         tv::active = false; tv::files_root.clear();
         check(r1[..] == "cache/a/b/out.txt" && r2[..] == "cat x.txt /a/bc/y", str("project paths: ", r1, " | ", r2));
     }

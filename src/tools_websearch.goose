@@ -4,12 +4,7 @@ import std;
 import json;
 import src.sys;
 
-fn hexv(c: u8) -> i32 {
-    if c >= '0' && c <= '9' { return c - '0'; }
-    if c >= 'a' && c <= 'f' { return c - 'a' + 10; }
-    if c >= 'A' && c <= 'F' { return c - 'A' + 10; }
-    return -1;
-}
+fn hexv(c: u8) -> i32 { return ascii::hex_value(c) as i32; }
 
 fn url_encode(s: const u8[:], out: u8[>..]&) {
     let hx = "0123456789ABCDEF";

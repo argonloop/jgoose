@@ -88,7 +88,7 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
         while sys::proc_read(h, 200, t) == 1 {}
         sys::proc_close(h);
         let tmp = str(cfg.home, "/fleet-", run, "-plan.json"); ::write_file(tmp, t);
-        var r = brtry::Result { ok: false, is_error: false, cost: 0.0, text: [] }; brtry::read_result(tmp, r); ::delete_file(tmp);
+        var r = brtry::Result { .. }; brtry::read_result(tmp, r); ::delete_file(tmp);
         planned = r.cost;
         guard r.ok && !r.is_error && parse_tasks(r.text, tasks) && tasks.len <= want else { out.append(str("could not split the job; give the tasks yourself with --task\n", r.text, "\n")); return false; }
         wary = wary || r.untrusted;   // the tasks may carry what the planner read
@@ -187,7 +187,7 @@ fn finish(cfg: const jc::Config&, t: Task&, n: i64, host: const u8[:], rdir: con
     var line: u8[>..] = [];
     each_split(raw, '\n') { let l = trim(it); if l.len > 1 && l[0] == '{' { line.clear(); line.append(l); } };
     ::write_file(tmp, line);
-    var r = brtry::Result { ok: false, is_error: false, cost: 0.0, text: [] }; brtry::read_result(tmp, r); ::delete_file(tmp);
+    var r = brtry::Result { .. }; brtry::read_result(tmp, r); ::delete_file(tmp);
     t.cost = r.cost;
     if !r.ok { note(t, str("no result (exit ", code, "): ", trim(raw))); return false; }
     if code == 7 { note(t, str("its changes were not committed on ", host, ": it read untrusted content, and git there would run a filter program on its files")); return false; }

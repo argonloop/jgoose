@@ -33,6 +33,12 @@ fn path_of(cfg: const jc::Config&, id: const u8[:], out: u8[>..]&) {
     out.append(cfg.home); out.append("/sessions/"); out.append(id); out.append(".json");
 }
 
+// True when id has a saved session file, plain or sealed.
+fn exists(cfg: const jc::Config&, id: const u8[:]) -> bool {
+    var p: u8[>..] = []; path_of(cfg, id, p);
+    return ::file_exists(p) || ::file_exists(str(p, ".pqe"));
+}
+
 fn encode(history: const jc::Msg[:], out: u8[>..]&) {
     out.push('[');
     var first = true;

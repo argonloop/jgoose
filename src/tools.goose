@@ -60,6 +60,9 @@ fn schema_json(out: u8[>..]&) {
 
 // ---- helpers ----
 
+// The tools that change a file in the project. The permission gate, the injection guard and the UI all ask this.
+fn is_edit(name: const u8[:]) -> bool { return name == "write" || name == "edit" || name == "multiedit"; }
+
 fn resolve(cfg: const jc::Config&, p: const u8[:], out: u8[>..]&) { tpath::resolve(cfg.cwd, p, out); }
 fn inside(cfg: const jc::Config&, p: const u8[:]) -> bool { var real: u8[>..] = []; return tpath::inside_cwd(cfg, p, real); }
 
@@ -136,6 +139,16 @@ fn truncate(out: u8[>..]&, start: i64) {
     }
 }
 
+// Last step of write, edit and multiedit: replaces path's content `old` with `new`, then reports
+// "<verb><n><unit><path><warn>" and a diff with 3 lines of context.
+fn save_report(path: const u8[:], old: const u8[:], new: const u8[:], verb: const u8[:], n: i64, unit: const u8[:], warn: const u8[:], out: u8[>..]&) -> bool {
+    if !save(path, new) { out.append("cannot write file: "); out.append(path); return false; }
+    out.append(verb); format(out, n); out.append(unit); out.append(path); out.append(warn);
+    var d: u8[>..] = []; diff::unified(old, new, 3, d);
+    if d.len > 0 { out.push('\n'); out.append(d); truncate(out, 0); }
+    return true;
+}
+
 fn count_occ(hay: const u8[:], needle: const u8[:]) -> i64 {
     var n = 0; var pos = 0;
     loop {
@@ -178,11 +191,15 @@ fn basename(s: const u8[:]) -> const u8[:] {
 
 fn skip_dir(name: const u8[:]) -> bool { return name == ".git" || name == "target" || name == "node_modules"; }
 
+// F sets this to end the walk it is called from: no more files, no more directories listed.
+var walk_stop = false;
+
 // Calls F(full_path, rel_path) for every file under root (iterative walk).
 fn walk_files<F>(root: const u8[:]) {
     var stack: u8[..1024][>..<] = [];
     var s0:    u8[..1024]       = []; s0.append(""); stack.push(s0);
-    while stack.len > 0 {
+    walk_stop = false;
+    while stack.len > 0 && !walk_stop {
         let rel = stack.pop();
         var dir: u8[>..] = []; dir.append(root);
         if rel.len > 0 { dir.push('/'); dir.append(rel); }
@@ -192,7 +209,7 @@ fn walk_files<F>(root: const u8[:]) {
         if !sys::realpath(dir, real_dir) { real_dir.clear(); real_dir.append(dir); }
         var subs: u8[..1024][>..] = [];
         each_split(names, '\n') { nm =>
-            if nm.len > 0 {
+            if nm.len > 0 && !walk_stop {
                 var full: u8[>..]    = []; full.append(dir); full.push('/'); full.append(nm);
                 var r:    u8[..1024] = [];
                 if rel.len > 0 { r.append(rel); r.push('/'); }
@@ -272,11 +289,7 @@ fn t_write(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
     make_parents(path);
     var old: u8[>..] = [];
     let existed = ::read_file(path, old);
-    if !save(path, content) { out.append("cannot write file: "); out.append(path); return false; }
-    out.append(if existed { "wrote " } else { "created " }); format(out, content.len); out.append(" bytes to "); out.append(path); out.append(warn);
-    var d: u8[>..] = []; diff::unified(old, content, 3, d);
-    if d.len > 0 { out.push('\n'); out.append(d); truncate(out, 0); }
-    return true;
+    return save_report(path, old, content, if existed { "wrote " } else { "created " }, content.len, " bytes to ", warn, out);
 }
 
 fn t_edit(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
@@ -294,11 +307,7 @@ fn t_edit(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
     if n == 0 { out.append(err); out.append(" in "); out.append(path); return false; }
     var warn: u8[>..] = [];
     if !prepare_write(cfg, path, out, warn) { return false; }
-    if !save(path, res) { out.append("cannot write file: "); out.append(path); return false; }
-    out.append("replaced "); format(out, n); out.append(" occurrence(s) in "); out.append(path); out.append(warn);
-    var d: u8[>..] = []; diff::unified(data, res, 3, d);
-    if d.len > 0 { out.push('\n'); out.append(d); truncate(out, 0); }
-    return true;
+    return save_report(path, data, res, "replaced ", n, " occurrence(s) in ", warn, out);
 }
 
 // Bytes of one file a grep reads (and searches) at most. A 54 MB binary would otherwise be read whole just
@@ -362,16 +371,13 @@ fn t_grep(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
         grep_file(base, base, q, use_re, re, out, hits);
     } else if ::is_dir(base) {
         var rb: u8[>..] = []; if !sys::realpath(base, rb) { rb.append(base); }
-        var full_walk = false;
         walk_files(base) { full, rel =>
-            if !full_walk {   // output is truncated from here on: stop reading files
+            if !has_glob || g.len == 0 || glob_match(g, rel) || glob_match(g, basename(rel)) {
                 // a file symlink may point anywhere: read it only if it stays in the searched folder or the project
                 var rf: u8[>..] = [];
-                let stays = sys::realpath(full, rf) && (tpath::under(rf, rb) || inside(cfg, full));
-                if !stays {}
-                else if !has_glob || g.len == 0 || glob_match(g, rel) || glob_match(g, basename(rel)) {
+                if sys::realpath(full, rf) && (tpath::under(rf, rb) || inside(cfg, full)) {
                     grep_file(full, rel, q, use_re, re, out, hits);
-                    if out.len - start >= MAX_OUT { full_walk = true; }
+                    if out.len - start >= MAX_OUT { walk_stop = true; }   // output is truncated from here on
                 }
             }
         };
@@ -392,7 +398,8 @@ fn t_glob(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
     var n = 0;
     walk_files(base) { full, rel =>
         let m = if by_name { glob_match(pat, basename(rel)) } else { glob_match(pat, rel) };
-        if m && out.len - start < MAX_OUT { out.append(rel); out.push('\n'); n++; }
+        if m { out.append(rel); out.push('\n'); n++; }
+        if out.len - start >= MAX_OUT { walk_stop = true; }
     };
     truncate(out, start);
     if n == 0 { out.append("no files matched"); }
@@ -434,12 +441,13 @@ fn t_todo(root: json::Node?, out: u8[>..]&) -> bool {
     if hs && status != "pending" && status != "in_progress" && status != "completed" {
         out.append("invalid status: "); out.append(status); return false;
     }
+    let kept = content[..utf8_cut(content, 0, min(1024, content.len))];   // what fits a Todo
     if action == "add" {
         if !hc || content.len == 0 { out.append("missing 'content'"); return false; }
         var t = Todo { id: todo_next, turn: todo_turn, status: [], content: [] };
         todo_next++;
         t.status.append(if hs { status } else { "pending" });
-        t.content.append(content[..utf8_cut(content, 0, min(1024, content.len))]);
+        t.content.append(kept);
         todos.push(t);
     } else if action == "update" {
         let id, hi = json::as_i64(json::member(root, "id"));
@@ -449,7 +457,7 @@ fn t_todo(root: json::Node?, out: u8[>..]&) -> bool {
             if t.id == id {
                 found = true; t.turn = todo_turn;
                 if hs { t.status.clear(); t.status.append(status); }
-                if hc && content.len > 0 { t.content.clear(); t.content.append(content[..utf8_cut(content, 0, min(1024, content.len))]); }
+                if hc && content.len > 0 { t.content.clear(); t.content.append(kept); }
             }
         }
         if !found { out.append("no todo with id "); format(out, id); return false; }
@@ -515,11 +523,7 @@ fn t_multiedit(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool
     if n == 0 { out.append("missing or empty 'edits'"); return false; }
     var warn: u8[>..] = [];
     if !prepare_write(cfg, path, out, warn) { return false; }
-    if !save(path, buf) { out.append("cannot write file: "); out.append(path); return false; }
-    out.append("applied "); format(out, n); out.append(" edit(s) to "); out.append(path); out.append(warn);
-    var d: u8[>..] = []; diff::unified(data, buf, 3, d);
-    if d.len > 0 { out.push('\n'); out.append(d); truncate(out, 0); }
-    return true;
+    return save_report(path, data, buf, "applied ", n, " edit(s) to ", warn, out);
 }
 
 let WEB_MAX: i64 = 50000;
@@ -624,7 +628,7 @@ fn t_webfetch(root: json::Node?, out: u8[>..]&) -> bool {
     }
     let start = out.len;
     let probe = if body.len > 2000 { body[..2000] } else { body[..] };
-    if find(probe, "<") >= 0 && (find(probe, "<html") >= 0 || find(probe, "<HTML") >= 0 || find(probe, "<!") >= 0 || find(probe, "<body") >= 0) {
+    if find(probe, "<html") >= 0 || find(probe, "<HTML") >= 0 || find(probe, "<!") >= 0 || find(probe, "<body") >= 0 {
         var ts = find(body, "<title"); if ts < 0 { ts = find(body, "<TITLE"); }
         if ts >= 0 {
             let gt = find(body[ts..], ">");

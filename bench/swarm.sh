@@ -34,7 +34,8 @@ FAKE_TLS_CERT="$work/cert.pem" FAKE_TLS_KEY="$work/key.pem" FAKE_TLS_GROUPS= FAK
     python3 tests/fixtures/fake_provider.py 0 "$work/req.log" & srv=$!
 provider_failed() { echo "Swarm fixture provider $1" >&2; exit 1; }
 port=
-for _ in $(seq 50); do
+# Allow up to 20s for cold Python/TLS startup on hosted runners.
+for ((attempt = 0; attempt < 200; attempt++)); do
     kill -0 "$srv" 2>/dev/null || provider_failed "exited"
     if [ -f "$work/port" ] && read -r port <"$work/port"; then break; fi
     sleep 0.1

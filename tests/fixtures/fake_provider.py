@@ -23,7 +23,7 @@
 # TLS (tests/pq_tls_test.sh): env FAKE_TLS_CERT + FAKE_TLS_KEY serve https; FAKE_TLS_GROUPS limits the
 # key-exchange groups (e.g. "X25519" for a classical-only server). tls_group is the negotiated group.
 # FAKE_PROVIDER_READY_FILE: create this file with the bound port after successful startup.
-import json, os, ssl, sys, time
+import json, os, socketserver, ssl, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(sys.argv[1])
@@ -282,7 +282,15 @@ class H(BaseHTTPRequestHandler):
         ])
 
 
-srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)
+class LoopbackServer(ThreadingHTTPServer):
+    def server_bind(self):
+        # HTTPServer calls getfqdn() after binding. Avoid waiting on reverse DNS
+        # before publishing readiness for a numeric loopback address.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address
+
+
+srv = LoopbackServer(("127.0.0.1", PORT), H)
 if os.environ.get("FAKE_TLS_CERT"):
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(os.environ["FAKE_TLS_CERT"], os.environ["FAKE_TLS_KEY"])

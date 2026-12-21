@@ -219,7 +219,7 @@ Shell commands run by the bash tool can be sandboxed. It is on by default with `
 - `--sandbox` / `--no-sandbox`, or `JGOOSE_SANDBOX=on|off|net` (`net` = sandbox with network allowed). Flag beats env beats the default.
 - `/sandbox on|off|net|status` changes the mode for the session and shows the backend.
 - When on, commands may write only under the project dir and the temp dirs, never the jgoose home (`~/.jgoose`), and IP networking is blocked. Reads are allowed everywhere.
-- Backends: macOS `sandbox-exec` (generated SBPL profile), Linux `bwrap` (read-only `/`, writable binds, `--unshare-net`), else `unshare -rn` (network only), else a warning and no sandbox.
+- Backends: macOS `sandbox-exec` (generated SBPL profile), Linux `bwrap` (read-only `/`, writable binds, `--unshare-net`), or `unshare -rn` (network only, mode `on`). Backends must be installed in a protected system directory (`/usr/bin` or Linux `/bin`) outside the writable paths. If no trusted backend can enforce the mode, shell commands are blocked until you change the mode or explicitly disable the sandbox.
 - Subagents inherit the mode through `JGOOSE_SANDBOX`. `/try` approaches run without asking, so they are sandboxed unless you chose a mode yourself. A blocked command's output ends with a `[sandbox]` note saying how to allow it.
 
 Not covered: reads (secrets in `~/.ssh` etc. are readable), MCP servers, hooks and subagent processes themselves (only bash-tool style `jc_run` commands are wrapped), the built-in write/edit tools (they run in-process), unix-socket access (e.g. a Docker socket), and data sent through allowed writable dirs. With the `unshare` fallback file writes are not restricted.

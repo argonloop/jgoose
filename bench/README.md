@@ -68,7 +68,7 @@ What changed:
 - `src/gitinfo.goose`: `.git/HEAD`, `packed-refs`, worktrees and `commondir` read directly instead of
   spawning `git rev-parse`.
 - `src/agent_memory.goose` / `src/meta.goose` / `src/proof.goose`: use the two above.
-- `src/sandbox.goose`: the backend probe is cached in `<home>/sandbox_backend` (name + platform).
+- `src/sandbox.goose`: the backend probe is cached for the lifetime of the process.
 - `src/tools.goose`: bounded read, buffer-wide substring scan, stop once `MAX_OUT` is reached.
 - `native/shim.h` `jc_write_swap` + `src/session.goose`/`src/meta.goose`: session and meta saves are temp-file +
   rename without `F_FULLFSYNC` (crash-safe; a power cut can lose the last write). Two atomic writes per step

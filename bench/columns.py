@@ -2,9 +2,10 @@
 """Column (vertical bar) charts of the jgoose performance measurements.
 
 Writes bench/perf_columns.svg and, when rsvg-convert is on PATH, bench/perf_columns.png.
-All numbers are either from bench/results.json (the agent comparison, 0.3.1, Claude Haiku 4.5
-via OpenRouter) or from the local headless measurements against tests/fixtures/fake_provider.py
-(no model latency), taken on an Apple M1 Max, macOS 27.3, 2026-12-21.
+Agent numbers come from bench/results.json (measured 2026-12-21 on jgoose 0.5.0; Claude Code
+is the 2026-12-20 run, its local install had no valid API key). The local headless numbers
+(startup, turn, subprocess, grep) are from tests/fixtures/fake_provider.py, no model latency,
+taken on an Apple M1 Max, macOS 27.3, 2026-12-21.
 
 Usage: python3 bench/columns.py [out.svg]
 """
@@ -40,13 +41,13 @@ PANELS = [
         "decimals": 1,
         "log": True,
         "bars": [
-            ("jgoose (lazy curl)", 5.0, C_JGOOSE),
+            ("jgoose", 4.8, C_JGOOSE),
             ("jgoose before", 12.8, C_JGOOSE),
-            ("jcode", 10.0, C_JCODE),
+            ("jcode", 8.7, C_JCODE),
             ("Claude Code", 14.9, C_CLAUDE),
-            ("pi", 231.7, C_PI),
+            ("pi", 208.6, C_PI),
         ],
-        "note": "lazy curl = 2026-12-21 build; before = dynamic Homebrew curl linked",
+        "note": "jgoose 0.5.0 (lazy curl) vs the same binary earlier (linked); others from results.json",
     },
     {
         "title": "One headless turn",
@@ -54,12 +55,12 @@ PANELS = [
         "unit": "s",
         "decimals": 2,
         "bars": [
-            ("jgoose", 0.89, C_JGOOSE),
-            ("jcode", 8.93, C_JCODE),
-            ("pi", 1.93, C_PI),
-            ("Claude Code", 4.04, C_CLAUDE),
+            ("jgoose", 0.79, C_JGOOSE),
+            ("jcode", 9.06, C_JCODE),
+            ("pi", 2.03, C_PI),
+            ("Claude Code", 4.08, C_CLAUDE),
         ],
-        "note": "Claude Haiku 4.5 · medians from bench/results.json (v0.3.1)",
+        "note": "Claude Haiku 4.5 · bench/results.json (jgoose/jcode/pi 2026-12-21, Claude Code 2026-12-20)",
     },
     {
         "title": "Local turn: 113 ms -> 21 ms",
@@ -101,12 +102,12 @@ PANELS = [
         "unit": "MB",
         "decimals": 1,
         "bars": [
-            ("jgoose", 11.1, C_JGOOSE),
-            ("jcode", 76.7, C_JCODE),
-            ("pi", 142.2, C_PI),
+            ("jgoose", 19.0, C_JGOOSE),
+            ("jcode", 76.8, C_JCODE),
+            ("pi", 138.4, C_PI),
             ("Claude Code", 270.2, C_CLAUDE),
         ],
-        "note": "jgoose 0.5.0 measured locally (11.1 MB); others from bench/results.json",
+        "note": "jgoose includes the dlopen'd curl pages during a turn",
     },
     {
         "title": "Install size",
@@ -114,7 +115,7 @@ PANELS = [
         "unit": "MB",
         "decimals": 1,
         "bars": [
-            ("jgoose", 0.9, C_JGOOSE),
+            ("jgoose", 1.6, C_JGOOSE),
             ("jcode", 182.1, C_JCODE),
             ("pi", 123.8, C_PI),
             ("Claude Code", 337.3, C_CLAUDE),

@@ -12,6 +12,9 @@ All notable changes to this project are documented here. The format follows [Kee
 - A long folder path no longer pushes the right edge of the start box out of line.
 - Tool rows and their output show paths inside the project from the project folder (`out.txt`, not the full path).
 
+### Performance
+- Startup, turns and `grep` are much faster (macOS, measured with a local fake provider): `--version` 12.8 → 5.0 ms, one headless turn 113 → 21 ms, `grep` over a 394 MB tree 483 → 38 ms. libcurl is `dlopen`ed on the first HTTP request instead of being linked, the system prompt no longer spawns `git`/`date`/`uname` (the `.git` files are read directly), the sandbox backend probe is cached in the jgoose home, session and meta saves use a temp file + rename without `fsync`, and `grep` reads at most 4 MB per file and stops once its output is full. Static release builds and Linux still link libcurl directly.
+
 ## [0.5.0] - 2026-12-20
 
 **After updating:** `--yes` no longer covers risky actions once a session has read a web page, search result, MCP output or a file outside the project. `-p` scripts that fetch pages and then commit or run unsandboxed commands stop part way; pass `--no-guard` for the old behavior. Web searches after such a read need `--allow websearch`, because `--allow webfetch` no longer covers them.

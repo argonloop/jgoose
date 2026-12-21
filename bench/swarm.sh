@@ -39,7 +39,11 @@ for _ in $(seq 50); do
     if [ -f "$work/port" ] && read -r port <"$work/port"; then break; fi
     sleep 0.1
 done
-[[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$port" -le 65535 ] || provider_failed "did not report a valid port"
+case "$port" in
+    '') provider_failed "did not publish a port" ;;
+    0*|*[!0-9]*|??????*) provider_failed "published an invalid port" ;;
+esac
+[ "$port" -le 65535 ] || provider_failed "published an out-of-range port"
 kill -0 "$srv" 2>/dev/null || provider_failed "exited"
 
 export SSL_CERT_FILE="$work/cert.pem" no_proxy=127.0.0.1 NO_PROXY=127.0.0.1

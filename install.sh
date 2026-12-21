@@ -54,6 +54,9 @@ if [ $# -eq 0 ]; then
 else
     TARBALL=$1
     [ -f "$TARBALL" ] || die "no such file: $TARBALL"
+    # Verify and extract the same private copy of the local archive.
+    LOCAL_COPY="$TMP/local.tar.gz"
+    cat < "$TARBALL" > "$LOCAL_COPY" || die "could not copy archive: $TARBALL"
     SUMS="$(dirname "$TARBALL")/SHA256SUMS"
     if [ -f "$SUMS" ]; then
         want=$(grep " $(basename "$TARBALL")\$" "$SUMS" | cut -d' ' -f1)

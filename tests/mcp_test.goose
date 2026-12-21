@@ -14,22 +14,32 @@ fn check(name: const u8[:], ok: bool, got: const u8[:]) {
     if ok { print("ok   ", name); } else { print("FAIL ", name, ": ", got); fails++; }
 }
 fn main() {
+    // Global config bypasses project trust, so keep the test home under a private root.
+    var tmp: u8[>..] = [];
+    if sys::run("mktemp -d /tmp/jgoose-mcp-test.XXXXXXXX", "", 5000, tmp) != 0 {
+        print("FAIL could not create private MCP test workspace: ", tmp); exit(1);
+    }
+    let dir = trim(tmp);
+    let jd = str(dir, "/.jgoose");
+    let home = str(dir, "/home");
+    if !::make_dir(jd) || !::make_dir(home) {
+        print("FAIL could not initialize MCP test directories"); exit(1);
+    }
     var cwd:  u8[>..] = []; sys::getcwd(cwd);
-    var dir:  u8[>..] = []; dir.append("/tmp/jgoose-mcp-test"); ::make_dir(dir);
-    var jd:   u8[>..] = []; jd.append(dir); jd.append("/.jgoose"); ::make_dir(jd);
     var conf: u8[>..] = [];
     conf.append("{\"mcpServers\":{\"fx\":{\"command\":\"python3\",\"args\":[\"");
     conf.append(cwd); conf.append("/tests/fixtures/mcp_server.py\"],\"env\":{\"FOO\":\"it's\"}},");
     conf.append("\"bad\":{\"command\":\"/nonexistent/server\"},");
     conf.append("\"web\":{\"url\":\"http://127.0.0.1:18765/mcp\",\"headers\":{\"X-Test\":\"1\"}}}}");
+    if !::write_file(str(jd, "/mcp.json"), conf) {
+        print("FAIL could not write MCP test config"); exit(1);
+    }
     let hs = sys::proc_open(str("exec python3 ", cwd, "/tests/fixtures/mcp_http_server.py 18765"), "", 0);
     // wait until the HTTP fixture accepts connections (slow CI runners need more than a fixed sleep)
     var wo: u8[>..] = [];
     sys::run("for i in $(seq 150); do curl -s -o /dev/null http://127.0.0.1:18765/ && exit 0; sleep 0.1; done; exit 1", "", 20000, wo);
-    var p: u8[>..] = []; p.append(jd); p.append("/mcp.json"); ::write_file(p, conf);
     var cfg = jc::Config { provider: [], model: [], api_key: [], base_url: [], max_tokens: 1000, cwd: [], home: [], session_id: [], auto_approve: true, mode: 0, verbose: false };
-    cfg.cwd.append(dir); cfg.home.append(dir); cfg.home.append("/home"); cfg.provider.append("anthropic"); cfg.model.append("m1");
-    var rmo: u8[>..] = []; sys::run(str("rm -f ", dir, "/home/trusted_hooks"), "", 5000, rmo);
+    cfg.cwd.append(dir); cfg.home.append(home); cfg.provider.append("anthropic"); cfg.model.append("m1");
     mcp::start(cfg);
     var un0:  u8[>..] = []; mcp::untrusted_notice(cfg, un0);
     var sch0: u8[>..] = []; mcp::schema_json(sch0);
@@ -110,6 +120,8 @@ fn main() {
     var so5: u8[>..] = [];
     check("subagent rejects 65 tasks", !subagent::exec(cfg, big, so5) && find(so5, "1-64") >= 0, so5);
     check("subagent max_parallel default", subagent::max_parallel() == 12 || ::env("JGOOSE_MAX_PARALLEL", so5), "");
+    var cleanup: u8[>..] = [];
+    check("remove private workspace", sys::run(str("rm -rf ", dir), "", 5000, cleanup) == 0, cleanup);
     print(if fails == 0 { "ALL PASS" } else { "FAIL" });
     if fails > 0 { exit(1); }
 }

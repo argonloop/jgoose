@@ -16,8 +16,7 @@ fn cli() -> i32 {
     let a = ::args();
     guard a.len >= 2 && (a[1] == "keys" || a[1] == "audit") else { return -1; }
     var cfg = config::new_config();
-    var home: u8[>..] = [];
-    if !::env("JGOOSE_HOME", home) || home.len == 0 { home.clear(); var h: u8[>..] = []; ::env("HOME", h); home.append(h); home.append("/.jgoose"); }
+    var home: u8[>..] = []; config::home_dir(home);
     cfg.home.append(home);
     var rest: u8[>..] = [];
     var i = 2; while i < a.len { if rest.len > 0 { rest.push(' '); } rest.append(a[i]); i++; }

@@ -186,7 +186,7 @@ fn rpc(si: i64, method: const u8[:], params: const u8[:], notify: bool, resp: u8
             }
             if mid == id { resp.append(line); return true; }
         }
-        if ui::poll_cancel() { sys::tool_cancelled = true; err.append("cancelled"); return false; }
+        if ui::poll_cancel() { err.append("cancelled"); return false; }
         if ::time() - t0 > TIMEOUT_S { err.append("timed out after 60s waiting for "); err.append(method); return false; }
         let rc = sys::proc_read(s.h, 100, buf);
         if rc != 1 && find(buf, "\n") < 0 {
@@ -215,7 +215,7 @@ fn http_rpc(si: i64, msg: const u8[:], id: i64, resp: u8[>..]&, err: u8[>..]&) -
     loop {
         let rc = sys::proc_read(h, 100, raw);
         if rc != 1 { break; }
-        if ui::poll_cancel() { sys::tool_cancelled = true; sys::proc_kill(h); sys::proc_close(h); err.append("cancelled"); return false; }
+        if ui::poll_cancel() { sys::proc_kill(h); sys::proc_close(h); err.append("cancelled"); return false; }
         if ::time() - t0 > TIMEOUT_S + 5.0 { sys::proc_kill(h); sys::proc_close(h); err.append("timed out after 60s"); return false; }
     }
     let code = sys::proc_exit_code(h); sys::proc_close(h);
@@ -234,7 +234,7 @@ fn http_rpc(si: i64, msg: const u8[:], id: i64, resp: u8[>..]&, err: u8[>..]&) -
         let l = trim(l0);
         let c = find(l, ":");
         if c > 0 {
-            var k: u8[>..] = []; for ch in l[..c] { k.push(if ch >= 'A' && ch <= 'Z' { ch + 32 } else { ch }); }
+            var k: u8[>..] = []; k.append(l[..c]); to_lower(k);
             let v = trim(l[c + 1..]);
             if k == "mcp-session-id" && v.len < 256 { servers[si].sid.clear(); servers[si].sid.append(v); }
             if k == "content-type" && find(v, "event-stream") >= 0 { ctype_sse = true; }

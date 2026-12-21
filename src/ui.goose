@@ -170,7 +170,7 @@ fn tool_end(name: const u8[:], output: const u8[:], is_error: bool) {
     let cap = if find(output, "\n@@ ") >= 0 { 16 } else { 3 };   // diffs from edit/write get a longer preview
     each_split(output, '\n') { if lines < cap && it.len > 0 { var r: u8[>..] = [];
         // only the status line write and edit print about the file; other output is shown as it is
-        if lines == 0 && (name == "write" || name == "edit" || name == "multiedit") { rel(it, r); } else { r.append(it); }
+        if lines == 0 && tools::is_edit(name) { rel(it, r); } else { r.append(it); }
         prev.append("  "); oneline(prev, r, 120); prev.push('\n'); lines++; } total++; };
     if tv::active {
         tv::finish_tool(!is_error);
@@ -204,15 +204,6 @@ fn error(s: const u8[:]) {
     if color_err() { ::write_stderr(RESET); }
     ::write_stderr("\n");
 }
-// Ask yes/no on the terminal. Returns true for yes.
-fn confirm(q: const u8[:]) -> bool {
-    if tv::active { return tv::pick(q, "Yes\nNo", '\n', false, true) == 0; }
-    if headless { w(str(q, " -> denied (headless; pass --yes to allow)\n")); return false; }
-    esc(BOLD); ::write_stdout(q); ::write_stdout(" [y/N] "); esc(RESET); ::flush_stdout();
-    var l: u8[>..] = []; guard ::read_line(l) else { return false; }
-    let t = trim(l);
-    return t == "y" || t == "Y" || t == "yes";
-}
 // Read one user prompt. Returns false at EOF.
 fn prompt(out: u8[>..]&) -> bool { ::write_stdout("\n"); esc(GREEN); esc(BOLD); ::write_stdout("> "); esc(RESET); ::flush_stdout(); return ::read_line(out); }
 
@@ -223,9 +214,14 @@ fn lanes_set(text: const u8[:]) { if tv::active { tv::lanes.clear(); tv::lanes.a
 // Keeps the chat window moving during a long wait.
 fn tick() { if tv::active { tv::draw_soon(); } }
 
-// Cancel hook: the provider calls this between stream polls; the TUI makes it
-// return true after Esc / Ctrl+C. Plain mode never cancels.
-fn poll_cancel() -> bool { if tv::active { return tv::poll_cancel(); } return false; }
+// Cancel hook: the provider and long-running tools call this between polls; the TUI makes it
+// return true after Esc / Ctrl+C. Plain mode never cancels. A cancel also marks the running tool
+// cancelled, which ends the turn (the agent loop clears the mark before each tool and reads it after).
+fn poll_cancel() -> bool {
+    guard tv::active && tv::poll_cancel() else { return false; }
+    sys::tool_cancelled = true;
+    return true;
+}
 
 // Ask the user to pick one of `options` ("\n"-separated labels, e.g. "Yes\nYes, always this session\nNo").
 // Returns the chosen index, or -1 if cancelled (Esc). Plain mode: numbered prompt on stdin.

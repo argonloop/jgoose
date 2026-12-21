@@ -18,7 +18,7 @@ fn lower_ext(p: const u8[:], out: u8[>..]&) {
     var i = p.len - 1;
     while i >= 0 && p[i] != '.' && p[i] != '/' { i--; }
     guard i >= 0 && p[i] == '.';
-    for c in p[i + 1..] { out.push(if c >= 'A' && c <= 'Z' { c + 32 } else { c }); }
+    let from = out.len; out.append(p[i + 1..]); to_lower(out[from..]);
 }
 
 // Media type for an image path by extension, "" if not an image.

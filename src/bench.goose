@@ -53,7 +53,7 @@ fn median(v: const f64[:]) -> f64 {
     return if s.len % 2 == 1 { s[m] } else { (s[m - 1] + s[m]) / 2.0 };
 }
 
-struct Line { task: u8[..64] = "", rep: i64 = 0, passed: bool = false, finished: bool = false, cost: f64 = 0.0, secs: f64 = 0.0 }
+struct Line { task: u8[..64] = "", rep: i64 = 0, passed: bool = false, finished: bool = false, skipped: bool = false, cost: f64 = 0.0, secs: f64 = 0.0 }
 
 fn parse_line(s: const u8[:], r: Line&) -> bool {
     let t = trim(s);
@@ -65,6 +65,7 @@ fn parse_line(s: const u8[:], r: Line&) -> bool {
         else if k == "rep" { r.rep = json::read_number(rd) as i64; }
         else if k == "passed" { r.passed = json::read_bool(rd); }
         else if k == "finished" { r.finished = json::read_bool(rd); }
+        else if k == "skipped" { r.skipped = json::read_bool(rd); }
         else if k == "cost_usd" { r.cost = json::read_number(rd); }
         else if k == "seconds" { r.secs = json::read_number(rd); }
         else { json::skip(rd); }
@@ -108,13 +109,15 @@ fn list_tasks(dir: const u8[:], only: const u8[:], out: u8[>..]&) -> i64 {
 struct Opts { tasks: u8[..1024] = "", build: u8[..1024] = "", model: u8[..160] = "", repeat: i64 = 3, only: u8[..64] = "",
               out: u8[..1024] = "", budget: f64 = -1.0, label: u8[..64] = "", keep: bool = false }
 
-// Runs a task's check in its working copy. The check runs the model's edited code, so it is contained the same way a
-// run is: OFF only when the user turned the sandbox off on purpose, and strict when untrusted content could have shaped it.
+// Runs a task's check in its working copy. The check runs the model's edited code, so it is contained like the run was.
+// bench runs before config::load, so sandbox::mode/chosen are not set here: the same env the child reads decides.
 fn run_check(cfg: const jc::Config&, check: const u8[:], w: const u8[:], out: u8[>..]&) -> i32 {
-    let m = if !sandbox::chosen && sandbox::mode == sandbox::OFF { sandbox::ON } else { sandbox::mode };
+    var sm: u8[>..] = [];
+    let env_m = if ::env("JGOOSE_SANDBOX", sm) && sm.len > 0 { sandbox::parse_mode(sm) } else { -1 };
+    let m = if env_m >= 0 { env_m } else if sandbox::mode != sandbox::OFF { sandbox::mode } else { sandbox::ON };
+    var old_env: u8[>..] = perf_home_sandbox();
     let old = sandbox::mode; let old_strict = sandbox::strict;
     var c2 = copy(cfg); c2.cwd.clear(); c2.cwd.append(w);
-    sandbox::strict = old_strict;
     var warn: u8[>..] = [];
     sandbox::apply(c2, m, warn);
     var o: u8[>..] = [];
@@ -122,9 +125,12 @@ fn run_check(cfg: const jc::Config&, check: const u8[:], w: const u8[:], out: u8
     sandbox::strict = old_strict;
     var w2: u8[>..] = [];
     sandbox::apply(cfg, old, w2);
+    if old_env.len == 0 { sys::setenv("JGOOSE_SANDBOX", ""); } else { sys::setenv("JGOOSE_SANDBOX", old_env); }
     out.append(o);
     return code;
 }
+
+fn perf_home_sandbox() -> u8[>..] { var v: u8[>..] = []; ::env("JGOOSE_SANDBOX", v); return v; }
 
 struct Run { task: u8[..64], rep: i64, h: i32, state: i32, t0: f64, secs: f64, cost: f64, share: f64, passed: bool, finished: bool }   // state 0 waiting 1 running 2 over 3 skipped
 
@@ -227,13 +233,14 @@ fn run_all(cfg: const jc::Config&, o: const Opts&, report: u8[>..]&, results: u8
     var lines: u8[>..] = [];
     var label: u8[>..] = []; label.append(if o.label.len > 0 { o.label[..] } else { build[..] });
     for r in list {
-        guard r.state == 2;
+        guard r.state == 2 || r.state == 3;
         lines.append("{"); json::format_key(lines, "task"); json::format_string(lines, r.task);
         lines.push(','); json::format_key(lines, "rep"); json::format_int(lines, r.rep);
         lines.push(','); json::format_key(lines, "build"); json::format_string(lines, label);
         lines.push(','); json::format_key(lines, "model"); json::format_string(lines, if o.model.len > 0 { o.model[..] } else { "default" });
         lines.push(','); json::format_key(lines, "passed"); json::format_bool(lines, r.passed);
         lines.push(','); json::format_key(lines, "finished"); json::format_bool(lines, r.finished);
+        if r.state == 3 { lines.push(','); json::format_key(lines, "skipped"); json::format_bool(lines, true); }
         lines.push(','); json::format_key(lines, "cost_usd"); format_flt(lines, r.cost, 6);
         lines.push(','); json::format_key(lines, "seconds"); format_flt(lines, r.secs, 1);
         lines.append("}\n");
@@ -270,13 +277,15 @@ fn run_all(cfg: const jc::Config&, o: const Opts&, report: u8[>..]&, results: u8
 
 struct Agg { task: u8[..64], ra: i64, pa: i64, rb: i64, pb: i64 }
 
-fn read_lines(path: const u8[:], side: i64, aggs: Agg[>..]&, costs: f64[>..]&) -> bool {
+fn read_lines(path: const u8[:], side: i64, aggs: Agg[>..]&, costs: f64[>..]&, rows: i64&) -> bool {
     var t: u8[>..] = [];
     guard ::read_file(path, t) else { return false; }
     each_split(t, '\n') {
         var l = Line {};
         guard parse_line(it, l);
-        costs.push(l.cost);
+        guard !l.skipped;   // a repeat the budget never ran is not an observation
+        rows++;
+        if l.finished { costs.push(l.cost); }   // a run with no result has an unknown cost, not a zero one
         var found = false;
         for &a in aggs {
             guard a.task[..] == l.task[..];
@@ -293,11 +302,11 @@ fn read_lines(path: const u8[:], side: i64, aggs: Agg[>..]&, costs: f64[>..]&) -
 
 // Compares two result files. Returns the verdict, or 0 when a file cannot be read.
 fn compare(a: const u8[:], b: const u8[:], report: u8[>..]&) -> i32 {
-    var aggs: Agg[>..] = []; var ca: f64[>..] = []; var cb: f64[>..] = [];
-    guard read_lines(a, 0, aggs, ca) else { report.append(str("cannot read ", a, "\n")); return 0; }
-    guard read_lines(b, 1, aggs, cb) else { report.append(str("cannot read ", b, "\n")); return 0; }
-    guard ca.len > 0 else { report.append(str("no results in ", a, "\n")); return 0; }
-    guard cb.len > 0 else { report.append(str("no results in ", b, "\n")); return 0; }
+    var aggs: Agg[>..] = []; var ca: f64[>..] = []; var cb: f64[>..] = []; var ra: i64 = 0; var rb: i64 = 0;
+    guard read_lines(a, 0, aggs, ca, ra) else { report.append(str("cannot read ", a, "\n")); return 0; }
+    guard read_lines(b, 1, aggs, cb, rb) else { report.append(str("cannot read ", b, "\n")); return 0; }
+    guard ra > 0 else { report.append(str("no results in ", a, "\n")); return 0; }
+    guard rb > 0 else { report.append(str("no results in ", b, "\n")); return 0; }
     var pass_a = 0; var pass_b = 0; var newly: u8[>..] = []; var nnew = 0;
     report.append("\n"); col(report, "task", 28); report.append("before  after\n");
     for g in aggs {
@@ -475,7 +484,7 @@ fn improve(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> i32 {
     brtry::read_result(str(d, "/change.json"), ch);
     sc.clear(); brtry::git(wt, "add -A", sc);
     var files: u8[>..] = [];
-    brtry::git(wt, str("diff --cached --name-only -z ", base_c), files);
+    brtry::git(wt, str("diff --cached --name-only --no-renames -z ", base_c), files);
     if trim(files).len == 0 { out.append("the agent proposed no change\n"); undo(top, d); return 1; }
     var bad: u8[>..] = [];
     each_split(files, 0) { if starts_with(it, "tests/") || starts_with(it, "bench/") || starts_with(it, ".github/") { if bad.len > 0 { bad.append(", "); } bad.append(it); } };

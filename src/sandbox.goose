@@ -12,8 +12,9 @@ let OFF: i32 = 0;
 let ON:  i32 = 1;
 let NET: i32 = 2;
 
-var mode:         i32     = 0;
-var backend_name: u8[>..] = [];   // "" = not probed yet
+var mode:          i32     = 0;
+var backend_name:  u8[>..] = [];  // "" = not probed yet
+var home_override: u8[>..] = [];   // cfg.home from init(), used for the backend cache
 var enforced = false;   // a backend that restricts both writes and network is installed
 var strict = false;     // set by the injection guard: also protect .git, and cut local sockets and other apps
 var git_safe = false;   // strict mode can keep commands from planting something git runs later
@@ -163,15 +164,70 @@ fn ok_run(cmd: const u8[:]) -> bool {
     return sys::run(cmd, "", 5000, o) == 0;
 }
 
-// "sandbox-exec" | "bwrap" | "unshare" | "none". Probed once (while no prefix is installed).
+// The jgoose home used for the backend cache: cfg.home from init(), else JGOOSE_HOME, else $HOME/.jgoose.
+fn set_home(cfg: const jc::Config&) {
+    home_override.clear();
+    if cfg.home.len > 0 { home_override.append(cfg.home); }
+}
+
+fn sandbox_home(out: u8[>..]&) {
+    if home_override.len > 0 { out.append(home_override); return; }
+    var h: u8[>..] = [];
+    if ::env("JGOOSE_HOME", h) && h.len > 0 { out.append(h); return; }
+    h.clear();
+    if ::env("HOME", h) && h.len > 0 { out.append(h); out.append("/.jgoose"); }
+}
+
+fn home_cache_path(out: u8[>..]&) {
+    var h: u8[>..] = [];
+    sandbox_home(h);
+    if h.len > 0 { out.append(h); out.append("/sandbox_backend"); }
+}
+
+fn plat_name() -> const u8[:] {
+    if sys::is_macos() != 0 { return "macos"; }
+    return "linux";
+}
+
+fn is_backend_name(w: const u8[:]) -> bool {
+    return w == "sandbox-exec" || w == "bwrap" || w == "unshare" || w == "none";
+}
+
+// Reads the cached backend ("<name>\n<platform>\n") if it matches this machine; anything else is a miss.
+fn cached_backend() -> bool {
+    var path: u8[>..] = []; home_cache_path(path);
+    guard path.len > 0 else { return false; }
+    var t: u8[>..] = [];
+    guard ::read_file(path, t) else { return false; }
+    let s = trim(t);
+    let k = find(s, "\n");
+    guard k > 0 else { return false; }
+    let w = trim(s[0..k]);
+    let p = trim(s[k + 1..]);
+    guard p == plat_name() && is_backend_name(w) else { return false; }
+    backend_name.append(w);
+    return true;
+}
+
+fn save_backend(w: const u8[:]) {
+    var path: u8[>..] = []; home_cache_path(path);
+    guard path.len > 0 else { return; }
+    var h: u8[>..] = []; sandbox_home(h);
+    if h.len > 0 && !::is_dir(h) { ::make_dir(h); }
+    ::write_file_atomic(path, str(w, "\n", plat_name(), "\n"));   // best effort
+}
+
+// "sandbox-exec" | "bwrap" | "unshare" | "none". Probed once (while no prefix is installed), then cached on disk
+// under the jgoose home so later runs skip the probe.
 fn backend() -> const u8[:] {
-    if backend_name.len == 0 {
+    if backend_name.len == 0 && !cached_backend() {
         sys::sandbox_set("", "");
         if sys::is_macos() != 0 {
             if ok_run("sandbox-exec -p '(version 1)(allow default)' /usr/bin/true") { backend_name.append("sandbox-exec"); }
         } else if ok_run("bwrap --ro-bind / / --dev /dev --unshare-net true") { backend_name.append("bwrap"); }
         else if ok_run("unshare -rn true") { backend_name.append("unshare"); }
         if backend_name.len == 0 { backend_name.append("none"); }
+        save_backend(backend_name);
     }
     return backend_name;
 }
@@ -222,6 +278,7 @@ fn apply(cfg: const jc::Config&, m: i32, warn: u8[>..]&) -> bool {
 
 // Called by config::load: flag is the --sandbox/--no-sandbox choice (-1 none).
 fn init(cfg: const jc::Config&, flag: i32) {
+    set_home(cfg);
     var e:  u8[>..] = [];
     var em: i32     = -1;
     if ::env("JGOOSE_SANDBOX", e) && e.len > 0 { em = parse_mode(e); }

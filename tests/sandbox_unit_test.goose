@@ -41,6 +41,12 @@ fn main() {
     var jh: u8[>..] = []; ::env("JGOOSE_HOME", jh); cfg.home.clear(); cfg.home.append(jh);
     let be = sandbox::backend();
     print("backend: ", be);
+    if jh.len > 0 {
+        var cf:   u8[>..] = [];
+        var plat: u8[>..] = [];
+        if sys::is_macos() != 0 { plat.append("macos"); } else { plat.append("linux"); }
+        check(::read_file(str(jh, "/sandbox_backend"), cf) && has(cf, be) && has(cf, plat), "backend cached under JGOOSE_HOME");
+    }
     if be == "sandbox-exec" || be == "bwrap" {
         var w: u8[>..] = [];
         check(sandbox::apply(cfg, sandbox::ON, w), "apply on");

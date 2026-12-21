@@ -5,6 +5,7 @@ import os;
 import json;
 import src.types;
 import src.pqcrypto;
+import src.sys;
 
 fn pad2(out: u8[>..]&, v: i64) { format_int(out, v, 10, 2, '0'); }
 
@@ -113,7 +114,7 @@ fn save(cfg: const jc::Config&, history: const jc::Msg[:]) -> bool {
             return true;
         }
     }
-    guard ::write_file_atomic(p, out) else { return false; }
+    guard sys::write_swap(p, out) != 0 else { return false; }   // no fsync: rewritten every step, crash-safe
     if pq::have_keys(cfg) { pq::sign_file(cfg, out, str(p, ".sig")); }
     return true;
 }

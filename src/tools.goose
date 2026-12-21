@@ -301,20 +301,47 @@ fn t_edit(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
     return true;
 }
 
+// Bytes of one file a grep reads (and searches) at most. A 54 MB binary would otherwise be read whole just
+// to be thrown away by the binary probe; real source files are far smaller.
+let GREP_READ_MAX: i64 = 4194304;
+
+fn grep_line(out: u8[>..]&, hits: i64&, shown: const u8[:], ln: i64, line: const u8[:]) {
+    out.append(shown); out.push(':'); format(out, ln); out.push(':');
+    let l2 = if line.len > 0 && line[line.len - 1] == '\r' { line[..line.len - 1] } else { line };
+    out.append(l2[..utf8_cut(l2, 0, min(300, l2.len))]); out.push('\n');
+    hits++;
+}
+
 fn grep_file(full: const u8[:], shown: const u8[:], query: const u8[:], use_re: bool, re: regex::Regex&, out: u8[>..]&, hits: i64&) {
     var data: u8[>..] = [];
-    if !::read_file(full, data) { return; }
+    guard sys::read_prefix(full, GREP_READ_MAX, data) >= 0 else { return; }   // bounded: never the whole huge file
     let probe = if data.len > 8000 { data[..8000] } else { data[..] };
     if find(probe, "\x00") >= 0 { return; }   // binary
+    if !use_re {
+        // Plain substring: skip files with no hit in one buffer-wide search; only then walk the lines to
+        // number and print the matches, stopping as soon as out is full (or no match is left).
+        guard find(data, query) >= 0 else { return; }
+        var ln:  i64 = 1;
+        var pos: i64 = 0;
+        while pos < data.len {
+            let nl = find(data[pos..], "\n");
+            let end = if nl < 0 { data.len } else { pos + nl };
+            if find(data[pos..end], query) >= 0 {
+                if out.len >= MAX_OUT { return; }
+                grep_line(out, hits, shown, ln, data[pos..end]);
+            }
+            if nl < 0 { break; }
+            pos = end + 1; ln++;
+        }
+        return;
+    }
     var ln = 0;
+    var stopped = false;
     each_split(data, '\n') { line =>
-        ln++;
-        let m = if use_re { regex::matches(re, line) } else { find(line, query) >= 0 };
-        if m && out.len < MAX_OUT {
-            out.append(shown); out.push(':'); format(out, ln); out.push(':');
-            let l2 = if line.len > 0 && line[line.len - 1] == '\r' { line[..line.len - 1] } else { line };
-            out.append(l2[..utf8_cut(l2, 0, min(300, l2.len))]); out.push('\n');
-            hits++;
+        if !stopped {
+            ln++;
+            if out.len >= MAX_OUT { stopped = true; }
+            else if regex::matches(re, line) { grep_line(out, hits, shown, ln, line); }
         }
     };
 }
@@ -335,13 +362,17 @@ fn t_grep(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
         grep_file(base, base, q, use_re, re, out, hits);
     } else if ::is_dir(base) {
         var rb: u8[>..] = []; if !sys::realpath(base, rb) { rb.append(base); }
+        var full_walk = false;
         walk_files(base) { full, rel =>
-            // a file symlink may point anywhere: read it only if it stays in the searched folder or the project
-            var rf: u8[>..] = [];
-            let stays = sys::realpath(full, rf) && (tpath::under(rf, rb) || inside(cfg, full));
-            if !stays {}
-            else if !has_glob || g.len == 0 || glob_match(g, rel) || glob_match(g, basename(rel)) {
-                grep_file(full, rel, q, use_re, re, out, hits);
+            if !full_walk {   // output is truncated from here on: stop reading files
+                // a file symlink may point anywhere: read it only if it stays in the searched folder or the project
+                var rf: u8[>..] = [];
+                let stays = sys::realpath(full, rf) && (tpath::under(rf, rb) || inside(cfg, full));
+                if !stays {}
+                else if !has_glob || g.len == 0 || glob_match(g, rel) || glob_match(g, basename(rel)) {
+                    grep_file(full, rel, q, use_re, re, out, hits);
+                    if out.len - start >= MAX_OUT { full_walk = true; }
+                }
             }
         };
     } else { out.append("no such path: "); out.append(base); return false; }

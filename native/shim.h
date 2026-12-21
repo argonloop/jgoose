@@ -4,6 +4,123 @@
 #ifndef JGOOSE_SHIM_H
 #define JGOOSE_SHIM_H
 #include <curl/curl.h>
+#if defined(__APPLE__) && !defined(CURL_STATICLIB)
+/* Lazy libcurl: on macOS the dev binary does NOT link libcurl, so starting it costs 0 dylibs
+   beyond libSystem (~6 ms back on every run). On the first HTTP call jc_curl_load() dlopen()s
+   the library (Homebrew curl first, then the system one) and resolves the handful of curl_*
+   symbols used below into function pointers. A build that links libcurl statically (the release
+   build, CURL_STATICLIB) and Linux are untouched: they link and call curl directly. */
+#include <dlfcn.h>
+static void *jc_curl_lib = NULL;
+static int jc_curl_loaded = 0;
+#define JC_CURL_SYMS(X) \
+    X(CURLcode, curl_global_init, (long flags), (flags)) \
+    X(CURLcode, curl_global_cleanup, (void), ()) \
+    X(CURL *, curl_easy_init, (void), ()) \
+    X(void, curl_easy_cleanup, (CURL *h), (h)) \
+    X(CURLcode, curl_easy_setopt, (CURL *h, CURLoption o, ...), (h, o, 0)) \
+    X(CURLcode, curl_easy_getinfo, (CURL *h, CURLINFO i, ...), (h, i, 0)) \
+    X(CURLcode, curl_easy_perform, (CURL *h), (h)) \
+    X(const char *, curl_easy_strerror, (CURLcode c), (c)) \
+    X(const char *, curl_version, (void), ()) \
+    X(curl_version_info_data *, curl_version_info, (CURLversion v), (v)) \
+    X(struct curl_slist *, curl_slist_append, (struct curl_slist *l, const char *s), (l, s)) \
+    X(void, curl_slist_free_all, (struct curl_slist *l), (l)) \
+    X(void, curl_free, (void *p), (p)) \
+    X(CURLU *, curl_url, (void), ()) \
+    X(void, curl_url_cleanup, (CURLU *u), (u)) \
+    X(CURLUcode, curl_url_set, (CURLU *u, CURLUPart w, const char *v, unsigned int f), (u, w, v, f)) \
+    X(CURLUcode, curl_url_get, (const CURLU *u, CURLUPart w, char **v, unsigned int f), (u, w, v, f)) \
+    X(CURLM *, curl_multi_init, (void), ()) \
+    X(CURLMcode, curl_multi_cleanup, (CURLM *m), (m)) \
+    X(CURLMcode, curl_multi_add_handle, (CURLM *m, CURL *h), (m, h)) \
+    X(CURLMcode, curl_multi_remove_handle, (CURLM *m, CURL *h), (m, h)) \
+    X(CURLMcode, curl_multi_perform, (CURLM *m, int *r), (m, r)) \
+    X(CURLMcode, curl_multi_poll, (CURLM *m, struct curl_waitfd *e, unsigned int n, int t, int *r), (m, e, n, t, r)) \
+    X(CURLMsg *, curl_multi_info_read, (CURLM *m, int *q), (m, q))
+
+typedef struct jc_curl_vtable {
+    CURLcode (*curl_global_init)(long);
+    CURLcode (*curl_global_cleanup)(void);
+    CURL *(*curl_easy_init)(void);
+    void (*curl_easy_cleanup)(CURL *);
+    CURLcode (*curl_easy_setopt)(CURL *, CURLoption, ...);
+    CURLcode (*curl_easy_getinfo)(CURL *, CURLINFO, ...);
+    CURLcode (*curl_easy_perform)(CURL *);
+    const char *(*curl_easy_strerror)(CURLcode);
+    const char *(*curl_version)(void);
+    curl_version_info_data *(*curl_version_info)(CURLversion);
+    struct curl_slist *(*curl_slist_append)(struct curl_slist *, const char *);
+    void (*curl_slist_free_all)(struct curl_slist *);
+    void (*curl_free)(void *);
+    CURLU *(*curl_url)(void);
+    void (*curl_url_cleanup)(CURLU *);
+    CURLUcode (*curl_url_set)(CURLU *, CURLUPart, const char *, unsigned int);
+    CURLUcode (*curl_url_get)(const CURLU *, CURLUPart, char **, unsigned int);
+    CURLM *(*curl_multi_init)(void);
+    CURLMcode (*curl_multi_cleanup)(CURLM *);
+    CURLMcode (*curl_multi_add_handle)(CURLM *, CURL *);
+    CURLMcode (*curl_multi_remove_handle)(CURLM *, CURL *);
+    CURLMcode (*curl_multi_perform)(CURLM *, int *);
+    CURLMcode (*curl_multi_poll)(CURLM *, struct curl_waitfd *, unsigned int, int, int *);
+    CURLMsg *(*curl_multi_info_read)(CURLM *, int *);
+} jc_curl_vtable;
+static jc_curl_vtable jc_cv;
+
+/* Candidate dylibs, in the same preference order jgoose.build uses for headers and -L:
+   Homebrew curl (OpenSSL >= 3.5, ML-KEM) first, then the system curl as a fallback. */
+static const char *jc_curl_candidates[] = {
+    "/opt/homebrew/opt/curl/lib/libcurl.4.dylib",
+    "/usr/local/opt/curl/lib/libcurl.4.dylib",
+    "/opt/homebrew/opt/curl/lib/libcurl.dylib",
+    "/usr/local/opt/curl/lib/libcurl.dylib",
+    "/usr/lib/libcurl.4.dylib",
+    NULL
+};
+/* Loads the library and every symbol it needs. 1 on success; after a failure, 0 for the rest
+   of the process (the caller reports a transport error). */
+static int jc_curl_load(void) {
+    if (jc_curl_loaded) return jc_curl_lib != NULL;
+    jc_curl_loaded = 1;
+    for (int i = 0; jc_curl_candidates[i]; i++) {
+        jc_curl_lib = dlopen(jc_curl_candidates[i], RTLD_LAZY | RTLD_LOCAL);
+        if (jc_curl_lib) break;
+    }
+    if (!jc_curl_lib) return 0;
+    int ok = 1;
+#define JC_CURL_RESOLVE(ret, name, args, call) \
+    *(void **)(&jc_cv.name) = dlsym(jc_curl_lib, #name); \
+    if (!jc_cv.name) ok = 0;
+    JC_CURL_SYMS(JC_CURL_RESOLVE)
+#undef JC_CURL_RESOLVE
+    if (!ok) { dlclose(jc_curl_lib); jc_curl_lib = NULL; return 0; }
+    return 1;
+}
+#define curl_global_init jc_cv.curl_global_init
+#define curl_global_cleanup jc_cv.curl_global_cleanup
+#define curl_easy_init jc_cv.curl_easy_init
+#define curl_easy_cleanup jc_cv.curl_easy_cleanup
+#define curl_easy_setopt jc_cv.curl_easy_setopt
+#define curl_easy_getinfo jc_cv.curl_easy_getinfo
+#define curl_easy_perform jc_cv.curl_easy_perform
+#define curl_easy_strerror jc_cv.curl_easy_strerror
+#define curl_version jc_cv.curl_version
+#define curl_version_info jc_cv.curl_version_info
+#define curl_slist_append jc_cv.curl_slist_append
+#define curl_slist_free_all jc_cv.curl_slist_free_all
+#define curl_free jc_cv.curl_free
+#define curl_url jc_cv.curl_url
+#define curl_url_cleanup jc_cv.curl_url_cleanup
+#define curl_url_set jc_cv.curl_url_set
+#define curl_url_get jc_cv.curl_url_get
+#define curl_multi_init jc_cv.curl_multi_init
+#define curl_multi_cleanup jc_cv.curl_multi_cleanup
+#define curl_multi_add_handle jc_cv.curl_multi_add_handle
+#define curl_multi_remove_handle jc_cv.curl_multi_remove_handle
+#define curl_multi_perform jc_cv.curl_multi_perform
+#define curl_multi_poll jc_cv.curl_multi_poll
+#define curl_multi_info_read jc_cv.curl_multi_info_read
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,6 +135,8 @@
 #include <errno.h>
 #include <limits.h>
 #include <strings.h>
+#include <sys/utsname.h>
+#include <sys/stat.h>
 
 /* pipe() whose fds are close-on-exec, so later children never inherit them
    (otherwise a sibling holding a write end keeps the reader from seeing EOF). */
@@ -187,6 +306,9 @@ static void jc_tls_hint(CURLcode rc, const char *url, gs_rref out) {
    Under require the group list holds only ML-KEM groups, so a curl CLI whose TLS library lacks
    them fails (exit 4 or 35) instead of falling back. */
 static int32_t jc_tls_curl_config(sl_u8 url, gs_rref out) {
+#if defined(__APPLE__) && !defined(CURL_STATICLIB)
+    if (!jc_curl_load()) return -1;
+#endif
     int mode = jc_pq_mode();
     if (mode != JC_PQ_REQUIRE) return 0;   /* prefer: the CLI's own defaults (unknown group names would fail LibreSSL) */
     char *u = jc_cstr(url);
@@ -204,6 +326,9 @@ static int32_t jc_tls_curl_config(sl_u8 url, gs_rref out) {
 
 /* Human-readable TLS status for `jgoose --tls-info`. */
 static void jc_tls_info(gs_rref out) {
+#if defined(__APPLE__) && !defined(CURL_STATICLIB)
+    if (!jc_curl_load()) { gs_bld_append(out, "libcurl could not be loaded\n", 27); return; }
+#endif
     curl_version_info_data *d = curl_version_info(CURLVERSION_NOW);
     char b[768];
     int mode = jc_pq_mode(), ok = jc_pq_backend_ok();
@@ -218,6 +343,9 @@ static void jc_tls_info(gs_rref out) {
 /* "scheme://host[:port]" of an http(s) URL as libcurl will connect to it (lower case, punycode, default port left out),
    so an approval names the real site. Returns 0 if the URL has none. */
 static int32_t jc_url_origin(sl_u8 url, gs_rref out) {
+#if defined(__APPLE__) && !defined(CURL_STATICLIB)
+    if (!jc_curl_load()) return 0;
+#endif
     char *u = jc_cstr(url), *s = NULL, *h = NULL, *p = NULL;
     CURLU *c = curl_url();
     int ok = 0;
@@ -245,6 +373,9 @@ static int32_t jc_url_origin(sl_u8 url, gs_rref out) {
    Returns HTTP status, or -curlcode on transport error (message in out).
    With redir, redirects are not followed: the absolute target is appended to it instead. */
 static int32_t jc_http_to(sl_u8 method, sl_u8 url, sl_u8 headers, sl_u8 body, int32_t timeout_s, gs_rref out, gs_rref *redir) {
+#if defined(__APPLE__) && !defined(CURL_STATICLIB)
+    if (!jc_curl_load()) { gs_bld_append(out, "libcurl could not be loaded", 26); return -1; }
+#endif
     static int inited = 0;
     if (!inited) { curl_global_init(CURL_GLOBAL_DEFAULT); inited = 1; }
     CURL *c = curl_easy_init();
@@ -313,6 +444,9 @@ static size_t jc_write_mem(char *ptr, size_t sz, size_t n, void *ud) {
 }
 
 static int32_t jc_stream_open(sl_u8 url, sl_u8 headers, sl_u8 body) {
+#if defined(__APPLE__) && !defined(CURL_STATICLIB)
+    if (!jc_curl_load()) return -1;
+#endif
     static int inited = 0;
     if (!inited) { curl_global_init(CURL_GLOBAL_DEFAULT); inited = 1; }
     int slot = -1;
@@ -595,6 +729,76 @@ static int32_t jc_run(sl_u8 cmd, sl_u8 cwd, int64_t timeout_ms, gs_rref out) {
 static void jc_getcwd(gs_rref out) {
     char buf[4096];
     if (getcwd(buf, sizeof buf)) gs_bld_append(out, buf, strlen(buf));
+}
+
+/* Local date "YYYY-MM-DD HH:MM TZ" (the same text as `date '+%Y-%m-%d %H:%M %Z'`), without spawning date. */
+static void jc_local_date(gs_rref out) {
+    time_t t = time(NULL);
+    struct tm tm;
+    if (!localtime_r(&t, &tm)) return;
+    char b[96];
+    if (strftime(b, sizeof b, "%Y-%m-%d %H:%M %Z", &tm) > 0) gs_bld_append(out, b, strlen(b));
+}
+
+/* "Sysname Machine" (the same text as `uname -sm`), without spawning uname. */
+static void jc_uname_sm(gs_rref out) {
+    struct utsname u;
+    if (uname(&u) != 0) return;
+    gs_bld_append(out, u.sysname, strlen(u.sysname));
+    gs_bld_append(out, " ", 1);
+    gs_bld_append(out, u.machine, strlen(u.machine));
+}
+
+/* Appends up to max bytes of the file at path (the first max bytes only: grep does not need the
+   rest of a big file). Returns the bytes appended: max when the file is at least max, less at EOF,
+   -1 if it cannot be opened. Never reads more than max + 1 byte. */
+static int64_t jc_read_prefix(sl_u8 path, int64_t max, gs_rref out) {
+    char *p = jc_cstr(path);
+    int fd = open(p, O_RDONLY);
+    free(p);
+    if (fd < 0) return -1;
+    char buf[16384];
+    int64_t got = 0, want = max < 0 ? 0 : max;
+    while (got < want) {
+        size_t n = (size_t)((want - got < (int64_t)sizeof buf) ? (want - got) : (int64_t)sizeof buf);
+        ssize_t r = read(fd, buf, n);
+        if (r < 0 && errno == EINTR) continue;
+        if (r <= 0) break;
+        gs_bld_append(out, buf, (size_t)r);
+        got += r;
+    }
+    close(fd);
+    return got;
+}
+
+/* Replaces `path` in one step: writes a temp file beside it, then rename()s it over the old
+   name. No fsync, unlike stdlib `write_file_atomic` (whose F_FULLFSYNC costs ~13-20 ms per
+   write on macOS): a crash of this program leaves the old file intact and never a half-written
+   one, only a power cut can lose the last write. For state rewritten on every step (session
+   history, session meta), where paying a disk flush for each write is not worth it. Returns 1
+   on success, 0 on failure (temp removed). File permissions of an existing file are kept. */
+static int32_t jc_write_swap(sl_u8 path, sl_u8 data) {
+    static unsigned seq = 0;
+    char *p = jc_cstr(path);
+    char t[PATH_MAX + 48];
+    int n = snprintf(t, sizeof t, "%s.%lx-%x.tmp", p, (unsigned long)getpid(), seq++);
+    int ok = n > 0 && n < (int)sizeof t;
+    int fd = ok ? open(t, O_WRONLY | O_CREAT | O_EXCL, 0666) : -1;
+    if (fd < 0) { free(p); return 0; }
+    const char *d = (const char *)data.data;
+    int64_t left = data.len;
+    while (ok && left > 0) {
+        ssize_t w = write(fd, d, (size_t)left);
+        if (w < 0 && errno == EINTR) continue;
+        if (w <= 0) ok = 0; else { d += w; left -= w; }
+    }
+    struct stat st;
+    if (ok && stat(p, &st) == 0) ok = fchmod(fd, st.st_mode & 0777) == 0;
+    if (close(fd) != 0) ok = 0;
+    if (ok) ok = rename(t, p) == 0;
+    if (!ok) unlink(t);
+    free(p);
+    return ok ? 1 : 0;
 }
 
 static int32_t jc_isatty(int32_t fd) { return isatty(fd); }

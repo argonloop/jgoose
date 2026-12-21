@@ -4,6 +4,7 @@ import std;
 import os;
 import src.types;
 import src.sys;
+import src.gitinfo;
 
 let FILE_MAX:  i64 = 20000;    // per-file cap
 let TOTAL_MAX: i64 = 60000;    // all instruction files together
@@ -26,8 +27,8 @@ fn global_path(cfg: const jc::Config&, out: u8[>..]&) {
 // Appends the existing instruction file paths, one per line: cwd files, git-root files (if different), global memory.
 fn paths(cfg: const jc::Config&, out: u8[>..]&) {
     var dirs: u8[>..] = []; dirs.append(cfg.cwd); dirs.push('\n');
-    var root: u8[>..] = [];
-    if run_trim("git rev-parse --show-toplevel 2>/dev/null", cfg.cwd, root) && root.len > 0 && root != cfg.cwd {
+    var root: u8[>..] = []; gitinfo::toplevel(cfg.cwd, root);
+    if root.len > 0 && root != cfg.cwd {
         dirs.append(root); dirs.push('\n');
     }
     each_split(dirs, '\n') { d =>
@@ -58,13 +59,13 @@ fn load(cfg: const jc::Config&, out: u8[>..]&) {
 
 // Date, OS, git branch, for the system prompt.
 fn env_info(cfg: const jc::Config&, out: u8[>..]&) {
-    var d:   u8[>..] = []; run_trim("date '+%Y-%m-%d %H:%M %Z'", cfg.cwd, d);
-    var os_: u8[>..] = []; run_trim("uname -sm", cfg.cwd, os_);
-    var br:  u8[>..] = [];
+    var d:   u8[>..] = []; sys::local_date(d);
+    var os_: u8[>..] = []; sys::uname_sm(os_);
+    var br:  u8[>..] = []; gitinfo::branch_of(cfg.cwd, br);
     out.append("\n\n# Environment\nDate: "); out.append(d);
     out.append("\nOS: "); out.append(os_);
     out.append("\nWorking directory: "); out.append(cfg.cwd);
-    if run_trim("git branch --show-current 2>/dev/null", cfg.cwd, br) && br.len > 0 {
+    if br.len > 0 {
         out.append("\nGit branch: "); out.append(br);
     } else { out.append("\nGit: not a repository"); }
 }

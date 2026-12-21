@@ -54,3 +54,7 @@ extern fn realpath_raw(path: const u8[:], out: u8[>..]&) -> i32 = "jc_realpath";
 // Canonical absolute path with symlinks resolved; false if path does not exist.
 fn realpath(path: const u8[:], out: u8[>..]&) -> bool { return realpath_raw(path, out) != 0; }
 extern fn system(cmd: const u8[:]) -> i32 = "jc_system";   // /bin/sh -c cmd, stdio inherited; exit code or 128+signal
+extern fn local_date(out: u8[>..]&) = "jc_local_date";      // "YYYY-MM-DD HH:MM TZ" without spawning date
+extern fn uname_sm(out: u8[>..]&) = "jc_uname_sm";          // "Sysname Machine" without spawning uname
+extern fn read_prefix(path: const u8[:], max: i64, out: u8[>..]&) -> i64 = "jc_read_prefix";  // first max bytes of a file; -1 if unopenable
+extern fn write_swap(path: const u8[:], data: const u8[:]) -> i32 = "jc_write_swap";   // temp file + rename, no fsync; 1 ok, 0 failed

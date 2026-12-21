@@ -1,14 +1,20 @@
 // Native parts of jgoose.
 c_headers = ["native/shim.h", "native/pqcrypto.h"];
 c_sources = ["native/anchor.c", "native/pqcrypto.c"];
-c_libs = ["curl"];
-// macOS: system libcurl uses LibreSSL, which has no post-quantum (ML-KEM) key exchange.
-// Prefer Homebrew's curl (OpenSSL >= 3.5) when installed: its headers come first, and the
-// -L rides along in the link response file. Without it the build falls back to system
-// libcurl and https is refused unless JGOOSE_PQ_TLS=prefer|off. Release builds link static
-// OpenSSL + libcurl instead (scripts/release.sh).
+// macOS: libcurl is dlopen()ed on the first HTTP request (native/shim.h, `__APPLE__ && !CURL_STATICLIB`)
+// rather than linked, so starting jgoose (--version, --sessions, keys, audit, a turn before its first
+// request...) does not load curl + OpenSSL + nghttp2/3 + ssh2 + zstd: ~7 ms of every run. Homebrew's curl
+// is loaded first (OpenSSL >= 3.5, ML-KEM key exchange), the system curl (LibreSSL, no ML-KEM) only as a
+// fallback whose https is then refused unless JGOOSE_PQ_TLS=prefer|off — the same order the headers
+// and -L below express for a linked build.
+//
+// On Linux, and in the macOS release build (scripts/release.sh: CURL_STATICLIB), libcurl is linked
+// directly: c_libs_linux / the static archives there. The shim's curl_* calls are real symbols then.
+c_libs = [];
 c_include_macos = ["/opt/homebrew/opt/curl/include", "/usr/local/opt/curl/include", "/opt/homebrew/opt/openssl@3/include", "/usr/local/opt/openssl@3/include"];
-c_libs_macos = ["curl -L/opt/homebrew/opt/curl/lib -L/usr/local/opt/curl/lib", "crypto -L/opt/homebrew/opt/openssl@3/lib -L/usr/local/opt/openssl@3/lib"];
+// libcrypto (native/pqcrypto.c) is still linked on macOS: keys/sessions use it without any HTTP.
+// `-undefined dynamic_lookup` is not needed: the curl_* macros in shim.h never leave unresolved symbols.
+c_libs_macos = ["crypto -L/opt/homebrew/opt/openssl@3/lib -L/usr/local/opt/openssl@3/lib"];
 output = "jgoose";
 // Post-quantum crypto (native/pqcrypto.c): libcrypto from OpenSSL >= 3.5 (older builds compile to stubs).
-c_libs_linux = ["crypto"];
+c_libs_linux = ["crypto", "curl"];

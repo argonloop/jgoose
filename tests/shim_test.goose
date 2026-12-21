@@ -22,6 +22,22 @@ fn main() {
     let code = sys::run("echo hi; (sleep 20 &)", "", 0, o2);
     print("bg: code=", code, " out=", o2);
     if code != 0 { ok = false; }
+    // write_swap: temp file + rename, no fsync. Replaces an existing file, keeps its mode, leaves no .tmp.
+    var sw: u8[>..] = []; ::env("JGOOSE_HOME", sw);
+    if sw.len > 0 {
+        let f = str(sw, "/swap_test.txt");
+        let r1 = sys::write_swap(f, "one\n") != 0;
+        var got: u8[>..] = []; ::read_file(f, got);
+        let r2 = got == "one\n";
+        let r3 = sys::write_swap(f, "two, longer\n") != 0;
+        got.clear(); ::read_file(f, got);
+        let r4 = got == "two, longer\n";
+        var names: u8[>..] = []; ::list_dir(sw, names);
+        let r5 = find(names, ".tmp") < 0;
+        print("write_swap: ", if r1 && r2 && r3 && r4 && r5 { "ok" } else { "FAIL" });
+        if !(r1 && r2 && r3 && r4 && r5) { ok = false; }
+        ::delete_file(f);
+    }
     print(if ok { "ALL PASS" } else { "FAIL" });
     if !ok { exit(1); }
 }

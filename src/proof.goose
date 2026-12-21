@@ -8,6 +8,7 @@ import src.types;
 import src.sys;
 import src.audit;
 import src.pqcrypto;
+import src.gitinfo;
 
 var check:     u8[>..] = [];      // the command, empty = off
 var max_tries: i64     = 10;
@@ -53,10 +54,8 @@ fn begin(cfg: const jc::Config&) {
     tries = 0; passed = false; receipt.clear(); before.clear(); top.clear(); start_head.clear();
     started = ::time_ns() / 1000000;
     guard check.len > 0 else { return; }
-    var o: u8[>..] = [];
-    if sys::run(str(sys::GIT, " rev-parse --show-toplevel 2>/dev/null"), cfg.cwd, 5000, o) == 0 { top.append(trim(o)); }
-    o.clear();
-    if top.len > 0 && sys::run(str(sys::GIT, " rev-parse --verify HEAD 2>/dev/null"), cfg.cwd, 5000, o) == 0 { start_head.append(trim(o)); }
+    gitinfo::toplevel(cfg.cwd, top);
+    if top.len > 0 { gitinfo::head_of(cfg.cwd, start_head); }
     snapshot(before);
 }
 

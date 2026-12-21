@@ -71,7 +71,7 @@ To install an archive you built with `scripts/release.sh` or downloaded yourself
 ./install.sh dist/jgoose-0.5.0-linux-x86_64.tar.gz
 ```
 
-With no archive argument, the installer downloads the release archive for your OS and CPU. Set `JGOOSE_REPO` to download from a different `owner/repo` and `JGOOSE_VERSION` to pin the download. The installer checks the archive against a matching entry in `SHA256SUMS` when available. It installs to `~/.local/bin/jgoose` by default; set `JGOOSE_INSTALL_DIR` to change the destination.
+With no archive argument, the installer downloads the release archive for your OS and CPU. Set `JGOOSE_REPO` to download from a different `owner/repo` and `JGOOSE_VERSION` to pin the download. The installer requires a matching entry in `SHA256SUMS` before extraction. For local installs, keep `SHA256SUMS` beside the archive. It installs to `~/.local/bin/jgoose` by default; set `JGOOSE_INSTALL_DIR` to change the destination.
 
 <!-- /coderabbit-ai-generated:v1 -->
 

@@ -1,0 +1,1 @@
+sum.sh N should print the sum of the whole numbers from 1 to N, but `sh sum.sh 10` prints 45. Fix it.

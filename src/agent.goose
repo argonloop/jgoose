@@ -53,9 +53,9 @@ fn allowed_list(out: u8[>..]&) { out.append(allowed); }
 fn reset_allowed() { allowed.clear(); subagent::grants.clear(); }
 
 fn mutating(name: const u8[:]) -> bool {
-    return name == "bash" || name == "write" || name == "edit" || name == "multiedit" || name == "subagent" || mcp::owns(name);
+    return name == "bash" || tools::is_edit(name) || name == "subagent" || mcp::owns(name);
 }
-fn is_edit(name: const u8[:]) -> bool { return name == "write" || name == "edit" || name == "multiedit"; }
+fn is_edit(name: const u8[:]) -> bool { return tools::is_edit(name); }
 
 let GATE_RUN:    i32 = 0;   // go ahead
 let GATE_REFUSE: i32 = 1;   // refused (plan mode): error result, turn continues
@@ -178,12 +178,6 @@ fn mark_untrusted(cfg: const jc::Config&, name: const u8[:], input: const u8[:])
     var t: u8[>..] = []; var sc: u8[>..] = [];
     if tools::reach(cfg, name, input, t, sc) != tools::REACH_NONE { inj::mark(cfg, str(name, " ", t), true); }
     else if inj::external(name) { inj::mark(cfg, name, true); }
-}
-
-fn text_msg(s: const u8[:]) -> jc::Msg {
-    var bs: jc::Block[>..] = [];
-    bs.push(jc::Block { kind: jc::TEXT, is_error: false, id: "", name: "", text: s });
-    return jc::Msg { role: jc::USER, blocks: copy(bs) };
 }
 
 // tools::exec behind the permission gate. denied is set when the user said no (the turn should end).
@@ -331,7 +325,7 @@ fn steps_loop(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&,
             if proof::tries >= proof::max_tries { ui::error(str("check still fails after ", proof::tries, " attempts (exit code ", code, "): ", proof::check)); return false; }
             ui::info(str("check failed (exit code ", code, "), attempt ", proof::tries, " of ", proof::max_tries));
             if inj::fetches(proof::check) && !inj::contained(cfg) { inj::mark(cfg, str("check: ", proof::check), true); }
-            history.push(text_msg(why));
+            history.push(ctext_msg(jc::USER, why));
             continue;
         }
         history.push(jc::Msg { role: jc::USER, blocks: copy(results) });

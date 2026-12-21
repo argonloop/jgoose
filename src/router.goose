@@ -35,6 +35,7 @@ fn budget_status(spent: f64, out: u8[>..]&) {
 
 // Default cheap model for a provider label (anthropic | openai | openrouter | local); "" = no cheap tier.
 fn default_cheap(label: const u8[:]) -> const u8[:] {
+    if label == "claude" { return "haiku"; }
     if label == "anthropic" { return "claude-haiku-5-5"; }
     if label == "openai" { return "gpt-5.4-nano"; }
     if label == "openrouter" { return "deepseek/deepseek-v4-flash"; }

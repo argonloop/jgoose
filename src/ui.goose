@@ -204,6 +204,15 @@ fn error(s: const u8[:]) {
     if color_err() { ::write_stderr(RESET); }
     ::write_stderr("\n");
 }
+// Ask yes/no on the terminal. Returns true for yes.
+fn confirm(q: const u8[:]) -> bool {
+    if tv::active { return tv::pick(q, "Yes\nNo", '\n', false, true) == 0; }
+    if headless { w(str(q, " -> denied (headless; pass --yes to allow)\n")); return false; }
+    esc(BOLD); ::write_stdout(q); ::write_stdout(" [y/N] "); esc(RESET); ::flush_stdout();
+    var l: u8[>..] = []; guard ::read_line(l) else { return false; }
+    let t = trim(l);
+    return t == "y" || t == "Y" || t == "yes";
+}
 // Read one user prompt. Returns false at EOF.
 fn prompt(out: u8[>..]&) -> bool { ::write_stdout("\n"); esc(GREEN); esc(BOLD); ::write_stdout("> "); esc(RESET); ::flush_stdout(); return ::read_line(out); }
 

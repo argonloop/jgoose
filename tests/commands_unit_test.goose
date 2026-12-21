@@ -4,6 +4,7 @@ import std;
 import os;
 import src.types;
 import src.config;
+import src.oauth;
 import src.session;
 import src.commands;
 import src.commands_custom;
@@ -28,6 +29,24 @@ fn main() {
     config::set_provider_defaults(cfg, "anthropic");
     cfg.home.append(home); cfg.cwd.append(home); cfg.session_id.append("20260101-000000-aaaa");
 
+    // Offline OAuth protocol and endpoint binding. Never opens the real Keychain.
+    {
+        var data: u8[>..] = [];
+        check(oauth::decode("{\"error\":\"authorization_pending\"}", 400, "", data) == 0, "device pending");
+        check(oauth::decode("{\"error\":\"slow_down\"}", 400, "", data) == 2, "device slow down");
+        check(oauth::decode("{\"error\":\"access_denied\"}", 400, "", data) < 0, "device denied");
+        check(oauth::decode("{\"access_token\":\"x\\ny\"}", 200, "", data) < 0, "reject header injection");
+        check(oauth::decode("{\"access_token\":\"x\",\"expires_in\":-1}", 200, "", data) < 0, "reject invalid expiry");
+        check(oauth::decode("{\"access_token\":\"x\"}", 200, "prior", data) == 1 && data == "0\nx\nprior", "preserve refresh token");
+        data.clear();
+        check(oauth::decode("{\"access_token\":\"x\",\"expires_in\":3600,\"refresh_token\":\"new\"}", 200, "prior", data) == 1 && ends_with(data, "\nx\nnew"), "rotate refresh token");
+        data.clear(); oauth::encode("a+&= /", data); check(data == "a%2B%26%3D%20%2F", "OAuth form encoding");
+        check(!oauth::secure("http://example.org") && !oauth::secure("https://a@b") && oauth::secure("https://example.org/device"), "OAuth HTTPS only");
+        var h: u8[>..] = []; var err: u8[>..] = [];
+        check(!oauth::authorize("azure", "https://other.invalid", h, err) && h.len == 0, "reject OAuth base override");
+        var c = config::new_config(); config::use_provider(c, "azure");
+        check(config::provider_label(c) == "azure" && c.api_key.len == 0, "OAuth does not inherit API keys");
+    }
     // ---------- config ----------
     check(commands::NAMES.len == commands::SHORT.len, "every command has a description");
     check(cfg.provider == "anthropic" && cfg.model == "claude-sonnet-5-5" && cfg.base_url == "https://api.anthropic.com" && cfg.max_tokens == 8192, "new_config + anthropic defaults");

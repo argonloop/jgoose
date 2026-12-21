@@ -24,6 +24,7 @@
 # key-exchange groups (e.g. "X25519" for a classical-only server). tls_group is the negotiated group.
 import json, os, signal, ssl, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import TCPServer
 
 PORT = int(sys.argv[1])
 LOG = sys.argv[2]
@@ -285,6 +286,12 @@ class FixtureServer(ThreadingHTTPServer):
     # Do not permit another listener to share this socket's address.
     allow_reuse_address = False
     allow_reuse_port = False
+
+    def server_bind(self):
+        # HTTPServer reverse-resolves the bound host before returning. A slow
+        # resolver can exhaust the readiness timeout even on loopback.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 srv = FixtureServer(("127.0.0.1", PORT), H)

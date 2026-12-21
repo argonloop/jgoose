@@ -68,7 +68,7 @@ From a checkout or a downloaded archive:
 ./install.sh jgoose-0.5.0-linux-x86_64.tar.gz
 ```
 
-The installer picks the right archive for your OS and CPU and checks it against `SHA256SUMS`. It installs to `~/.local/bin/jgoose`. Set `JGOOSE_INSTALL_DIR` to install somewhere else, `JGOOSE_REPO` to download from a different `owner/repo`, and `JGOOSE_VERSION` to pin a release.
+The installer picks the right archive for your OS and CPU and requires a matching entry in `SHA256SUMS` before unpacking. For a local archive, keep the trusted `SHA256SUMS` from the same release or build beside it. It installs to `~/.local/bin/jgoose`. Set `JGOOSE_INSTALL_DIR` to install somewhere else, `JGOOSE_REPO` to download from a different `owner/repo`, and `JGOOSE_VERSION` to pin a release.
 
 Then set a key and run it:
 

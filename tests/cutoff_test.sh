@@ -3,11 +3,10 @@
 set -u
 root=$(pwd); bin="${JGOOSE_BIN:-$root/jgoose}"
 [ -x "$bin" ] || { echo "FAIL jgoose binary missing (goose build jgoose.goose)"; exit 1; }
-work=$(cd "$(mktemp -d)" && pwd -P); port=$((20000 + RANDOM % 20000))
-python3 "$root/tests/fixtures/fake_provider.py" "$port" "$work/requests.log" 2>/dev/null &
-srv=$!
-trap 'cd /; kill $srv 2>/dev/null; rm -rf "$work"' EXIT
-for _ in $(seq 50); do (echo > /dev/tcp/127.0.0.1/$port) 2>/dev/null && break; sleep 0.1; done
+work=$(cd "$(mktemp -d)" && pwd -P)
+source "$root/tests/fixtures/start_fake_provider.sh"
+trap 'cd /; stop_fake_provider; rm -rf "$work"' EXIT
+start_fake_provider "$work/requests.log" || exit 1
 unset ANTHROPIC_API_KEY OPENROUTER_API_KEY JGOOSE_HOME
 export HOME="$work/home" JGOOSE_PROVIDER=openai OPENAI_API_KEY=sk-test JGOOSE_BASE_URL="http://127.0.0.1:$port/v1" JGOOSE_MODEL=fake-model
 mkdir -p "$HOME/.jgoose" "$work/proj"; cd "$work/proj"

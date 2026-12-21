@@ -11,11 +11,9 @@ case "$bin" in /*) ;; *) bin="$root/$bin" ;; esac   # the windows start in other
 command -v tmux >/dev/null || { echo "ok   skip: tmux unavailable"; exit 0; }
 work=$(mktemp -d)
 sock="jgoose-ui-$$"
-port=$((20000 + RANDOM % 20000))
-python3 "$root/tests/fixtures/fake_provider.py" "$port" "$work/requests.log" 2>/dev/null &
-srv=$!
-trap 'tmux -L "$sock" kill-server 2>/dev/null; kill $srv 2>/dev/null; rm -rf "$work"' EXIT
-for _ in $(seq 50); do (echo > /dev/tcp/127.0.0.1/$port) 2>/dev/null && break; sleep 0.1; done
+source "$root/tests/fixtures/start_fake_provider.sh"
+trap 'tmux -L "$sock" kill-server 2>/dev/null; stop_fake_provider; rm -rf "$work"' EXIT
+start_fake_provider "$work/requests.log" || exit 1
 unset ANTHROPIC_API_KEY OPENROUTER_API_KEY
 export JGOOSE_PROVIDER=openai OPENAI_API_KEY=sk-test JGOOSE_BASE_URL="http://127.0.0.1:$port/v1" JGOOSE_MODEL=fake-model JGOOSE_SANDBOX=off
 tmux -L "$sock" -f /dev/null new-session -d -s keep "sleep 300"
@@ -48,13 +46,13 @@ conversation() { # session style
     md "$1"; sleep 0.5; }
 
 style_classic() {
-    open_win c c "$work/c/proj" --yes; conversation c classic
+    open_win c c "$work/c/proj" "--allow bash,write"; conversation c classic
     cap c | grep -qF '● write(out.txt)' && cap c | grep -qF '⎿ created 15 bytes to out.txt'
     check $? "classic: unchanged marks, tool paths from the project folder" "$(cap c)"
     [ "$(widest c)" -le $W ]; check $? "classic: no line wider than the window" "$(cap c)"
 }
 style_airy() {
-    open_win a a "$work/a/proj" --yes; conversation a airy
+    open_win a a "$work/a/proj" "--allow bash,write"; conversation a airy
     cap a | grep -qF '┃ WRITE a small file'; check $? "airy: your messages get a bar" "$(cap a)"
     cap a | grep -E '● Write  out\.txt +[0-9.]+s$' >/dev/null; check $? "airy: tool name, path and time on the right" "$(cap a)"
     ! cap a | grep -qF '⎿' && cap a | grep -A1 'Markdown basics' | grep -qF '───'; check $? "airy: no ⎿, headings underlined" "$(cap a)"
@@ -62,7 +60,7 @@ style_airy() {
     [ "$(widest a)" -le $W ]; check $? "airy: no line wider than the window" "$(cap a)"
 }
 style_compact() {
-    open_win p p "$work/p/proj" --yes; conversation p compact
+    open_win p p "$work/p/proj" "--allow bash,write"; conversation p compact
     cap p | grep -qF '› WRITE a small file' && cap p | grep -E '✓ write out\.txt · [0-9.]+s' >/dev/null
     check $? "compact: one line per tool call" "$(cap p)"
     cap p | grep -qF 'created 15 bytes to out.txt · +1 -0' && cap p | grep -qF 'line one · +2 more lines'
@@ -71,7 +69,7 @@ style_compact() {
     [ "$(widest p)" -le $W ]; check $? "compact: no line wider than the window" "$(cap p)"
 }
 style_cards() {
-    open_win d d "$work/d/proj" --yes; conversation d cards
+    open_win d d "$work/d/proj" "--allow bash,write"; conversation d cards
     cap d | grep -E '╭─ write · out\.txt ─+ [0-9.]+s$' >/dev/null && cap d | grep -qE '^  ╰─$'
     check $? "cards: each tool call framed" "$(cap d)"
     cap d | grep -qE '^ you +WRITE a small file' && cap d | grep -qE '^ goose done writing'
@@ -81,14 +79,14 @@ style_cards() {
     [ "$(widest d)" -le $W ]; check $? "cards: no line wider than the window" "$(cap d)"
 }
 style_focus() {
-    open_win f f "$work/f/proj" --yes; conversation f focus
+    open_win f f "$work/f/proj" "--allow bash,write"; conversation f focus
     ! cap f | sed '$d' | grep -qF '●' && ! cap f | grep -qF 'created 15 bytes' && cap f | grep -qE '^    write out\.txt  [0-9.]+s'
     check $? "focus: no marks, tool output hidden" "$(cap f)"
     ! cap f | grep -qF 'ctrl+r history'; check $? "focus: no key hints in the footer" "$(cap f | tail -2)"
     [ "$(widest f)" -le $W ]; check $? "focus: no line wider than the window" "$(cap f)"
 }
 picker() {
-    open_win k k "$work/k/proj" --yes
+    open_win k k "$work/k/proj" "--allow write"
     say k 'WRITE a small file'; check $? "the first message reaches the input box" "$(cap k)"
     wait_for k 'done writing' 20; check $? "the first message gets its answer" "$(cap k)"
     say k '/ui'; wait_for k 'compact  ' 5; check $? "/ui lists the layouts" "$(cap k)"
@@ -99,13 +97,13 @@ picker() {
     wait_for k 'layout: compact' 5 && grep -qs '"ui":"compact"' "$work/home-k/config.json"; check $? "Enter saves the layout" "$(cat "$work/home-k/config.json" 2>&1)"
     say k '/ui nope'; wait_for k 'unknown layout' 5 && grep -qs '"ui":"compact"' "$work/home-k/config.json"
     check $? "an unknown layout changes nothing" "$(cap k)"
-    open_win k2 k "$work/k/proj" --yes
+    open_win k2 k "$work/k/proj" "--allow write"
     say k2 'WRITE a small file'; wait_for k2 'done writing' 20
     cap k2 | grep -qF '✓ write out.txt'; check $? "a new window starts in the saved layout" "$(cap k2)"
 }
 long_folder() {
     local deep="$work/l/a-folder-with-a-rather-long-name/another-folder-with-a-long-name/and-one-more-for-good-measure"
-    open_win l l "$deep" --yes
+    open_win l l "$deep" ""
     # every row of the box, from its top to its bottom, ends on the right edge at the same column
     cap l | LC_ALL=C awk '/╭/ { on = 1 } on { print } /╰/ { exit }' > "$work/box"
     [ "$(grep -c . "$work/box")" -ge 5 ] && ! grep -vqE '[╮│╯]$' "$work/box" &&

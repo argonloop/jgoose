@@ -1,8 +1,8 @@
 #!/bin/sh
 # jgoose installer for macOS and Linux.
 #
-#   ./install.sh                      # from a repo checkout: installs dist/jgoose-<ver>-<platform>.tar.gz
-#   ./install.sh path/to/jgoose-*.tar.gz
+#   ./install.sh                      # downloads the latest GitHub release
+#   ./install.sh dist/jgoose-0.5.0-linux-x86_64.tar.gz
 #   curl -fsSL https://raw.githubusercontent.com/argonloop/jgoose/master/install.sh | sh
 #                                     # downloads the latest GitHub release of $JGOOSE_REPO
 #
@@ -37,18 +37,8 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 ARCHIVE="$TMP/archive.tar.gz"
 
-# 1. Find the archive: argument, local dist/, or a download.
-TARBALL=""
-if [ $# -gt 0 ]; then
-    TARBALL=$1
-    [ -f "$TARBALL" ] || die "no such file: $TARBALL"
-else
-    HERE=$(cd "$(dirname "$0")" 2>/dev/null && pwd || true)
-    if [ -n "$HERE" ] && [ -d "$HERE/dist" ]; then
-        TARBALL=$(ls -t "$HERE"/dist/jgoose-*-"$PLAT".tar.gz 2>/dev/null | head -1 || true)
-    fi
-fi
-if [ -z "$TARBALL" ]; then
+# 1. Download a release unless the caller supplies an archive.
+if [ $# -eq 0 ]; then
     command -v curl >/dev/null || die "curl is required to download jgoose"
     if [ -n "${JGOOSE_VERSION:-}" ]; then TAG="v$JGOOSE_VERSION"
     else
@@ -62,6 +52,8 @@ if [ -z "$TARBALL" ]; then
     SUMS="$TMP/SHA256SUMS"
     curl -fsSL "$BASE/SHA256SUMS" -o "$SUMS" || die "download failed: $BASE/SHA256SUMS"
 else
+    TARBALL=$1
+    [ -f "$TARBALL" ] || die "no such file: $TARBALL"
     NAME=${TARBALL##*/}
     case "$TARBALL" in
         */*) SUMS="${TARBALL%/*}/SHA256SUMS" ;;

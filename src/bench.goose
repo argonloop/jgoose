@@ -120,7 +120,15 @@ fn run_check(cfg: const jc::Config&, check: const u8[:], w: const u8[:], wary: b
     var c2 = copy(cfg); c2.cwd.clear(); c2.cwd.append(w);
     var warn: u8[>..] = [];
     sandbox::strict = old_strict || wary;
-    sandbox::apply(c2, m, warn);
+    let applied = sandbox::apply(c2, m, warn);
+    if wary && (!applied || !sandbox::enforced) {
+        // the run may have read untrusted content and the sandbox cannot contain the check: do not run it
+        sandbox::strict = old_strict;
+        var w3: u8[>..] = []; sandbox::apply(cfg, old, w3);
+        if old_env.len == 0 { sys::setenv("JGOOSE_SANDBOX", ""); } else { sys::setenv("JGOOSE_SANDBOX", old_env); }
+        out.append("check not run: the run may have read untrusted content and the sandbox cannot contain it\n");
+        return 1;
+    }
     var o: u8[>..] = [];
     let code = sys::run(str("sh ", q(check)), w, CHECK_MS, o);
     sandbox::strict = old_strict;
@@ -319,16 +327,15 @@ fn compare(a: const u8[:], b: const u8[:], report: u8[>..]&) -> i32 {
         col(report, g.task, 28); let before: u8[>..] = if g.ra > 0 { str(g.pa, "/", g.ra) } else { "-" }; col(report, before, 8);
         let after: u8[>..] = if g.rb > 0 { str(g.pb, "/", g.rb) } else { "-" }; report.append(after); report.append("\n");
     }
-    // a side with an unknown cost (no readable result for some run) must not read as cheaper: keep its sample out
-    var ma = median(ca); var mb = median(cb);
-    var cost_known = ca.len == ra && cb.len == rb;
-    if ca.len == 0 && cb.len > 0 { ma = mb; }
-    if cb.len == 0 && ca.len > 0 { mb = ma; }
-    if !cost_known { ma = 0.0; mb = 0.0; }
+    // a side with an unknown cost (some run has no readable result) must not read as cheaper: no cost rule fires
+    let cost_known = ca.len == ra && cb.len == rb;
+    let da = median(ca); let db = median(cb);
+    let ma = if cost_known { da } else { 0.0 };
+    let mb = if cost_known { db } else { 0.0 };
     report.append(str("\ntasks passed: ", pass_a, " -> ", pass_b, "\nmedian cost per run: "));
-    if ca.len == 0 { report.append("unknown"); } else { money(report, ma); }
+    if ca.len != ra { report.append("unknown"); } else { money(report, da); }
     report.append(" -> ");
-    if cb.len == 0 { report.append("unknown"); } else { money(report, mb); }
+    if cb.len != rb { report.append("unknown"); } else { money(report, db); }
     report.append("\n");
     if nnew > 0 { report.append(str("newly failing: ", newly, "\n")); }
     let v = verdict(pass_a, pass_b, nnew, ma, mb);

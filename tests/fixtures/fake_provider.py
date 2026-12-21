@@ -22,6 +22,7 @@
 # Every request is appended to LOGFILE as one JSON line {path, auth, x-api-key, body, tls_group}.
 # TLS (tests/pq_tls_test.sh): env FAKE_TLS_CERT + FAKE_TLS_KEY serve https; FAKE_TLS_GROUPS limits the
 # key-exchange groups (e.g. "X25519" for a classical-only server). tls_group is the negotiated group.
+# FAKE_PROVIDER_READY_FILE: create this file with the bound port after successful startup.
 import json, os, ssl, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -288,4 +289,8 @@ if os.environ.get("FAKE_TLS_CERT"):
     if os.environ.get("FAKE_TLS_GROUPS"):
         ctx.set_groups(os.environ["FAKE_TLS_GROUPS"])
     srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+ready_file = os.environ.get("FAKE_PROVIDER_READY_FILE")
+if ready_file:
+    with open(ready_file, "x") as ready:
+        print(srv.server_port, file=ready)
 srv.serve_forever()

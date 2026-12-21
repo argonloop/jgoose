@@ -61,14 +61,19 @@ Pin a version or pick the install directory:
 curl -fsSL https://raw.githubusercontent.com/argonloop/jgoose/master/install.sh | JGOOSE_VERSION=0.5.0 JGOOSE_INSTALL_DIR=/usr/local/bin sh
 ```
 
-From a checkout or a downloaded archive:
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:70d4631e5c206adf5378158d43a33965591416a6831407a2fa8f497757f3b808 -->
+
+To install an archive you built with `scripts/release.sh` or downloaded yourself, pass its path explicitly:
 
 ```sh
-./install.sh                                   # uses dist/ built by scripts/release.sh
-./install.sh jgoose-0.5.0-linux-x86_64.tar.gz
+./install.sh dist/jgoose-0.5.0-linux-x86_64.tar.gz
 ```
 
-The installer picks the right archive for your OS and CPU and requires a matching entry in `SHA256SUMS` before unpacking. For a local archive, keep the trusted `SHA256SUMS` from the same release or build beside it. It installs to `~/.local/bin/jgoose`. Set `JGOOSE_INSTALL_DIR` to install somewhere else, `JGOOSE_REPO` to download from a different `owner/repo`, and `JGOOSE_VERSION` to pin a release.
+With no archive argument, the installer downloads the release archive for your OS and CPU. Set `JGOOSE_REPO` to download from a different `owner/repo` and `JGOOSE_VERSION` to pin the download. The installer requires a matching entry in `SHA256SUMS` before extraction. For local installs, keep `SHA256SUMS` beside the archive. It installs to `~/.local/bin/jgoose` by default; set `JGOOSE_INSTALL_DIR` to change the destination.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 Then set a key and run it:
 

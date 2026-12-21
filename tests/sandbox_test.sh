@@ -12,11 +12,9 @@ else
 fi
 work=$(mktemp -d)
 outside="$HOME/.jgoose_sbtest_$$"
-port=$((20000 + RANDOM % 20000))
-python3 "$root/tests/fixtures/fake_provider.py" "$port" "$work/requests.log" &
-srv=$!
-trap 'kill $srv 2>/dev/null; rm -rf "$work"; rm -f "$outside"' EXIT
-for _ in $(seq 50); do (echo > /dev/tcp/127.0.0.1/$port) 2>/dev/null && break; sleep 0.1; done
+source "$root/tests/fixtures/start_fake_provider.sh"
+trap 'stop_fake_provider; rm -rf "$work"; rm -f "$outside"' EXIT
+start_fake_provider "$work/requests.log" || exit 1
 
 fails=0
 check() { if [ "$1" = 0 ]; then echo "ok   $2"; else echo "FAIL $2"; [ $# -gt 2 ] && echo "  got: $3"; fails=$((fails+1)); fi; }

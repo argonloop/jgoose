@@ -29,6 +29,10 @@ cp "$ROOT/install.sh" "$FIXTURE/checkout/install.sh"
 cat > "$FIXTURE/stubs/curl" <<'STUB'
 #!/bin/sh
 shift
+if [ "$1" = https://api.github.com/repos/example/jgoose/releases/latest ]; then
+    echo '{"tag_name":"v1.2.3"}'
+    exit 0
+fi
 [ "$1" != --progress-bar ] || shift
 case "$1" in
     https://github.com/example/jgoose/releases/download/v1.2.3/*)
@@ -77,7 +81,7 @@ accept() {
 
 SUMS="$FIXTURE/SHA256SUMS"
 reject 'local archive without manifest' 'manifest missing or unreadable' "$FIXTURE/$LOCAL"
-reject 'dist archive without manifest' 'manifest missing or unreadable'
+reject 'dist archive without manifest' 'manifest missing or unreadable' "$FIXTURE/checkout/dist/$NAME"
 mkdir "$SUMS"
 reject 'local manifest is not a file' 'manifest missing or unreadable' "$FIXTURE/$LOCAL"
 rmdir "$SUMS"
@@ -94,8 +98,9 @@ reject 'duplicate entries' 'exactly one valid SHA-256 entry' "$FIXTURE/$LOCAL"
 (cd "$FIXTURE" && shasum -a 256 "$NAME" "$LOCAL") > "$SUMS"
 accept 'literal basename with spaces and brackets' "$FIXTURE/$LOCAL"
 cp "$SUMS" "$FIXTURE/checkout/dist/SHA256SUMS"
-accept 'verified dist archive'
-rm "$FIXTURE/checkout/dist/$NAME" "$SUMS"
+accept 'verified dist archive' "$FIXTURE/checkout/dist/$NAME"
+# A matching dist archive must not override release downloads.
+rm "$SUMS"
 
 reject 'download without manifest' 'download failed: https://'
 : > "$SUMS"
@@ -107,3 +112,14 @@ else
     (cd "$FIXTURE" && shasum -a 256 -b "$NAME") > "$SUMS"
 fi
 accept 'verified download'
+
+# Simulate curl | sh from a checkout with a matching dist archive.
+cd "$FIXTURE/checkout"
+for version in latest 1.2.3; do
+    if [ "$version" = latest ]; then unset JGOOSE_VERSION; else export JGOOSE_VERSION="$version"; fi
+    cat ./install.sh | ALLOW_EXTRACT=1 sh > "$FIXTURE/log" 2>&1
+    grep -F "Downloading $NAME" "$FIXTURE/log" >/dev/null
+    grep -F 'Installed fixture version' "$FIXTURE/log" >/dev/null
+    rm "$JGOOSE_INSTALL_DIR/jgoose"
+    printf 'ok %s release through stdin\n' "$version"
+done

@@ -7,11 +7,9 @@ bin="${JGOOSE_BIN:-$root/jgoose}"
 case "$bin" in /*) ;; *) bin="$root/$bin" ;; esac
 [ -x "$bin" ] || { echo "FAIL jgoose binary missing (goose build jgoose.goose)"; exit 1; }
 work=$(mktemp -d)
-port=$((20000 + RANDOM % 20000))
-python3 "$root/tests/fixtures/fake_provider.py" "$port" "$work/requests.log" 2>/dev/null &
-srv=$!
-trap 'kill $srv 2>/dev/null; rm -rf "$work"' EXIT
-for _ in $(seq 50); do (echo > /dev/tcp/127.0.0.1/$port) 2>/dev/null && break; sleep 0.1; done
+source "$root/tests/fixtures/start_fake_provider.sh"
+trap 'stop_fake_provider; rm -rf "$work"' EXIT
+start_fake_provider "$work/requests.log" || exit 1
 unset ANTHROPIC_API_KEY OPENROUTER_API_KEY
 export JGOOSE_PROVIDER=openai OPENAI_API_KEY=sk-test JGOOSE_BASE_URL="http://127.0.0.1:$port/v1" JGOOSE_MODEL=fake-model JGOOSE_SANDBOX=off
 umask 022   # the usual default, under which a plain create is readable by everyone

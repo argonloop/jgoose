@@ -1,0 +1,209 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1810" height="880" viewBox="0 0 1810 880">
+<rect width="1810" height="880" fill="#f5f7fa"/>
+<text x="28" y="40" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="30" font-weight="800" fill="#1e1e1e">jgoose performance: column charts</text>
+<text x="28" y="68" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="14" fill="#5c6570">Apple M1 Max · macOS 27.3 · 2026-12-21 · lower is better in every panel · agent numbers from bench/results.json, local-turn numbers against tests/fixtures/fake_provider.py</text>
+<rect x="28" y="96" width="420" height="340" rx="10" fill="#ffffff" stroke="#d5dae0"/>
+<text x="46" y="128" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#1e1e1e">Process startup</text>
+<text x="46" y="150" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="12.5" fill="#5c6570">`--version`, wall time (ms) · lower is better</text>
+<line x1="78" y1="362.0" x2="430" y2="362.0" stroke="#dfe3e8" stroke-width="1"/>
+<text x="70" y="366.0" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">1</text>
+<line x1="78" y1="300.0" x2="430" y2="300.0" stroke="#dfe3e8" stroke-width="1"/>
+<text x="70" y="304.0" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">10</text>
+<line x1="78" y1="238.0" x2="430" y2="238.0" stroke="#dfe3e8" stroke-width="1"/>
+<text x="70" y="242.0" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">100</text>
+<line x1="78" y1="176.0" x2="430" y2="176.0" stroke="#dfe3e8" stroke-width="1"/>
+<text x="70" y="180.0" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">1000</text>
+<rect x="92.8" y="318.7" width="40.8" height="43.3" rx="4" fill="#2f9e44"/>
+<text x="113.2" y="311.7" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#2f9e44">5.0 ms</text>
+<text x="113.2" y="380" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1e1e1e">jgoose</text>
+<text x="113.2" y="394" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1e1e1e">(lazy curl)</text>
+<rect x="163.2" y="293.4" width="40.8" height="68.6" rx="4" fill="#2f9e44"/>
+<text x="183.6" y="286.4" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#2f9e44">12.8 ms</text>
+<text x="183.6" y="380" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1e1e1e">jgoose</text>
+<text x="183.6" y="394" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1e1e1e">before</text>
+<rect x="233.6" y="300.0" width="40.8" height="62.0" rx="4" fill="#1971c2"/>
+<text x="254.0" y="293.0" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#1971c2">10.0 ms</text>
+<text x="254.0" y="380" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1e1e1e">jcode</text>
+<rect x="304.0" y="289.3" width="40.8" height="72.7" rx="4" fill="#9c36b5"/>
+<text x="324.4" y="282.3" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#9c36b5">14.9 ms</text>
+<text x="324.4" y="380" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1e1e1e">Claude Code</text>
+<rect x="374.4" y="215.4" width="40.8" height="146.6" rx="4" fill="#e8590c"/>
+<text x="394.8" y="208.4" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#e8590c">231.7 ms</text>
+<text x="394.8" y="380" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1e1e1e">pi</text>
+<line x1="78" y1="362" x2="430" y2="362" stroke="#9aa3ad" stroke-width="1.2"/>
+<text x="46" y="410" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="10.5" fill="#5c6570">lazy curl = 2026-12-21 build; before = dynamic Homebrew curl</text>
+<text x="46" y="422" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="10.5" fill="#5c6570">linked</text>
+<rect x="472" y="96" width="420" height="340" rx="10" fill="#ffffff" stroke="#d5dae0"/>
+<text x="490" y="128" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#1e1e1e">One headless turn</text>
+<text x="490" y="150" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="12.5" fill="#5c6570">prompt → answer → exit (s), incl. network · lower is better</text>
+<line x1="522" y1="374.0" x2="874" y2="374.0" stroke="#dfe3e8" stroke-width="1"/>
+<text x="514" y="378.0" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">0</text>
+<line x1="522" y1="324.5" x2="874" y2="324.5" stroke="#dfe3e8" stroke-width="1"/>
+<text x="514" y="328.5" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">2.5</text>
+<line x1="522" y1="275.0" x2="874" y2="275.0" stroke="#dfe3e8" stroke-width="1"/>
+<text x="514" y="279.0" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">5</text>
+<line x1="522" y1="225.5" x2="874" y2="225.5" stroke="#dfe3e8" stroke-width="1"/>
+<text x="514" y="229.5" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">7.5</text>
+<line x1="522" y1="176.0" x2="874" y2="176.0" stroke="#dfe3e8" stroke-width="1"/>
+<text x="514" y="180.0" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">10</text>
+<rect x="540.5" y="356.4" width="51.0" height="17.6" rx="4" fill="#2f9e44"/>
+<text x="566.0" y="349.4" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#2f9e44">0.89 s</text>
+<text x="566.0" y="392" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1e1e1e">jgoose</text>
+<rect x="628.5" y="197.2" width="51.0" height="176.8" rx="4" fill="#1971c2"/>
+<text x="654.0" y="190.2" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#1971c2">8.93 s</text>
+<text x="654.0" y="392" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1e1e1e">jcode</text>
+<rect x="716.5" y="335.8" width="51.0" height="38.2" rx="4" fill="#e8590c"/>
+<text x="742.0" y="328.8" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#e8590c">1.93 s</text>
+<text x="742.0" y="392" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1e1e1e">pi</text>
+<rect x="804.5" y="294.0" width="51.0" height="80.0" rx="4" fill="#9c36b5"/>
+<text x="830.0" y="287.0" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#9c36b5">4.04 s</text>
+<text x="830.0" y="392" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1e1e1e">Claude Code</text>
+<line x1="522" y1="374" x2="874" y2="374" stroke="#9aa3ad" stroke-width="1.2"/>
+<text x="490" y="422" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="10.5" fill="#5c6570">Claude Haiku 4.5 · medians from bench/results.json (v0.3.1)</text>
+<rect x="916" y="96" width="420" height="340" rx="10" fill="#ffffff" stroke="#d5dae0"/>
+<text x="934" y="128" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#1e1e1e">Local turn: 113 ms -&gt; 21 ms</text>
+<text x="934" y="150" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="12.5" fill="#5c6570">fake provider, no model latency (ms) · lower is better</text>
+<line x1="966" y1="362.0" x2="1318" y2="362.0" stroke="#dfe3e8" stroke-width="1"/>
+<text x="958" y="366.0" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">0</text>
+<line x1="966" y1="315.5" x2="1318" y2="315.5" stroke="#dfe3e8" stroke-width="1"/>
+<text x="958" y="319.5" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">50</text>
+<line x1="966" y1="269.0" x2="1318" y2="269.0" stroke="#dfe3e8" stroke-width="1"/>
+<text x="958" y="273.0" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">100</text>
+<line x1="966" y1="222.5" x2="1318" y2="222.5" stroke="#dfe3e8" stroke-width="1"/>
+<text x="958" y="226.5" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">150</text>
+<line x1="966" y1="176.0" x2="1318" y2="176.0" stroke="#dfe3e8" stroke-width="1"/>
+<text x="958" y="180.0" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">200</text>
+<rect x="1028.0" y="256.9" width="52.0" height="105.1" rx="4" fill="#2f9e44"/>
+<text x="1054.0" y="249.9" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#2f9e44">113 ms</text>
+<text x="1054.0" y="380" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1e1e1e">before</text>
+<rect x="1204.0" y="342.5" width="52.0" height="19.5" rx="4" fill="#2f9e44"/>
+<text x="1230.0" y="335.5" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#2f9e44">21 ms</text>
+<text x="1230.0" y="380" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1e1e1e">after</text>
+<line x1="966" y1="362" x2="1318" y2="362" stroke="#9aa3ad" stroke-width="1.2"/>
+<text x="934" y="410" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="10.5" fill="#5c6570">one headless turn, fake provider (ms): 113 -&gt; 21 after the</text>
+<text x="934" y="422" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="10.5" fill="#5c6570">startup-path fixes</text>
+<rect x="1360" y="96" width="420" height="340" rx="10" fill="#ffffff" stroke="#d5dae0"/>
+<text x="1378" y="128" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#1e1e1e">Subprocesses spawned per turn</text>
+<text x="1378" y="150" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="12.5" fill="#5c6570">headless `-p` turn in a repo · lower is better</text>
+<line x1="1410" y1="362.0" x2="1762" y2="362.0" stroke="#dfe3e8" stroke-width="1"/>
+<text x="1402" y="366.0" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">0</text>
+<line x1="1410" y1="315.5" x2="1762" y2="315.5" stroke="#dfe3e8" stroke-width="1"/>
+<text x="1402" y="319.5" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">2</text>
+<line x1="1410" y1="269.0" x2="1762" y2="269.0" stroke="#dfe3e8" stroke-width="1"/>
+<text x="1402" y="273.0" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">4</text>
+<line x1="1410" y1="222.5" x2="1762" y2="222.5" stroke="#dfe3e8" stroke-width="1"/>
+<text x="1402" y="226.5" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">6</text>
+<line x1="1410" y1="176.0" x2="1762" y2="176.0" stroke="#dfe3e8" stroke-width="1"/>
+<text x="1402" y="180.0" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">8</text>
+<rect x="1472.0" y="245.8" width="52.0" height="116.2" rx="4" fill="#e8590c"/>
+<text x="1498.0" y="238.8" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#e8590c">5</text>
+<text x="1498.0" y="380" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1e1e1e">before</text>
+<rect x="1648.0" y="360.0" width="52.0" height="2.0" rx="4" fill="#2f9e44"/>
+<text x="1674.0" y="353.0" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#2f9e44">0</text>
+<text x="1674.0" y="380" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1e1e1e">after</text>
+<line x1="1410" y1="362" x2="1762" y2="362" stroke="#9aa3ad" stroke-width="1.2"/>
+<text x="1378" y="410" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="10.5" fill="#5c6570">5 execs -&gt; 0: git HEAD/branch/toplevel read from .git,</text>
+<text x="1378" y="422" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="10.5" fill="#5c6570">date/uname from syscalls</text>
+<rect x="28" y="460" width="420" height="340" rx="10" fill="#ffffff" stroke="#d5dae0"/>
+<text x="46" y="492" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#1e1e1e">grep on a 394 MB tree</text>
+<text x="46" y="514" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="12.5" fill="#5c6570">same query, 29,886 hits, 30 KB output cap (ms) · lower is better</text>
+<line x1="78" y1="726.0" x2="430" y2="726.0" stroke="#dfe3e8" stroke-width="1"/>
+<text x="70" y="730.0" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">0</text>
+<line x1="78" y1="679.5" x2="430" y2="679.5" stroke="#dfe3e8" stroke-width="1"/>
+<text x="70" y="683.5" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">200</text>
+<line x1="78" y1="633.0" x2="430" y2="633.0" stroke="#dfe3e8" stroke-width="1"/>
+<text x="70" y="637.0" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">400</text>
+<line x1="78" y1="586.5" x2="430" y2="586.5" stroke="#dfe3e8" stroke-width="1"/>
+<text x="70" y="590.5" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">600</text>
+<line x1="78" y1="540.0" x2="430" y2="540.0" stroke="#dfe3e8" stroke-width="1"/>
+<text x="70" y="544.0" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">800</text>
+<rect x="110.7" y="613.7" width="52.0" height="112.3" rx="4" fill="#2f9e44"/>
+<text x="136.7" y="606.7" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#2f9e44">483 ms</text>
+<text x="136.7" y="744" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1e1e1e">before</text>
+<rect x="228.0" y="717.2" width="52.0" height="8.8" rx="4" fill="#2f9e44"/>
+<text x="254.0" y="710.2" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#2f9e44">38 ms</text>
+<text x="254.0" y="744" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1e1e1e">after</text>
+<rect x="345.3" y="713.7" width="52.0" height="12.3" rx="4" fill="#adb5bd"/>
+<text x="371.3" y="706.7" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#adb5bd">53 ms</text>
+<text x="371.3" y="744" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1e1e1e">ripgrep</text>
+<line x1="78" y1="726" x2="430" y2="726" stroke="#9aa3ad" stroke-width="1.2"/>
+<text x="46" y="774" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="10.5" fill="#5c6570">bounded read (4 MB cap), buffer-wide substring scan, stop when</text>
+<text x="46" y="786" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="10.5" fill="#5c6570">30 KB output is full</text>
+<rect x="472" y="460" width="420" height="340" rx="10" fill="#ffffff" stroke="#d5dae0"/>
+<text x="490" y="492" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#1e1e1e">Peak RSS during a turn</text>
+<text x="490" y="514" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="12.5" fill="#5c6570">resident set size (MB) · lower is better</text>
+<line x1="522" y1="726.0" x2="874" y2="726.0" stroke="#dfe3e8" stroke-width="1"/>
+<text x="514" y="730.0" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">0</text>
+<line x1="522" y1="679.5" x2="874" y2="679.5" stroke="#dfe3e8" stroke-width="1"/>
+<text x="514" y="683.5" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">100</text>
+<line x1="522" y1="633.0" x2="874" y2="633.0" stroke="#dfe3e8" stroke-width="1"/>
+<text x="514" y="637.0" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">200</text>
+<line x1="522" y1="586.5" x2="874" y2="586.5" stroke="#dfe3e8" stroke-width="1"/>
+<text x="514" y="590.5" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">300</text>
+<line x1="522" y1="540.0" x2="874" y2="540.0" stroke="#dfe3e8" stroke-width="1"/>
+<text x="514" y="544.0" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">400</text>
+<rect x="540.5" y="720.8" width="51.0" height="5.2" rx="4" fill="#2f9e44"/>
+<text x="566.0" y="713.8" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#2f9e44">11.1 MB</text>
+<text x="566.0" y="744" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1e1e1e">jgoose</text>
+<rect x="628.5" y="690.3" width="51.0" height="35.7" rx="4" fill="#1971c2"/>
+<text x="654.0" y="683.3" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#1971c2">76.7 MB</text>
+<text x="654.0" y="744" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1e1e1e">jcode</text>
+<rect x="716.5" y="659.9" width="51.0" height="66.1" rx="4" fill="#e8590c"/>
+<text x="742.0" y="652.9" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#e8590c">142.2 MB</text>
+<text x="742.0" y="744" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1e1e1e">pi</text>
+<rect x="804.5" y="600.4" width="51.0" height="125.6" rx="4" fill="#9c36b5"/>
+<text x="830.0" y="593.4" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#9c36b5">270.2 MB</text>
+<text x="830.0" y="744" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1e1e1e">Claude Code</text>
+<line x1="522" y1="726" x2="874" y2="726" stroke="#9aa3ad" stroke-width="1.2"/>
+<text x="490" y="774" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="10.5" fill="#5c6570">jgoose 0.5.0 measured locally (11.1 MB); others from</text>
+<text x="490" y="786" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="10.5" fill="#5c6570">bench/results.json</text>
+<rect x="916" y="460" width="420" height="340" rx="10" fill="#ffffff" stroke="#d5dae0"/>
+<text x="934" y="492" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#1e1e1e">Install size</text>
+<text x="934" y="514" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="12.5" fill="#5c6570">on disk (MB) · lower is better</text>
+<line x1="966" y1="738.0" x2="1318" y2="738.0" stroke="#dfe3e8" stroke-width="1"/>
+<text x="958" y="742.0" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">0</text>
+<line x1="966" y1="688.5" x2="1318" y2="688.5" stroke="#dfe3e8" stroke-width="1"/>
+<text x="958" y="692.5" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">100</text>
+<line x1="966" y1="639.0" x2="1318" y2="639.0" stroke="#dfe3e8" stroke-width="1"/>
+<text x="958" y="643.0" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">200</text>
+<line x1="966" y1="589.5" x2="1318" y2="589.5" stroke="#dfe3e8" stroke-width="1"/>
+<text x="958" y="593.5" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">300</text>
+<line x1="966" y1="540.0" x2="1318" y2="540.0" stroke="#dfe3e8" stroke-width="1"/>
+<text x="958" y="544.0" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">400</text>
+<rect x="984.5" y="736.0" width="51.0" height="2.0" rx="4" fill="#2f9e44"/>
+<text x="1010.0" y="729.0" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#2f9e44">0.9 MB</text>
+<text x="1010.0" y="756" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1e1e1e">jgoose</text>
+<rect x="1072.5" y="647.9" width="51.0" height="90.1" rx="4" fill="#1971c2"/>
+<text x="1098.0" y="640.9" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#1971c2">182.1 MB</text>
+<text x="1098.0" y="756" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1e1e1e">jcode</text>
+<rect x="1160.5" y="676.7" width="51.0" height="61.3" rx="4" fill="#e8590c"/>
+<text x="1186.0" y="669.7" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#e8590c">123.8 MB</text>
+<text x="1186.0" y="756" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1e1e1e">pi</text>
+<rect x="1248.5" y="571.0" width="51.0" height="167.0" rx="4" fill="#9c36b5"/>
+<text x="1274.0" y="564.0" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#9c36b5">337.3 MB</text>
+<text x="1274.0" y="756" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1e1e1e">Claude Code</text>
+<line x1="966" y1="738" x2="1318" y2="738" stroke="#9aa3ad" stroke-width="1.2"/>
+<text x="934" y="786" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="10.5" fill="#5c6570">pi excludes the Node.js runtime it needs</text>
+<rect x="1360" y="460" width="420" height="340" rx="10" fill="#ffffff" stroke="#d5dae0"/>
+<text x="1378" y="492" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#1e1e1e">Swarm: 50 subagent tasks</text>
+<text x="1378" y="514" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="12.5" fill="#5c6570">wall time (s), cap 24 parallel · lower is better</text>
+<line x1="1410" y1="726.0" x2="1762" y2="726.0" stroke="#dfe3e8" stroke-width="1"/>
+<text x="1402" y="730.0" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">0</text>
+<line x1="1410" y1="679.5" x2="1762" y2="679.5" stroke="#dfe3e8" stroke-width="1"/>
+<text x="1402" y="683.5" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">2</text>
+<line x1="1410" y1="633.0" x2="1762" y2="633.0" stroke="#dfe3e8" stroke-width="1"/>
+<text x="1402" y="637.0" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">4</text>
+<line x1="1410" y1="586.5" x2="1762" y2="586.5" stroke="#dfe3e8" stroke-width="1"/>
+<text x="1402" y="590.5" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">6</text>
+<line x1="1410" y1="540.0" x2="1762" y2="540.0" stroke="#dfe3e8" stroke-width="1"/>
+<text x="1402" y="544.0" text-anchor="end" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6570">8</text>
+<rect x="1472.0" y="574.9" width="52.0" height="151.1" rx="4" fill="#2f9e44"/>
+<text x="1498.0" y="567.9" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#2f9e44">6.5 s</text>
+<text x="1498.0" y="744" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1e1e1e">12 parallel</text>
+<rect x="1648.0" y="623.7" width="52.0" height="102.3" rx="4" fill="#2f9e44"/>
+<text x="1674.0" y="616.7" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#2f9e44">4.4 s</text>
+<text x="1674.0" y="744" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11.5" fill="#1e1e1e">24 parallel</text>
+<line x1="1410" y1="726" x2="1762" y2="726" stroke="#9aa3ad" stroke-width="1.2"/>
+<text x="1378" y="774" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="10.5" fill="#5c6570">≈18 MB per child; 25 processes at the 24 cap (from</text>
+<text x="1378" y="786" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="10.5" fill="#5c6570">bench/README.md)</text>
+</svg>

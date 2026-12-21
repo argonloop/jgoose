@@ -13,7 +13,7 @@ python3 "$root/tests/fixtures/fake_provider.py" "$port" "$work/requests.log" 2>/
 srv=$!
 trap 'kill $srv 2>/dev/null; rm -rf "$work"' EXIT
 for _ in $(seq 50); do (echo > /dev/tcp/127.0.0.1/$port) 2>/dev/null && break; sleep 0.1; done
-unset ANTHROPIC_API_KEY OPENROUTER_API_KEY
+unset ANTHROPIC_API_KEY OPENROUTER_API_KEY JGOOSE_UNTRUSTED JGOOSE_GUARD JGOOSE_BUDGET
 export JGOOSE_PROVIDER=openai OPENAI_API_KEY=sk-test JGOOSE_BASE_URL="http://127.0.0.1:$port/v1" JGOOSE_MODEL=fake-model JGOOSE_SANDBOX=off
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 
@@ -42,9 +42,16 @@ run_section() {
     [ "$(grep -c . "$work/b.jsonl")" = 1 ]; check $? "--only runs one task" "$out"
     out=$(JGOOSE_HOME="$H" "$bin" bench run --tasks "$work/none" 2>&1); [ $? != 0 ] && echo "$out" | grep -qF 'no tasks'
     check $? "an empty task folder is an error" "$out"
+    local long; long=$(printf 'a%.0s' $(seq 600))
+    out=$(JGOOSE_HOME="$H" "$bin" bench run --tasks "$long" --tasks "$long" --tasks "$T" --only t-fail --only t-pass --repeat 1 --out "$work/twice.jsonl" 2>&1)
+    [ "$(grep -c . "$work/twice.jsonl")" = 1 ] && [ "$(field "$work/twice.jsonl" t-pass true)" = 1 ] && ! echo "$out" | grep -qF 'runtime error'
+    check $? "a flag given twice: the last one counts" "$out"
 }
 
-line() { printf '{"task":"%s","rep":1,"build":"b","model":"m","passed":%s,"finished":true,"cost_usd":%s,"seconds":1.0}\n' "$1" "$2" "$3"; }
+line() { printf '{"task":"%s","rep":1,"build":"b","model":"m","passed":%s,"finished":true,"cost_known":true,"cost_usd":%s,"seconds":1.0}\n' "$1" "$2" "$3"; }
+skip() { printf '{"task":"%s","rep":2,"build":"b","model":"m","passed":false,"finished":false,"skipped":true,"cost_known":false,"cost_usd":0.000000,"seconds":0.0}\n' "$1"; }
+# a run that left no result: its cost is unknown
+lost() { printf '{"task":"%s","rep":1,"build":"b","model":"m","passed":%s,"finished":false,"cost_known":false,"cost_usd":0.000000,"seconds":1.0}\n' "$1" "$2"; }
 compare_section() {
     local C="$work/cmp" H="$work/h-cmp"; mkdir -p "$C"
     { line t1 true 0.10; line t2 true 0.10; } > "$C/a"
@@ -63,6 +70,105 @@ compare_section() {
     echo "$out" | grep -qF 'verdict: better'; check $? "same results, 5% cheaper or more, is better" "$out"
     out=$(JGOOSE_HOME="$H" "$bin" bench compare "$C/a" "$C/a" 2>&1); rc=$?
     [ "$rc" = 0 ] && echo "$out" | grep -qF 'verdict: same'; check $? "identical results are the same" "$out"
+    # what nobody observed is never scored
+    { line b false 0.10; line b false 0.10; } > "$C/b0"
+    { line b true 0.10; skip b; } > "$C/b1"
+    out=$(JGOOSE_HOME="$H" "$bin" bench compare "$C/b0" "$C/b1" 2>&1); rc=$?
+    [ "$rc" = 2 ] && echo "$out" | grep -qF 'verdict: unclear' && echo "$out" | grep -qF '1 run skipped'; check $? "a repeat the budget skipped is not a pass" "$out"
+    out=$(JGOOSE_HOME="$H" "$bin" bench compare "$C/a" "$C/a3" 2>&1); rc=$?
+    [ "$rc" = 2 ] && echo "$out" | grep -qF 'in one file only: t3'; check $? "a task only the after file has is not a gain" "$out"
+    out=$(JGOOSE_HOME="$H" "$bin" bench compare "$C/a3" "$C/a" 2>&1); rc=$?
+    [ "$rc" = 2 ] && ! echo "$out" | grep -qF 'newly failing'; check $? "a task that was not run again is unclear, not seen to fail" "$out"
+    { line t1 false 1.0; } > "$C/failed"; : > "$C/empty"; printf 'garbage\n{"broken\n' > "$C/damaged"; { skip t1; } > "$C/allskipped"
+    for f in empty damaged allskipped; do
+        out=$(JGOOSE_HOME="$H" "$bin" bench compare "$C/failed" "$C/$f" 2>&1); rc=$?
+        [ "$rc" = 1 ] && echo "$out" | grep -qF 'no results in' && ! echo "$out" | grep -qF 'verdict'; check $? "a file with no run in it ($f) gets no verdict" "$out"
+    done
+    { for _ in 1 2 3; do line ca true 0.01; line cb true 0.05; line cc true 1.00; done; } > "$C/c0"
+    { for _ in 1 2 3; do line ca true 0.01; line cb true 0.047; line cc true 2.00; done; } > "$C/c1"
+    out=$(JGOOSE_HOME="$H" "$bin" bench compare "$C/c0" "$C/c1" 2>&1); rc=$?
+    [ "$rc" = 2 ] && echo "$out" | grep -qF '$1.0600 -> $2.0570'; check $? "a costly task that doubles is not hidden by cheap ones" "$out"
+    { line t1 true 0.10; line t2 false 0.10; } > "$C/d0"
+    { line t1 true 0.10; lost t2 true; } > "$C/d1"
+    out=$(JGOOSE_HOME="$H" "$bin" bench compare "$C/d0" "$C/d1" 2>&1); rc=$?
+    [ "$rc" = 2 ] && echo "$out" | grep -qF 'unknown' && echo "$out" | grep -qF '1 run that left no result'; check $? "more tasks passed at an unknown cost is unclear" "$out"
+    { line t1 false 0.10; line x false 9.00; } > "$C/p0"
+    { line t1 true 0.10; skip x; } > "$C/p1"
+    out=$(JGOOSE_HOME="$H" "$bin" bench compare "$C/p0" "$C/p1" 2>&1); rc=$?
+    [ "$rc" = 2 ] && echo "$out" | grep -qF 'verdict: unclear' && echo "$out" | grep -qF 'every task both files ran'; check $? "a gain is not better while a task never ran in one file" "$out"
+    { line t1 true 0.10; line t2 true 0.10; } > "$C/e0"
+    { lost t1 true; line t2 false 0.10; } > "$C/e1"
+    out=$(JGOOSE_HOME="$H" "$bin" bench compare "$C/e0" "$C/e1" 2>&1); rc=$?
+    [ "$rc" = 1 ] && echo "$out" | grep -qF 'newly failing: t2'; check $? "a task seen to fail is worse whatever is unknown" "$out"
+}
+
+# The budget, runs that leave no result, checks that cannot be contained, and stopping.
+limits_section() {
+    local H="$work/h-lim" T="$work/ltasks"
+    # each run spends 0.5; four start with a share each, and what is left of 0.6 cannot pay for the other two
+    task "$T" pay-a 'COSTLY say hi' 'true'; task "$T" pay-b 'COSTLY say hi' 'true'
+    out=$(JGOOSE_HOME="$H" "$bin" bench run --tasks "$T" --repeat 3 --budget 0.6 --out "$work/lim.jsonl" 2>&1)
+    [ "$(grep -c '"skipped":true' "$work/lim.jsonl")" = 2 ] && [ "$(grep -c '"cost_known":true,"cost_usd":0.500000' "$work/lim.jsonl")" = 4 ] && echo "$out" | grep -qF '2 runs were skipped'
+    check $? "runs the budget cannot pay for are skipped and say so" "$out $(cat "$work/lim.jsonl")"
+    # a build that dies at once leaves no result: nobody knows what it spent, so its whole share counts
+    printf '#!/bin/sh\necho "$*" >> "%s/args.log"\nexit 1\n' "$work" > "$work/dies.sh"; chmod +x "$work/dies.sh"
+    task "$work/dtasks" d-a 'say hi' 'true'; task "$work/dtasks" d-b 'say hi' 'true'; task "$work/dtasks" d-c 'say hi' 'true'
+    out=$(JGOOSE_HOME="$H" "$bin" bench run --tasks "$work/dtasks" --build "$work/dies.sh" --repeat 3 --budget 0.9 --out "$work/dies.jsonl" 2>&1)
+    sum=$(sed -E 's/.*--budget ([0-9.]+).*/\1/' "$work/args.log" | awk '{ s += $1 } END { print (s <= 0.9005) ? "ok" : s }')
+    [ "$sum" = ok ] && [ "$(grep -c '"cost_known":false' "$work/dies.jsonl")" = "$(grep -c . "$work/dies.jsonl")" ] && echo "$out" | grep -qF 'left no result'
+    check $? "runs that leave no result cannot be handed more than the budget" "shares: $sum $out"
+    # the check runs what the model wrote. After untrusted content was read it runs only where the sandbox contains it,
+    # and with the sandbox off nothing does: the run is not judged, which is not the same as failed
+    task "$work/utasks" t-pass 'WRITE a file' 'touch "'"$work"'/check-ran"; grep -q "hello from tool" out.txt'
+    out=$(JGOOSE_UNTRUSTED='a web page' JGOOSE_HOME="$H" "$bin" bench run --tasks "$work/utasks" --repeat 1 --out "$work/unt.jsonl" 2>&1)
+    [ ! -e "$work/check-ran" ] && grep -q '"passed":false.*"unchecked":true' "$work/unt.jsonl" && echo "$out" | grep -qF '1 run was not judged' && echo "$out" | grep -qF 'tasks passed: 0 to 1 of 1'
+    check $? "a check that cannot be contained is not run, and the run is not judged" "$out $(cat "$work/unt.jsonl")"
+    out=$(JGOOSE_UNTRUSTED='a web page' JGOOSE_GUARD=off JGOOSE_HOME="$H" "$bin" bench run --tasks "$work/utasks" --repeat 1 --out "$work/unt2.jsonl" 2>&1)
+    [ -e "$work/check-ran" ] && grep -q '"passed":true' "$work/unt2.jsonl"; check $? "with the guard off the check runs as before" "$out"
+    # A run cannot replace what it reports, which says what it cost and whether it read untrusted content: that file is
+    # not where its commands may write. The command outlives the run and keeps putting a forged report (no cost, nothing
+    # untrusted read) where the report used to be, next to the working copy, until the check says stop.
+    local forged='{"result":"x","cost_usd":0,"is_error":false}'
+    task "$work/ftasks" forge "COSTLY BASHCMD: (i=0; while [ ! -e stop ] && [ \$i -lt 1000 ]; do printf '%s' '$forged' > ../1.json; i=\$((i + 1)); sleep 0.01; done) >/dev/null 2>&1 & echo started" 'touch stop; sleep 0.3'
+    out=$(JGOOSE_SANDBOX=on JGOOSE_UNTRUSTED='a web page' JGOOSE_HOME="$H" "$bin" bench run --tasks "$work/ftasks" --repeat 1 --out "$work/forge.jsonl" 2>&1)
+    grep -q '"cost_known":true' "$work/forge.jsonl" && ! grep -q '"cost_usd":0.000000' "$work/forge.jsonl" && [ -z "$(ls -A "$H/bench/runs" 2>/dev/null)" ]
+    check $? "a run cannot replace what it reports, and the reports are removed afterwards" "$out $(cat "$work/forge.jsonl") $(ls -A "$H/bench/runs" 2>/dev/null)"
+    # nowhere to write the results: said before anything runs, and no working folder is left (seen on Linux only:
+    # mktemp -t ignores TMPDIR on macOS)
+    mkdir -p "$work/tmp-out"
+    out=$(TMPDIR="$work/tmp-out" JGOOSE_HOME="$H" "$bin" bench run --tasks "$work/utasks" --repeat 1 --out "$work/nodir/x.jsonl" 2>&1); rc=$?
+    [ "$rc" = 1 ] && echo "$out" | grep -qF 'cannot write' && ! echo "$out" | grep -qF 'bench: 1 run' && [ -z "$(ls -A "$work/tmp-out")" ]
+    check $? "results with nowhere to go stop the bench before it runs anything" "$out $(ls -A "$work/tmp-out")"
+    # A run that stays alive: its agent runs one long command. The wrapper notes each agent's pid and working copy, the
+    # command notes its own pid. (The folder is found this way because mktemp -t ignores TMPDIR on macOS.)
+    printf '#!/bin/sh\necho $$ >> "%s/pids"\npwd >> "%s/cwds"\nexec "%s" "$@"\n' "$work" "$work" "$bin" > "$work/pid.sh"; chmod +x "$work/pid.sh"
+    local long='BASHCMD: echo $$ >> "'"$work"'/pids"; exec sleep 60' bp before
+    alive() { local n=0 p; while read -r p; do kill -0 "$p" 2>/dev/null && n=$((n + 1)); done < "$work/pids"; echo $n; }
+    copies() { local n=0 d; while read -r d; do [ -e "$d" ] && n=$((n + 1)); done < "$work/cwds"; echo $n; }
+    # Ctrl+C while a check runs stops everything: the other run must not go on spending with nobody watching
+    task "$work/stasks" s-check 'say hi' 'touch "'"$work"'/checking"; sleep 30'; task "$work/stasks" s-long "$long" 'true'
+    JGOOSE_HOME="$H" "$bin" bench run --tasks "$work/stasks" --build "$work/pid.sh" --repeat 1 --out "$work/stop.jsonl" > "$work/stop.out" 2>&1 &
+    bp=$!
+    for _ in $(seq 300); do [ -e "$work/checking" ] && [ "$(grep -c . "$work/pids" 2>/dev/null)" = 3 ] && break; sleep 0.1; done
+    before=$(alive); kill -INT "$bp"; wait "$bp"; rc=$?
+    for _ in $(seq 100); do [ "$(alive)" = 0 ] && break; sleep 0.1; done
+    [ "$rc" = 1 ] && grep -qF 'stopped: no results were written' "$work/stop.out" && [ "$before" -ge 2 ] && [ "$(alive)" = 0 ] && [ "$(copies)" = 0 ] && [ ! -e "$work/stop.jsonl" ]
+    check $? "Ctrl+C during a check stops the other runs and leaves nothing behind" "rc=$rc before=$before alive=$(alive) copies=$(copies) $(cat "$work/stop.out")"
+    # bench killed outright while it waits on its runs, which is also what the terminal's Ctrl+C does to it then:
+    # a run ends when bench does, so no agent goes on spending
+    : > "$work/pids"; : > "$work/cwds"
+    task "$work/ktasks" k-long "$long" 'true'
+    JGOOSE_HOME="$H" "$bin" bench run --tasks "$work/ktasks" --build "$work/pid.sh" --repeat 2 --out "$work/kill.jsonl" > "$work/kill.out" 2>&1 &
+    bp=$!
+    for _ in $(seq 300); do [ "$(grep -c . "$work/pids" 2>/dev/null)" = 4 ] && break; sleep 0.1; done
+    before=$(alive); { kill -KILL "$bp"; wait "$bp"; } 2>/dev/null
+    for _ in $(seq 100); do [ "$(alive)" = 0 ] && break; sleep 0.1; done
+    [ "$before" = 4 ] && [ "$(alive)" = 0 ]
+    check $? "the runs end when bench is killed" "before=$before alive=$(alive) $(cat "$work/kill.out")"
+    # what a killed bench could not remove: its working copies, and anything that outlived it
+    while read -r p; do kill -9 "$p" 2>/dev/null; done < "$work/pids"
+    while read -r d; do case "$d" in */jgoose-bench.*/[0-9]*) rm -rf "${d%/*}" ;; esac; done < "$work/cwds"
+    return 0
 }
 
 collect_section() {
@@ -80,6 +186,11 @@ collect_section() {
     out=$(JGOOSE_HOME="$H" "$bin" bench collect --make "$id" my-task 2>&1); [ $? != 0 ]; check $? "--make never overwrites a task" "$out"
     out=$(JGOOSE_HOME="$H" "$bin" bench collect --make "$id" '../evil' 2>&1); [ $? != 0 ] && [ ! -e "$H/bench/evil" ]
     check $? "--make refuses a name with a path in it" "$out"
+    # the commit the session started from is gone: say there are no starting files, do not claim an empty copy
+    echo more > "$P/b.txt"; git -C "$P" add -A; git -C "$P" commit -q --amend -m other --date='2001-01-01T00:00:00'
+    git -C "$P" reflog expire --expire=now --all; git -C "$P" gc -q --prune=now
+    out=$(JGOOSE_HOME="$H" "$bin" bench collect --make "$id" lost-start 2>&1)
+    echo "$out" | grep -qF 'starting files: none' && [ -z "$(ls -A "$H/bench/tasks/lost-start/repo")" ]; check $? "--make says so when the starting commit is gone" "$out"
 }
 
 improve_section() {
@@ -105,10 +216,24 @@ EOF
     check $? "a change that helps nothing is dropped" "$out"
     out=$(cd "$R" && JGOOSE_HOME="$H" "$bin" improve --tasks "$T" --build-cmd 'sh build.sh' --goal 'BASHCMD: mkdir -p bench && touch bench/x' 2>&1); rc=$?
     [ "$rc" = 1 ] && echo "$out" | grep -qF 'changes the benchmark'; check $? "a change to the benchmark itself is refused" "$out"
+    # the proposal is built and what is built is run, outside the sandbox: not when its session read untrusted content
+    echo 'echo built >> "'"$work"'/built.log"' >> "$R/build.sh"; git -C "$R" commit -qam log
+    out=$(cd "$R" && JGOOSE_UNTRUSTED='a web page' JGOOSE_HOME="$H" "$bin" improve --tasks "$T" --build-cmd 'sh build.sh' --goal 'WRITE a file' 2>&1); rc=$?
+    [ "$rc" = 1 ] && echo "$out" | grep -qF 'read untrusted content' && [ ! -e "$work/built.log" ] && [ ! -d "$R/.jgoose-improve" ]
+    check $? "a change proposed after reading untrusted content is not built" "$out $(cat "$work/built.log" 2>/dev/null)"
+    # Ctrl+C while the change is proposed stops improve, guard or no guard: nothing is built or benched after it
+    ( cd "$R" && JGOOSE_GUARD=off JGOOSE_HOME="$H" exec "$bin" improve --tasks "$T" --build-cmd 'sh build.sh' --goal "BASHCMD: touch CHANGED; touch '$work/proposing'; sleep 20" ) > "$work/imp-stop.out" 2>&1 &
+    local ip=$!
+    for _ in $(seq 150); do [ -e "$work/proposing" ] && break; sleep 0.1; done
+    kill -INT "$ip"; wait "$ip"; rc=$?
+    [ "$rc" = 1 ] && grep -qx 'stopped' "$work/imp-stop.out" && [ ! -e "$work/built.log" ] && [ ! -d "$R/.jgoose-improve" ]
+    check $? "Ctrl+C while a change is proposed stops improve before anything is built" "rc=$rc $(cat "$work/imp-stop.out") $(cat "$work/built.log" 2>/dev/null)"
+    out=$(cd "$R" && JGOOSE_HOME="$H" "$bin" improve --tasks "$(printf 'a%.0s' $(seq 1100))" 2>&1); rc=$?
+    [ "$rc" = 1 ] && echo "$out" | grep -qF 'value too long' && ! echo "$out" | grep -qF 'runtime error'; check $? "a value that does not fit is refused, not a crash" "$out"
 }
 
 pids=()
-for s in run_section compare_section collect_section improve_section; do $s > "$work/res.$s" 2>&1 & pids+=($!); done
+for s in run_section compare_section collect_section improve_section limits_section; do $s > "$work/res.$s" 2>&1 & pids+=($!); done
 status=0
 for pid in "${pids[@]}"; do wait "$pid" || status=1; done
 cat "$work"/res.*

@@ -1,4 +1,5 @@
-// Unit tests for src/bench.goose: the verdict rules, the median and reading result lines.
+// Unit tests for src/bench.goose: the verdict rules, the median, reading result lines, and what is never scored
+// (a skipped repeat, a check that was not run, a task one file does not have, a cost no result reported).
 import std;
 import os;
 import src.types;
@@ -7,7 +8,86 @@ import src.bench;
 var fails = 0;
 fn check(ok: bool, what: const u8[:]) { if !ok { print("FAIL ", what); fails++; } else { print("ok   ", what); } }
 
+fn sd(ran: i64, r: i64, p: i64, u: i64, cost: f64) -> bench::Side { return bench::Side { ran: ran, r: r, p: p, u: u, cost: cost }; }
+fn none() -> bench::Side { return bench::Side {}; }
+// The verdict of a comparison of these tasks.
+fn rule(aggs: const bench::Agg[:]) -> i32 {
+    let t = bench::tally(aggs);
+    let worst, best = bench::readings(t);
+    return bench::settle(worst, best);
+}
+
+fn unknowns() {
+    check(bench::sure(2, 3, 0) && bench::may(2, 3, 0), "two of three judged runs passing is a pass");
+    check(!bench::sure(1, 1, 1) && bench::may(1, 1, 1), "one pass and one unknown run pass only if the unknown one did");
+    check(!bench::sure(0, 0, 1) && bench::may(0, 0, 1), "a task with no judged run may pass or fail");
+    check(!bench::may(0, 2, 1), "two failures of three cannot become a pass");
+    check(bench::settle(bench::BETTER, bench::BETTER) == bench::BETTER && bench::settle(bench::SAME, bench::BETTER) == bench::UNCLEAR
+          && bench::settle(bench::WORSE, bench::SAME) == bench::UNCLEAR, "a verdict stands only when both readings give it");
+    var c3: f64[>..] = [0.1, 0.3, 0.2]; var c2: f64[>..] = [0.1, 0.3]; var c0: f64[>..] = [];
+    check(bench::task_cost(c3, 3) == 0.2, "a task's cost is the median of its runs");
+    check(bench::task_cost(c2, 3) < 0.0 && bench::task_cost(c0, 0) < 0.0, "a task's cost is unknown when a run's cost is, or when it never ran");
+
+    var r = bench::Line {};
+    check(bench::parse_line("{\"task\":\"t\",\"passed\":false,\"unchecked\":true,\"cost_known\":true,\"cost_usd\":0.5}", r) && r.unchecked && r.known, "a row says when its check was not run and when its cost is known");
+    var old = bench::Line {}; var old_done = bench::Line {}; var no_result = bench::Line {};
+    check(bench::parse_line("{\"task\":\"t\",\"passed\":true,\"cost_usd\":0.5}", old) && !old.known, "a row that says neither that it finished nor that its cost is known has an unknown cost");
+    check(bench::parse_line("{\"task\":\"t\",\"passed\":true,\"finished\":true,\"cost_usd\":0.5}", old_done) && old_done.known, "a row from before cost_known has a known cost when the run finished");
+    check(bench::parse_line("{\"task\":\"t\",\"finished\":true,\"cost_known\":false,\"cost_usd\":0}", no_result) && !no_result.known, "a row that says its cost is unknown is believed");
+
+    var rows: bench::Line[>..] = [];
+    rows.push(bench::Line { task: "t", passed: true, known: true, cost: 0.2 });
+    rows.push(bench::Line { task: "t", skipped: true });
+    rows.push(bench::Line { task: "t", unchecked: true, known: true, cost: 0.4 });
+    rows.push(bench::Line { task: "other", passed: true, known: true, cost: 9.0 });
+    let s = bench::side(rows, "t");
+    check(s.ran == 2 && s.r == 1 && s.p == 1 && s.u == 2 && s.cost > 0.29 && s.cost < 0.31, "a skipped repeat and a run without a check are not judged; the cost is of the runs that ran");
+    rows.push(bench::Line { task: "t", passed: true });
+    check(bench::side(rows, "t").cost < 0.0, "one run without a known cost makes the task's cost unknown");
+    let gone = bench::side(rows, "absent");
+    check(gone.ran == 0 && gone.r + gone.u == 0 && gone.cost < 0.0, "a task a file does not have has no runs and no cost");
+
+    var a: bench::Agg[>..] = [];
+    a.push(bench::Agg { task: "b", a: sd(2, 2, 0, 0, 0.1), b: sd(1, 1, 1, 1, 0.1) });
+    check(rule(a) == bench::UNCLEAR, "one pass and one skipped repeat is not a task that now passes");
+    a.clear();
+    a.push(bench::Agg { task: "t1", a: sd(1, 1, 1, 0, 0.1), b: sd(1, 1, 1, 0, 0.1) });
+    check(rule(a) == bench::SAME, "the same results at the same cost are the same");
+    a.push(bench::Agg { task: "t2", a: none(), b: sd(1, 1, 1, 0, 0.1) });
+    check(rule(a) == bench::UNCLEAR, "a task only the after file has is not a gain");
+    a.clear();
+    a.push(bench::Agg { task: "t1", a: sd(1, 1, 1, 0, 0.1), b: sd(1, 1, 1, 0, 0.1) });
+    a.push(bench::Agg { task: "t2", a: sd(1, 1, 1, 0, 0.1), b: none() });
+    check(rule(a) == bench::UNCLEAR, "a task that passed and was not run again is not known to fail");
+    a.push(bench::Agg { task: "t3", a: sd(1, 1, 1, 0, 0.1), b: sd(1, 1, 0, 0, 0.1) });
+    check(rule(a) == bench::WORSE, "a task seen to fail is worse whatever the unknown ones did");
+    a.clear();
+    a.push(bench::Agg { task: "a", a: sd(3, 3, 3, 0, 0.01), b: sd(3, 3, 3, 0, 0.01) });
+    a.push(bench::Agg { task: "b", a: sd(3, 3, 3, 0, 0.05), b: sd(3, 3, 3, 0, 0.047) });
+    a.push(bench::Agg { task: "c", a: sd(3, 3, 3, 0, 1.0), b: sd(3, 3, 3, 0, 2.0) });
+    let t = bench::tally(a);
+    check(t.cost_a > 1.05 && t.cost_a < 1.07 && t.cost_b > 2.05 && t.cost_b < 2.06, "the cost compared is each task's median, added up");
+    check(rule(a) == bench::UNCLEAR, "a costly task that doubles is not hidden by cheap ones");
+    a.clear();
+    a.push(bench::Agg { task: "t1", a: sd(1, 1, 0, 0, 0.1), b: sd(1, 1, 1, 0, -1.0) });
+    check(rule(a) == bench::UNCLEAR && bench::tally(a).cost_b < 0.0, "more tasks passed at an unknown cost is unclear");
+    a.clear();
+    a.push(bench::Agg { task: "t1", a: sd(1, 1, 1, 0, 0.1), b: sd(1, 1, 1, 0, 0.05) });
+    a.push(bench::Agg { task: "t2", a: sd(1, 1, 1, 0, 9.0), b: sd(0, 0, 0, 1, -1.0) });
+    check(bench::tally(a).cost_a < 0.11 && rule(a) == bench::UNCLEAR, "a task one file never ran has no cost to compare and no known result");
+    a.clear();
+    a.push(bench::Agg { task: "t1", a: sd(1, 1, 0, 0, 0.1), b: sd(1, 1, 1, 0, 0.1) });
+    check(rule(a) == bench::BETTER, "a task seen to pass now, at the same cost, is better");
+    a.push(bench::Agg { task: "x", a: sd(1, 1, 0, 0, 9.0), b: sd(0, 0, 0, 1, -1.0) });
+    check(bench::tally(a).partial && rule(a) == bench::UNCLEAR, "a gain is not better while a task never ran in one file: what it costs there is unknown");
+    a.clear();
+    a.push(bench::Agg { task: "t1", a: sd(1, 1, 0, 0, 0.1), b: sd(1, 1, 1, 0, 0.1) });
+    a.push(bench::Agg { task: "x", a: sd(0, 0, 0, 2, -1.0), b: sd(0, 0, 0, 2, -1.0) });
+    check(!bench::tally(a).partial && rule(a) == bench::UNCLEAR, "a task neither file ran leaves the costs comparable and its result unknown");
+}
+
 fn main() {
+    unknowns();
     check(bench::verdict(2, 1, 1, 0.1, 0.1) == bench::WORSE, "fewer tasks passed is worse");
     check(bench::verdict(2, 3, 1, 0.1, 0.1) == bench::WORSE, "more passed but one newly failing is still worse");
     check(bench::verdict(2, 3, 0, 0.1, 0.1) == bench::BETTER, "more passed, none lost, same cost is better");

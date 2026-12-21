@@ -125,6 +125,8 @@ jgoose ssh --forward-keys devbox                    # also sends your API key en
 
 **Themes.** `/themes` changes the colors (`gold`, `lavender`, `sky`, `mint`, `peach`, `mist`) and the moving shape (`square`, `breathing`, `arc`, `moon`, `filling`, `pulse`, `ring`) of the status line, with a live preview. `/themes lavender breathing` sets both by name. The choice is saved in `config.json` as `theme` and `spinner`.
 
+**Layouts.** `/ui` changes how the chat is laid out, with a live preview: `classic` (the default), `airy` (more space, your messages get a bar, answers are plain text), `compact` (one line per tool call, the most history on screen), `cards` (each tool call framed, every speaker named) and `focus` (almost no frames, a narrow column). `/ui airy` sets it by name. The choice is saved in `config.json` as `ui`.
+
 **Tools.** `bash`, `read`, `write`, `edit`, `multiedit`, `grep`, `glob`, `ls`, `todo`, `webfetch`, `websearch`, `subagent` (up to 6 parallel child agents) and any tools from your MCP servers.
 
 **Input.** `@file` attaches files and images, Ctrl+V pastes a clipboard image, `!cmd` runs a shell command and keeps its output as context, `#note` saves a memory to `JGOOSE.md`. Large pastes collapse to a single tag. Ctrl+R searches prompt history. The transcript scrolls with the mouse wheel, PgUp/PgDn and Shift+↑↓. Home and End on an empty prompt jump to the top and bottom, and a scrolled view stays put while new output streams in. Drag over any text with the mouse to copy it (it goes to the clipboard when you let go), or use `/copy` for the last answer. Shift+drag (Option+drag in iTerm2) still uses the terminal's own selection, and `JGOOSE_MOUSE=0` turns mouse capture off. Messages, reasoning, tool calls, notes and errors sit on their own pastel backgrounds, and model reasoning is shown as a fixed-height 3-sentence summary so the text above it stays still.
@@ -160,7 +162,7 @@ Type `/help` for the full list, or `/help <command>` for details.
 |---|---|
 | Session | `/clear` `/resume` `/sessions` `/rewind` `/save` `/rename` `/export` `/copy` `/compact` `/info` `/cost` `/usage` |
 | Model | `/model` `/fallback` `/effort` `/fast` `/auth` `/config` |
-| Look | `/themes` |
+| Look | `/themes`, `/ui` |
 | Work | `/plan` `/plan-mode` `/review` `/commit` `/commit-push` `/fix` `/improve` `/refactor` `/orchestrate` `/btw` `/todos` `/git` |
 | Safety | `/undo` `/permissions` `/guard` `/rules` `/hooks` `/hooks trust` |
 | Unattended | `/until` `/receipt` `/jobs` |

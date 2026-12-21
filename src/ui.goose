@@ -125,9 +125,20 @@ fn stream_thinking(s: const u8[:]) {
     if !in_thinking { in_thinking = true; esc(DIM); ::write_stdout("thinking: "); esc(RESET); }
     esc(ITAL); ::write_stdout(s); esc(RESET); ::flush_stdout(); }
 
+// Paths inside the project folder shown from it: "out.txt" for "<cwd>/out.txt". Chat window only.
+fn rel(s: const u8[:], out: u8[>..]&) {
+    guard tv::active && tv::files_root.len > 1 else { out.append(s); return; }
+    let root = str(tv::files_root, "/");
+    var i = 0;
+    while i < s.len {
+        if i + root.len <= s.len && s[i..i + root.len] == root[..] { i += root.len; continue; }
+        out.push(s[i]); i++;
+    }
+}
 fn tool_start(name: const u8[:], input_json: const u8[:]) {
-    var l: u8[>..] = [];
-    if !summarize_tool(l, name, input_json) { summarize(l, input_json); }
+    var l0: u8[>..] = [];
+    if !summarize_tool(l0, name, input_json) { summarize(l0, input_json); }
+    var l: u8[>..] = []; rel(l0, l);
     if tv::active {
         var about: u8[>..] = [];
         var cv:    u8[>..] = [];
@@ -146,7 +157,7 @@ fn tool_end(name: const u8[:], output: const u8[:], is_error: bool) {
     var prev: u8[>..] = [];
     var lines = 0; var total = 0;
     let cap = if find(output, "\n@@ ") >= 0 { 16 } else { 3 };   // diffs from edit/write get a longer preview
-    each_split(output, '\n') { if lines < cap && it.len > 0 { prev.append("  "); oneline(prev, it, 120); prev.push('\n'); lines++; } total++; };
+    each_split(output, '\n') { if lines < cap && it.len > 0 { var r: u8[>..] = []; rel(it, r); prev.append("  "); oneline(prev, r, 120); prev.push('\n'); lines++; } total++; };
     if tv::active {
         tv::finish_tool(!is_error);
         tlane::tool_end(name, output, is_error, ::clock());

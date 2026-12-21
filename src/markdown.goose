@@ -12,6 +12,12 @@ let DIM_ON = "\x1b[2m"; let DIM_OFF = "\x1b[22m";
 let BAR = "\x1b[38;5;242m";
 let CODE_BG = "\x1b[48;5;235m";
 
+// How code blocks are drawn (set by the chat layout, see src/look.goose): a box as wide as the text (0),
+// a box as wide as the code (1), plain indented code under a dim language name (2), or a bar on the left (3).
+var code_mode: i64 = 0;
+// Underline headings with a thin rule.
+var head_rule: bool = false;
+
 // ---------- columns ----------
 
 // Length of the ANSI escape starting at s[i] (s[i] == ESC), or 0.
@@ -329,19 +335,26 @@ fn render(text: const u8[:], width: i64, out: u8[>..]&) {
     var hst = hl::State { .. };
     var blank = true;          // previous output line was blank (collapse runs)
     var i = 0;
+    var CW = W;                // width of the open code box
 
     fn code_top(l: const u8[:]) {
+        if code_mode == 3 { return; }
+        if code_mode == 2 {
+            if l.len > 0 { out.append("  "); out.append(DIM_ON); out.append(l); out.append(RESET); out.push('\n'); }
+            return;
+        }
         var t: u8[>..] = [];
         t.append(BAR); t.append("╭─");
         var used = 2;
         if l.len > 0 { t.append(" "); t.append(RESET); t.append(DIM_ON); t.append(l); t.append(RESET); t.append(BAR); t.append(" "); used += 2 + vis_width(l); }
-        while used < W { t.append("─"); used++; }
+        while used < CW { t.append("─"); used++; }
         t.append(RESET);
-        truncate(t, W, out); out.push('\n');
+        truncate(t, CW, out); out.push('\n');
     }
     fn code_bottom() {
+        if code_mode >= 2 { return; }
         out.append(BAR); out.append("╰");
-        for k in W - 1 { out.append("─"); }
+        for k in CW - 1 { out.append("─"); }
         out.append(RESET); out.push('\n');
     }
 
@@ -354,11 +367,13 @@ fn render(text: const u8[:], width: i64, out: u8[>..]&) {
             while n < t.len && t[n] == fence_ch { n++; }
             if n >= fence_n && n == t.len && indent_of(raw) < 4 { code_bottom(); in_code = false; blank = false; i++; continue; }
             var h: u8[>..] = [];
-            h.append(CODE_BG);
+            if code_mode < 2 { h.append(CODE_BG); }
             hl::line(raw, lang, hst, h);
             var p: u8[>..] = [];
-            p.append(BAR); p.append("│"); p.append(RESET); p.append(CODE_BG); p.append(" ");
-            wrap(h, W, p, p, true, true, out);
+            if code_mode == 2 { p.append("  "); }
+            else if code_mode == 3 { p.append(BAR); p.append("│ "); p.append(RESET); }
+            else { p.append(BAR); p.append("│"); p.append(RESET); p.append(CODE_BG); p.append(" "); }
+            wrap(h, CW, p, p, true, code_mode < 2, out);
             i++; continue;
         }
         if t.len >= 3 && (starts_with(t, "```") || starts_with(t, "~~~")) && indent_of(raw) < 4 {
@@ -371,6 +386,21 @@ fn render(text: const u8[:], width: i64, out: u8[>..]&) {
             lang.clear(); lang.append(info[..le]);
             hst = hl::State { .. };
             in_code = true;
+            CW = W;
+            if code_mode == 1 {   // as wide as the longest code line, or the language name
+                var widest = vis_width(lang) + 4;
+                var k = i + 1;
+                while k < lines.len {
+                    let kt = trim(lines[k]);
+                    var n = 0;
+                    while n < kt.len && kt[n] == fence_ch { n++; }
+                    if n >= fence_n && n == kt.len && indent_of(lines[k]) < 4 { break; }
+                    var x: u8[>..] = []; expand_tabs(lines[k], x);
+                    widest = max(widest, vis_width(x));
+                    k++;
+                }
+                CW = clamp(widest + 3, 8, W);
+            }
             code_top(lang);
             blank = false; i++; continue;
         }
@@ -389,6 +419,11 @@ fn render(text: const u8[:], width: i64, out: u8[>..]&) {
             s.append(st);
             inline(b, st, s);
             wrap(s, W, "", "", false, false, out);
+            if head_rule {
+                out.append(BAR);
+                for k in min(vis_width(s), W) { out.append("─"); }
+                out.append(RESET); out.push('\n');
+            }
             i++; continue;
         }
         if is_hr(t) {

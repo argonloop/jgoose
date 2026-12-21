@@ -14,6 +14,7 @@ import src.commands;
 import src.tui_view;
 import src.tui_lanes;
 import src.theme;
+import src.look;
 import src.tui_attach;
 import src.pricing;
 import src.hooks;
@@ -63,6 +64,8 @@ fn banner(cfg: const jc::Config&) {
     t.append(str(d, " · ", r, "@ to attach files, ! to run shell, # to save a memory", "\n"));
     t.append(str(d, " · ", r, "Shift+Tab cycles normal / accept edits / plan mode", "\n"));
     t.append(str(d, " · ", r, "Ctrl+R searches history, /resume picks a past session"));
+    tv::bn_cwd.clear(); tv::bn_cwd.append(cwd);
+    tv::bn_session.clear(); tv::bn_session.append(cfg.session_id);
     tv::add_raw(tv::K_BANNER, t);
 }
 
@@ -183,6 +186,17 @@ fn theme_picker(cfg: jc::Config&) {
     if c >= 0 { commands::save_theme(cfg); }
 }
 
+// /ui with no argument: pick the chat layout. The chat above the list redraws in the highlighted one; Esc keeps the old one.
+fn ui_picker(cfg: jc::Config&) {
+    let u0 = look::cur;
+    var rows: u8[>..] = []; look::rows(rows);
+    tv::pk_preview = 3;
+    let u = tv::pick("Chat layout", rows, '\n', false, true);
+    tv::pk_preview = 0;
+    look::cur = if u >= 0 { u } else { u0 };
+    if u >= 0 { commands::save_theme(cfg); } else { tv::draw(); }
+}
+
 // /resume with no argument: interactive session picker.
 fn resume_picker(cfg: jc::Config&, history: jc::Msg[>..]&) {
     var l: u8[>..] = []; session::list(cfg, l);
@@ -269,6 +283,7 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
             var text: u8[>..] = []; tv::expand_pastes(shown, text);
             if text[0] == '/' {
                 if trim(text) == "/resume" { tv::add(tv::K_USER, shown); resume_picker(cfg, history); continue; }
+                if trim(text) == "/ui" { tv::add(tv::K_USER, shown); ui_picker(cfg); continue; }
                 if trim(text) == "/themes" || trim(text) == "/theme" { tv::add(tv::K_USER, shown); theme_picker(cfg); continue; }
                 if trim(text) == "/model" { tv::add(tv::K_USER, shown); model_picker(cfg); update_status(cfg, history, usage); continue; }
                 var p: u8[>..] = [];

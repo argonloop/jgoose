@@ -112,7 +112,6 @@ fn exec(cfg: const jc::Config&, input: const u8[:], out: u8[>..]&) -> bool {
         if ui::poll_cancel() {
             kill_all(kids);
             ui::lanes_set("");
-            sys::tool_cancelled = true;
             out.append("cancelled by user; all subagents killed");
             return false;
         }

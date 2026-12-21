@@ -131,7 +131,7 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
                     sys::proc_close(r.h); r.state = 2; left--; r.secs = ::time() - r.t0;
                     r.ok = true; var wary = false;
                     for j in 1..np + 1 {
-                        var res = brtry::Result { ok: false, is_error: false, cost: 0.0, text: [] };
+                        var res = brtry::Result { .. };
                         brtry::read_result(str(d, "/", n, ".", j, ".json"), res);
                         r.cost += res.cost; wary = wary || res.untrusted || !res.ok;
                         if !res.ok || res.is_error { r.ok = false; }
@@ -186,6 +186,5 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
 fn undo_dir(d: const u8[:]) {
     var names: u8[>..] = []; ::list_dir(d, names);
     each_split(names, '\n') { if it.len > 0 && !::is_dir(str(d, "/", it)) { ::delete_file(str(d, "/", it)); } };
-    var q: u8[>..] = []; mcprpc::shell_quote(q, d); var o: u8[>..] = [];
-    sys::run(str("rmdir ", q), "", 5000, o);
+    ::delete_dir(d);   // stays while the worktree of a kept run is still in it
 }

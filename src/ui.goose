@@ -126,12 +126,17 @@ fn stream_thinking(s: const u8[:]) {
     esc(ITAL); ::write_stdout(s); esc(RESET); ::flush_stdout(); }
 
 // Paths inside the project folder shown from it: "out.txt" for "<cwd>/out.txt". Chat window only.
+fn path_char(c: u8) -> bool {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        || c == '/' || c == '.' || c == '_' || c == '-' || c == '~';
+}
 fn rel(s: const u8[:], out: u8[>..]&) {
     guard tv::active && tv::files_root.len > 1 else { out.append(s); return; }
     let root = str(tv::files_root, "/");
     var i = 0;
     while i < s.len {
-        if i + root.len <= s.len && s[i..i + root.len] == root[..] { i += root.len; continue; }
+        let at_start = i == 0 || !path_char(s[i - 1]);   // only the folder at the start of a path, never inside one
+        if at_start && i + root.len <= s.len && s[i..i + root.len] == root[..] { i += root.len; continue; }
         out.push(s[i]); i++;
     }
 }

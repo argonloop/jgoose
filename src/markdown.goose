@@ -340,7 +340,7 @@ fn render(text: const u8[:], width: i64, out: u8[>..]&) {
     fn code_top(l: const u8[:]) {
         if code_mode == 3 { return; }
         if code_mode == 2 {
-            if l.len > 0 { out.append("  "); out.append(DIM_ON); out.append(l); out.append(RESET); out.push('\n'); }
+            if l.len > 0 { out.append("  "); out.append(DIM_ON); truncate(l, max(CW - 2, 1), out); out.append(RESET); out.push('\n'); }
             return;
         }
         var t: u8[>..] = [];

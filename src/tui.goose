@@ -72,6 +72,7 @@ fn banner(cfg: const jc::Config&) {
 // Re-renders the transcript from history (resume, /clear, /rewind).
 fn render_history(history: const jc::Msg[:]) {
     tv::clear_transcript();
+    tv::replaying = true;   // tools are not run again, so their rows get no duration
     for m in history {
         for b in m.blocks {
             if b.kind == jc::TEXT && m.role == jc::USER {
@@ -85,6 +86,7 @@ fn render_history(history: const jc::Msg[:]) {
             else if b.kind == jc::TOOL_RESULT { ui::tool_end(b.name, b.text, b.is_error); }
         }
     }
+    tv::replaying = false;
 }
 
 // ---------- input history (persisted to <home>/history, entries 0-terminated) ----------

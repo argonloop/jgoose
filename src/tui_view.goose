@@ -145,9 +145,10 @@ fn set_cmds(s: const u8[:]) { cmds.clear(); cmds.append(s); }
 // ---------- transcript ----------
 
 fn clean_push(c: u8) { if c != 1 { tr.push(c); } }
-var run_t0: f64[>..];   // start times of the tool rows still running, oldest first
+var replaying: bool = false;   // the transcript is being rebuilt from a saved session (resume, rewind)
+var run_t0:    f64[>..]; // start times of the tool rows still running, oldest first
 fn add(kind: u8, text: const u8[:]) {
-    if kind == K_RUN { run_t0.push(::clock()); }
+    if kind == K_RUN && !replaying { run_t0.push(::clock()); }
     tr.push(1); tr.push(kind); last_kind = kind;
     for c in text { clean_push(c); }
 }
@@ -175,7 +176,7 @@ fn finish_tool(ok: bool) {
     while i + 1 < tr.len {
         if tr[i] == 1 && tr[i + 1] == K_RUN {
             tr[i + 1] = if ok { K_OK } else { K_FAIL };
-            if run_t0.len > 0 {
+            if run_t0.len > 0 && !replaying {
                 let d = ::clock() - run_t0[0];
                 var rest: f64[>..] = [];
                 for k in 1..run_t0.len { rest.push(run_t0[k]); }
@@ -438,6 +439,7 @@ fn render_styled(kind: u8, text: const u8[:], width: i64, live: bool, prev: u8, 
         let mc = if kind == K_OK { "\x1b[32m" } else if kind == K_FAIL { "\x1b[31m" } else { "\x1b[33m" };
         var left:  u8[>..] = [];
         var right: u8[>..] = [];
+        var tail:  u8[>..] = [];   // a duration that follows the summary (compact, focus): kept when the summary is cut
         if dur.len > 0 { right.append("\x1b[2m"); right.append(dur); right.append(RESET); }
         if st == look::AIRY {
             left.append(lead); left.append(mc); left.append(if kind == K_RUN { "○" } else { "●" }); left.append(RESET); left.append(" ");
@@ -445,7 +447,7 @@ fn render_styled(kind: u8, text: const u8[:], width: i64, live: bool, prev: u8, 
         } else if st == look::COMPACT {
             left.append(lead); left.append(mc); left.append(if kind == K_OK { "✓" } else if kind == K_FAIL { "✗" } else { "○" }); left.append(RESET);
             left.append(" "); left.append(name); left.append(" \x1b[2m"); left.append(summ); left.append(RESET);
-            if dur.len > 0 { left.append(str("\x1b[2m · ", dur, RESET)); right.clear(); }
+            if dur.len > 0 { tail.append(str("\x1b[2m · ", dur, RESET)); right.clear(); }
         } else if st == look::CARDS {
             let bc = if kind == K_OK { "\x1b[2m" } else { mc };
             left.append(lead); left.append(bc); left.append(if next == K_PREV { "╭─" } else { "──" }); left.append(RESET);
@@ -459,10 +461,10 @@ fn render_styled(kind: u8, text: const u8[:], width: i64, live: bool, prev: u8, 
         } else {
             left.append(lead); left.append(if kind == K_FAIL { "\x1b[31m" } else { "\x1b[2m" }); left.append(name); left.append(" ");
             left.append(summ); left.append(RESET);
-            if dur.len > 0 { left.append(str("\x1b[2m  ", dur, RESET)); right.clear(); }
+            if dur.len > 0 { tail.append(str("\x1b[2m  ", dur, RESET)); right.clear(); }
         }
-        let room = tw - 1 - (if right.len > 0 { vcols(right) + 2 } else { 0 });
-        var lt: u8[>..] = []; trunc(lt, left, room);
+        let room = tw - 1 - (if right.len > 0 { vcols(right) + 2 } else { 0 }) - vcols(tail);
+        var lt: u8[>..] = []; trunc(lt, left, room); lt.append(RESET); lt.append(tail);
         if right.len > 0 { spaces(lt, room - vcols(lt) + 2); lt.append(right); }
         emit("", "", lt);
         return;
@@ -600,7 +602,12 @@ fn layout(width: i64) {
         if body.len > 0 || kind == K_USER {
             var g = gap(prev, kind);
             while g > 0 { pbg.clear(); emit("", "", ""); g--; }
-            let next: u8 = if j + 1 < tr.len { tr[j + 1] } else { 0 };
+            var next: u8 = if j + 1 < tr.len { tr[j + 1] } else { 0 };
+            if next == K_PREV {   // output of only blanks is not drawn, so it does not count
+                var k = j + 2; var vis = false;
+                while k < tr.len && tr[k] != 1 { let c = tr[k]; if c != ' ' && c != '\n' && c != '\t' && c != '\r' { vis = true; } k++; }
+                if !vis { next = 0; }
+            }
             render_seg(kind, body, width, busy && j >= tr.len, prev, next);
             prev = kind;
         }

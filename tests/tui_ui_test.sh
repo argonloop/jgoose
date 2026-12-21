@@ -6,6 +6,7 @@
 set -u
 root=$(pwd)
 bin="${JGOOSE_BIN:-$root/jgoose}"
+case "$bin" in /*) ;; *) bin="$root/$bin" ;; esac   # the windows start in other folders
 [ -x "$bin" ] || { echo "FAIL jgoose binary missing (goose build jgoose.goose)"; exit 1; }
 command -v tmux >/dev/null || { echo "ok   skip: tmux unavailable"; exit 0; }
 work=$(mktemp -d)
@@ -31,7 +32,8 @@ say() { tmux -L "$sock" send-keys -t "$1" -l "$2"; sleep 0.3; tmux -L "$sock" se
 key() { tmux -L "$sock" send-keys -t "$1" "$2"; sleep 0.4; }
 # results go to a file per section, so the sections can run at once
 check() { if [ "$1" = 0 ]; then echo "ok   $2"; else echo "FAIL $2"; echo "$3" | sed 's/^/     /'; fi; }
-widest() { cap "$1" | LC_ALL=C tr -d '\200-\277' | LC_ALL=C awk '{ if (length($0) > m) m = length($0) } END { print m + 0 }'; }
+widest() { tmux -L "$sock" capture-pane -J -p -t "$1" |   # -J: a line tmux wrapped counts at its full width
+    LC_ALL=C tr -d '\200-\277' | LC_ALL=C awk '{ if (length($0) > m) m = length($0) } END { print m + 0 }'; }
 md() { # paste a message that the fake model echoes back as markdown
     printf 'Here it is:\n\n## Markdown basics\n\nSome text.\n\n- **bold** words\n\n```sh\necho hello\n```' > "$work/md.$1"
     tmux -L "$sock" load-buffer -b "m$1" "$work/md.$1"; tmux -L "$sock" paste-buffer -p -b "m$1" -t "$1"; sleep 0.5
@@ -86,7 +88,7 @@ picker() {
     open_win k k "$work/k/proj" --yes
     say k 'WRITE a small file'; wait_for k 'done writing' 8
     say k '/ui'; wait_for k 'compact  ' 5; check $? "/ui lists the layouts" "$(cap k)"
-    key k Down; cap k | grep -qF '┃ WRITE a small file'; check $? "the chat previews the highlighted layout" "$(cap k)"
+    key k Down; wait_for k '┃ WRITE a small file' 5; check $? "the chat previews the highlighted layout" "$(cap k)"
     key k Escape; sleep 0.3; ! cap k | grep -qF '┃' && ! grep -qs '"ui"' "$work/home-k/config.json"
     check $? "Esc keeps the old layout" "$(cap k)"
     say k '/ui'; wait_for k 'compact  ' 5; key k Down; key k Down; key k Enter

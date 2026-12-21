@@ -9,6 +9,8 @@ import src.tui_view;
 import src.tui_files;
 import src.tui_attach;
 import src.tui;
+import src.ui;
+import src.look;
 
 var fails = 0;
 fn check(ok: bool, what: const u8[:]) { if !ok { print("FAIL ", what); fails++; } else { print("ok   ", what); } }
@@ -231,6 +233,44 @@ fn main() {
     tui::hist_nav(-1); check(tv::inp[..] == "two", "hist_nav older");
     tui::hist_nav(-1); tui::hist_nav(-1); check(tv::inp[..] == "one", "hist_nav clamps oldest");
     tui::hist_nav(1); tui::hist_nav(1); check(tv::inp[..] == "draft" && tui::hist_idx == -1, "hist_nav back to draft");
+
+    // ---------- /ui layouts ----------
+    {   // replaying a saved session must not time its tools
+        tv::clear_transcript(); tv::replaying = true;
+        tv::add(tv::K_RUN, "bash\x1fls"); tv::finish_tool(true); tv::replaying = false;
+        var n = 0; for c in tv::tr { if c == 0x1f { n++; } }
+        check(n == 1, "a replayed tool row gets no duration");
+    }
+    {   // compact and focus keep the duration when the summary is long
+        var long: u8[>..] = []; long.append("bash\x1f"); for k in 90 { long.push('x'); } long.append("\x1f0.4s");
+        look::cur = look::COMPACT; tv::vl.clear(); tv::vo.clear(); tv::vg.clear();
+        tv::render_seg(tv::K_OK, long, 100, false); check(ends_with(all_lines(), "0.4s\n"), "compact keeps the duration of a long tool row");
+        look::cur = look::FOCUS; tv::vl.clear(); tv::vo.clear(); tv::vg.clear();
+        tv::render_seg(tv::K_OK, long, 100, false); check(ends_with(all_lines(), "0.4s\n"), "focus keeps the duration of a long tool row");
+        look::cur = look::CLASSIC;
+    }
+    {   // a card whose output is only blanks is not left open
+        tv::clear_transcript(); look::cur = look::CARDS;
+        tv::add(tv::K_RUN, "bash\x1fprintf"); tv::finish_tool(true); tv::add(tv::K_PREV, " \n ");
+        tv::lc_dirty = true; tv::layout(100);
+        let s = all_lines();
+        check(find(s, "── bash") >= 0 && find(s, "╭─") < 0, "cards: no open frame for blank output");
+        look::cur = look::CLASSIC; tv::clear_transcript(); tv::lc_dirty = true;
+    }
+    {   // only the project folder at the start of a path is cut
+        tv::active = true; tv::files_root.clear(); tv::files_root.append("/a/b");
+        var r1: u8[>..] = []; ui::rel("/a/b/cache/a/b/out.txt", r1);
+        var r2: u8[>..] = []; ui::rel("cat /a/b/x.txt /a/bc/y", r2);
+        tv::active = false; tv::files_root.clear();
+        check(r1[..] == "cache/a/b/out.txt" && r2[..] == "cat x.txt /a/bc/y", str("project paths: ", r1, " | ", r2));
+    }
+    {   // a long language name above plain code stays inside the width
+        md::code_mode = 2;
+        var src: u8[>..] = []; src.append("```"); for k in 40 { src.push('a'); } src.append("\nx\n```");
+        var o:   u8[>..] = []; md::render(src, 20, o); md::code_mode = 0;
+        var w = 0; each_split(o, '\n') { w = max(w, md::vis_width(it)); };
+        check(w <= 20, str("language name fits the width (", w, ")"));
+    }
 
     var o9: u8[>..] = []; sys::run(str("rm -rf ", T), "/tmp", 10000, o9);
     if fails == 0 { print("ALL PASS"); } else { print(fails, " FAILED"); exit(1); }

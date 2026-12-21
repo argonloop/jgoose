@@ -10,8 +10,11 @@ start_fake_provider() {
     srv=$!
     for ((attempt=0; attempt<50; attempt++)); do
         kill -0 "$srv" 2>/dev/null || break
-        if fake_provider_ready "$log" && IFS= read -r port < "$log.port" &&
-            [[ $port =~ ^[1-9][0-9]{0,4}$ ]] && ((port <= 65535)); then
+        if fake_provider_ready "$log" && IFS= read -r port < "$log.port"; then
+            case "$port" in
+                ''|0*|*[!0-9]*|??????*) echo "Invalid fake provider port" >&2; return 1 ;;
+            esac
+            [ "$port" -le 65535 ] || { echo "Fake provider port out of range" >&2; return 1; }
             # Keep the local client connection direct even with inherited proxy settings.
             local exclusions=${no_proxy:-${NO_PROXY:-}}
             export no_proxy="127.0.0.1,localhost${exclusions:+,$exclusions}"

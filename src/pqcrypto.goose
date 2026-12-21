@@ -12,7 +12,7 @@ extern fn native_sign(priv_key: const u8[:], msg: const u8[:], sig: u8[>..]&) ->
 extern fn native_verify(pub_key: const u8[:], msg: const u8[:], sig: const u8[:]) -> i32 = "jc_pq_verify";
 extern fn native_seal(kem_pub: const u8[:], pt: const u8[:], out: u8[>..]&) -> i32 = "jc_pq_seal";
 extern fn native_open(kem_priv: const u8[:], blob: const u8[:], out: u8[>..]&) -> i32 = "jc_pq_open";
-extern fn native_mkdir_private(path: const u8[:]) -> i32 = "jc_pq_mkdir_private";
+extern fn native_mkdir_private(path: const u8[:], follow: i32) -> i32 = "jc_pq_mkdir_private";   // follow 0: a symlink is refused
 extern fn native_write_private(path: const u8[:], d: const u8[:]) -> i32 = "jc_pq_write_private";
 extern fn native_file_mode(path: const u8[:]) -> i32 = "jc_pq_file_mode";
 
@@ -54,7 +54,7 @@ fn init_keys(cfg: const jc::Config&, force: bool, msg: u8[>..]&) -> bool {
     guard force || !have_keys(cfg) else { msg.append("keys already exist (use /keys init --force to replace; old sealed sessions become unreadable)"); return false; }
     var d: u8[>..] = []; keys_dir(cfg, d);
     ::make_dir(cfg.home);
-    guard native_mkdir_private(d) == 0 else { msg.append(str("cannot create ", d)); return false; }
+    guard native_mkdir_private(d, 0) == 0 else { msg.append(str("cannot create ", d)); return false; }
     var kp: u8[>..] = []; var ks: u8[>..] = []; var dp: u8[>..] = []; var ds: u8[>..] = [];
     guard native_keygen(KEM_ALG, kp, ks) == 0 && native_keygen(DSA_ALG, dp, ds) == 0 else { msg.append("key generation failed"); return false; }
     var ok = true;

@@ -17,7 +17,7 @@ int pq_verify(const uint8_t *pub, size_t publen, const uint8_t *m, size_t n, con
 int pq_hkdf(const uint8_t *ikm, size_t ikmlen, const uint8_t *salt, size_t saltlen, const uint8_t *info, size_t infolen, uint8_t *out, size_t outlen);
 int pq_aead_seal(const uint8_t key[32], const uint8_t iv[12], const uint8_t *aad, size_t aadlen, const uint8_t *pt, size_t ptlen, uint8_t *out);
 int pq_aead_open(const uint8_t key[32], const uint8_t iv[12], const uint8_t *aad, size_t aadlen, const uint8_t *in, size_t inlen, uint8_t *out);
-int pq_mkdir_private(const char *path);
+int pq_mkdir_private(const char *path, int follow);
 int pq_write_private(const char *path, const uint8_t *d, size_t n);
 int pq_file_mode(const char *path);
 
@@ -44,7 +44,7 @@ static int32_t jc_pq_sign(sl_u8 priv, sl_u8 msg, gs_rref sig) {
 static int32_t jc_pq_verify(sl_u8 pub, sl_u8 msg, sl_u8 sig) {
     return pq_verify((const uint8_t *)pub.data, pub.len, (const uint8_t *)msg.data, msg.len, (const uint8_t *)sig.data, sig.len);
 }
-static int32_t jc_pq_mkdir_private(sl_u8 path) { char *p = jc_pq_cstr(path); int r = pq_mkdir_private(p); free(p); return r; }
+static int32_t jc_pq_mkdir_private(sl_u8 path, int32_t follow) { char *p = jc_pq_cstr(path); int r = pq_mkdir_private(p, follow); free(p); return r; }
 static int32_t jc_pq_write_private(sl_u8 path, sl_u8 d) { char *p = jc_pq_cstr(path); int r = pq_write_private(p, (const uint8_t *)d.data, d.len); free(p); return r; }
 static int32_t jc_pq_file_mode(sl_u8 path) { char *p = jc_pq_cstr(path); int r = pq_file_mode(p); free(p); return r; }
 

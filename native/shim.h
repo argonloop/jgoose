@@ -776,14 +776,15 @@ static int64_t jc_read_prefix(sl_u8 path, int64_t max, gs_rref out) {
    write on macOS): a crash of this program leaves the old file intact and never a half-written
    one, only a power cut can lose the last write. For state rewritten on every step (session
    history, session meta), where paying a disk flush for each write is not worth it. Returns 1
-   on success, 0 on failure (temp removed). File permissions of an existing file are kept. */
+   on success, 0 on failure (temp removed). The file is private to you (0600): it is created that
+   way, so it is never readable by others, even while being written. */
 static int32_t jc_write_swap(sl_u8 path, sl_u8 data) {
     static unsigned seq = 0;
     char *p = jc_cstr(path);
     char t[PATH_MAX + 48];
     int n = snprintf(t, sizeof t, "%s.%lx-%x.tmp", p, (unsigned long)getpid(), seq++);
     int ok = n > 0 && n < (int)sizeof t;
-    int fd = ok ? open(t, O_WRONLY | O_CREAT | O_EXCL, 0666) : -1;
+    int fd = ok ? open(t, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600) : -1;
     if (fd < 0) { free(p); return 0; }
     const char *d = (const char *)data.data;
     int64_t left = data.len;
@@ -792,8 +793,7 @@ static int32_t jc_write_swap(sl_u8 path, sl_u8 data) {
         if (w < 0 && errno == EINTR) continue;
         if (w <= 0) ok = 0; else { d += w; left -= w; }
     }
-    struct stat st;
-    if (ok && stat(p, &st) == 0) ok = fchmod(fd, st.st_mode & 0777) == 0;
+    if (ok) ok = fchmod(fd, 0600) == 0;   /* a umask cannot loosen it, and an older open file is replaced by a private one */
     if (close(fd) != 0) ok = 0;
     if (ok) ok = rename(t, p) == 0;
     if (!ok) unlink(t);

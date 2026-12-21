@@ -22,6 +22,7 @@ import src.sandbox;
 import src.inj;
 import src.replay;
 import src.tools_path;
+import src.pqcrypto;
 
 let WORSE:   i32 = 1;
 let BETTER:  i32 = 2;
@@ -249,11 +250,57 @@ fn stop_run(h: i32) {
     sys::proc_kill(h);
 }
 
+// What a run reports (its answer, its cost, whether it read untrusted content) is kept in the jgoose home: the one place
+// neither an agent's tools nor its sandboxed commands may write. Next to its working copy a run could replace its own
+// report. <home>/bench/runs/NAME holds the reports, and NAME.owner beside it names the bench that made them (its pid)
+// and the temporary folder with its working copies. A bench that is killed cannot tidy up, so the next one does.
+
+// Removes what benches that are gone left behind. A folder without an owner file was kept on purpose and stays.
+fn reap(runs: const u8[:]) {
+    var names: u8[>..] = [];
+    guard ::list_dir(runs, names) else { return; }
+    each_split(names, '\n') {
+        guard ends_with(it, ".owner") && good_name(it[..it.len - 6]);
+        let of = str(runs, "/", it);
+        var t: u8[>..] = [];
+        guard ::read_file(of, t);
+        var pid: i64 = 0; var base: u8[>..] = []; var k = 0;
+        each_split(t, '\n') {
+            if k == 0 { let n, ok = parse_int(it); if ok { pid = n; } } else if k == 1 { base.append(it); }
+            k++;
+        };
+        guard pid > 1;
+        // exactly 1 is the shell saying no such process. Anything else (it runs, or nobody could ask) leaves it alone.
+        var sc: u8[>..] = [];
+        guard sys::run(str("kill -0 ", pid), "", 10000, sc) == 1;
+        // only a folder bench made itself: mktemp's jgoose-bench.XXXXXX
+        var cut = 0; for j in 0..base.len { if base[j] == '/' { cut = j + 1; } }
+        if starts_with(base[cut..], "jgoose-bench.") && ::is_dir(base) { sys::run(str("rm -rf ", q(base)), "", 120000, sc); }
+        sys::run(str("rm -rf ", q(str(runs, "/", it[..it.len - 6]))), "", 120000, sc);
+        ::delete_file(of);
+    };
+}
+
+// Makes <home>/bench/runs/name, private to you. base is the bench's temporary folder, "" when it has none. kept: the
+// folders are to stay whatever happens, so no owner is written.
+fn reports(home: const u8[:], name: const u8[:], base: const u8[:], kept: bool) -> bool {
+    let runs = str(home, "/bench/runs");
+    ::make_dir(str(home, "/bench")); ::make_dir(runs);
+    reap(runs);
+    let rdir = str(runs, "/", name); let of = str(rdir, ".owner");
+    guard !::is_dir(rdir) && !::file_exists(of) else { return false; }
+    // the owner first: a bench killed right here leaves an owner the next one clears, never a folder nobody owns
+    guard kept || ::write_file_atomic(of, str(sys::getpid(), "\n", base, "\n")) else { return false; }
+    guard pq::native_mkdir_private(rdir, 0) == 0 else { ::delete_file(of); return false; }
+    return true;
+}
+
 // Removes what a bench leaves while it runs, or says where it is kept.
 fn tidy(o: const Opts&, base: const u8[:], rdir: const u8[:], report: u8[>..]&) {
     if o.keep { report.append(str("working folders kept in ", base, "\nwhat the runs reported kept in ", rdir, "\n")); return; }
     var sc: u8[>..] = [];
     sys::run(str("rm -rf ", q(base), " ", q(rdir)), "", 120000, sc);
+    ::delete_file(str(rdir, ".owner"));
 }
 
 // Runs every task o.repeat times. results gets the path of the JSON lines. False when nothing could run.
@@ -285,12 +332,8 @@ fn run_all(cfg: const jc::Config&, o: const Opts&, report: u8[>..]&, results: u8
         report.append(str("cannot create a temporary folder: ", trim(mk), "\n")); return false;
     }
     let base = trim(mk);
-    // What a run reports (its answer, its cost, whether it read untrusted content) is kept in the jgoose home: the one
-    // place neither the agent's tools nor its sandboxed commands may write. Next to the working copy, in the temporary
-    // folder, a run could replace its own report.
     let rdir = str(cfg.home, "/bench/runs/", tag);
-    ::make_dir(str(cfg.home, "/bench")); ::make_dir(str(cfg.home, "/bench/runs"));
-    guard ::make_dir(rdir) else {
+    guard reports(cfg.home, tag, base, o.keep) else {
         var gone: u8[>..] = []; sys::run(str("rm -rf ", q(base)), "", 120000, gone);
         report.append(str("cannot create ", rdir, "\n")); return false;
     }
@@ -647,6 +690,7 @@ fn improve(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> i32 {
     let d = str(top, "/", IMPROVE_DIR);
     // the paths bench is handed below: checked now, before a worktree exists or anything is spent
     var tag: u8[>..] = []; session::new_id(tag);
+    var pd:  u8[>..] = [];  // where the proposing session's report is kept, once that folder exists
     var oa = o; var ob = o;
     guard put(oa.build, str(d, "/base/", binary)) && put(ob.build, str(d, "/try/", binary)) &&
           put(oa.out, str(cfg.home, "/bench/results/improve-", tag, "-before.jsonl")) && put(ob.out, str(cfg.home, "/bench/results/improve-", tag, "-after.jsonl")) else {
@@ -657,14 +701,18 @@ fn improve(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> i32 {
     ::make_dir(d);
     var sc:   u8[>..] = [];
     var head: u8[>..] = [];
-    guard brtry::git(top, "rev-parse --verify HEAD", head) == 0 else { out.append("this repository has no commit yet\n"); undo(top, d); return 1; }
+    guard brtry::git(top, "rev-parse --verify HEAD", head) == 0 else { out.append("this repository has no commit yet\n"); undo(top, d, pd); return 1; }
     let base_c = trim(head);
     let wb = str(d, "/base"); let wt = str(d, "/try");
     guard brtry::git(top, str("worktree add -q --detach ", IMPROVE_DIR, "/base ", base_c), sc) == 0 &&
           brtry::git(top, str("worktree add -q --detach ", IMPROVE_DIR, "/try ", base_c), sc) == 0 else {
-        out.append(str("git worktree failed: ", trim(sc), "\n")); undo(top, d); return 1;
+        out.append(str("git worktree failed: ", trim(sc), "\n")); undo(top, d, pd); return 1;
     }
-    // 1. ask for one change
+    // 1. ask for one change. What its session reports goes to the jgoose home like a run's report: beside the worktree
+    // a command of the session could replace the file that says what the session read.
+    let pn = str("improve-", tag);
+    guard reports(cfg.home, pn, "", false) else { out.append(str("cannot create ", cfg.home, "/bench/runs/", pn, "\n")); undo(top, d, pd); return 1; }
+    pd.append(str(cfg.home, "/bench/runs/", pn));
     let pf = str(d, "/prompt.txt");
     ::write_file(pf, str(IMPROVE_PROMPT, if goal.len > 0 { goal[..] } else { "Pick the change yourself." }));
     var exe: u8[>..] = []; sys::self_exe(exe);
@@ -675,26 +723,26 @@ fn improve(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> i32 {
     if o.model.len > 0 { c.append(" --model "); c.append(q(o.model)); }
     var share = budget * 0.2; if share < 0.0001 { share = 0.0001; }
     var bs: u8[>..] = []; format_flt(bs, share, 4); c.append(" --budget "); c.append(bs);
-    c.append(" < "); c.append(q(pf)); c.append(" > "); c.append(q(str(d, "/change.json"))); c.append(" 2> "); c.append(q(str(d, "/change.log")));
+    c.append(" < "); c.append(q(pf)); c.append(" > "); c.append(q(str(pd, "/change.json"))); c.append(" 2> "); c.append(q(str(pd, "/change.log")));
     ::write_stderr("improve: asking for one change\n");
     sc.clear(); sys::run(c, wt, 1800000, sc);
     // Ctrl+C: nothing is built or benched after it, whatever was changed so far
-    if sys::run_cancelled() != 0 { out.append("stopped\n"); undo(top, d); return 1; }
+    if sys::run_cancelled() != 0 { out.append("stopped\n"); undo(top, d, pd); return 1; }
     var ch = brtry::Result { ok: false, is_error: false, cost: 0.0, text: [] };
-    brtry::read_result(str(d, "/change.json"), ch);
+    brtry::read_result(str(pd, "/change.json"), ch);
     // The next steps build the change and run what was built, outside the sandbox. A session that read untrusted content
     // (unknown when it left no result) may have been told what to write, so its change is not built at all.
     if !inj::off && (!ch.ok || ch.untrusted) {
         out.append(str("the session that proposed the change ", if ch.ok { "read untrusted content" } else { "left no result" }, ", so the change was not built or run; dropped\n"));
-        undo(top, d); return 1;
+        undo(top, d, pd); return 1;
     }
     sc.clear(); brtry::git(wt, "add -A", sc);
     var files: u8[>..] = [];
     brtry::git(wt, str("diff --cached --name-only --no-renames -z ", base_c), files);
-    if trim(files).len == 0 { out.append("the agent proposed no change\n"); undo(top, d); return 1; }
+    if trim(files).len == 0 { out.append("the agent proposed no change\n"); undo(top, d, pd); return 1; }
     var bad: u8[>..] = [];
     each_split(files, 0) { if starts_with(it, "tests/") || starts_with(it, "bench/") || starts_with(it, ".github/") { if bad.len > 0 { bad.append(", "); } bad.append(it); } };
-    if bad.len > 0 { out.append(str("the proposed change changes the benchmark or its tests (", bad, "), so it cannot be measured fairly; dropped\n")); undo(top, d); return 1; }
+    if bad.len > 0 { out.append(str("the proposed change changes the benchmark or its tests (", bad, "), so it cannot be measured fairly; dropped\n")); undo(top, d, pd); return 1; }
     out.append(str("proposed change:\n")); each_split(files, 0) { if it.len > 0 { out.append(str("  ", it, "\n")); } };
     // 2. build both
     for k in 0..2 {
@@ -702,10 +750,10 @@ fn improve(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> i32 {
         ::write_stderr(str("improve: building ", w, "\n"));
         sc.clear();
         let built = sys::run(build_cmd, w, 1200000, sc);
-        if sys::run_cancelled() != 0 { out.append("stopped\n"); undo(top, d); return 1; }
+        if sys::run_cancelled() != 0 { out.append("stopped\n"); undo(top, d, pd); return 1; }
         if built != 0 || !::file_exists(str(w, "/", binary)) {
             out.append(str("build failed in ", w, ":\n")); var t: u8[>..] = []; ui::oneline(t, trim(sc), 400); out.append(str(t, "\n"));
-            undo(top, d); return 1;
+            undo(top, d, pd); return 1;
         }
     }
     // 3. bench both, with the rest of the budget split evenly
@@ -713,7 +761,7 @@ fn improve(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> i32 {
     oa.label.append("before"); oa.budget = budget * 0.4;
     ob.label.append("after"); ob.budget = budget * 0.4;
     ::make_dir(str(cfg.home, "/bench")); ::make_dir(str(cfg.home, "/bench/results"));
-    guard run_all(cfg, oa, rep, ra) && run_all(cfg, ob, rep, rb) else { out.append(rep); undo(top, d); return 1; }
+    guard run_all(cfg, oa, rep, ra) && run_all(cfg, ob, rep, rb) else { out.append(rep); undo(top, d, pd); return 1; }
     // 4. compare, keep only a better change
     let v = compare(ra, rb, out);
     var kept = false;
@@ -730,15 +778,17 @@ fn improve(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> i32 {
         out.append("\nthe change was dropped\n");
     }
     out.append(str("cost of the proposal: ")); money(out, ch.cost); out.append(str("; results: ", ra, " and ", rb, "\n"));
-    undo(top, d);
+    undo(top, d, pd);
     return if kept { 0 } else { 1 };
 }
 
-fn undo(top: const u8[:], d: const u8[:]) {
+// pd: the folder with the proposing session's report, "" before it exists
+fn undo(top: const u8[:], d: const u8[:], pd: const u8[:]) {
     var sc: u8[>..] = [];
     brtry::git(top, str("worktree remove --force ", IMPROVE_DIR, "/base"), sc);
     brtry::git(top, str("worktree remove --force ", IMPROVE_DIR, "/try"), sc);
     sys::run(str("rm -rf ", q(d)), "", 60000, sc);
+    if pd.len > 0 { sys::run(str("rm -rf ", q(pd)), "", 60000, sc); ::delete_file(str(pd, ".owner")); }
     brtry::git(top, "worktree prune", sc);
 }
 

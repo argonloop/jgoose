@@ -157,16 +157,33 @@ limits_section() {
     # bench killed outright while it waits on its runs, which is also what the terminal's Ctrl+C does to it then:
     # a run ends when bench does, so no agent goes on spending
     : > "$work/pids"; : > "$work/cwds"
-    task "$work/ktasks" k-long "$long" 'true'
+    task "$work/ktasks" k-long "$long" 'true'; task "$work/qtasks" quick 'say hi' 'true'
     JGOOSE_HOME="$H" "$bin" bench run --tasks "$work/ktasks" --build "$work/pid.sh" --repeat 2 --out "$work/kill.jsonl" > "$work/kill.out" 2>&1 &
     bp=$!
     for _ in $(seq 300); do [ "$(grep -c . "$work/pids" 2>/dev/null)" = 4 ] && break; sleep 0.1; done
-    before=$(alive); { kill -KILL "$bp"; wait "$bp"; } 2>/dev/null
+    # What its runs report is in a folder of the jgoose home that is private to you. Another bench in that home leaves
+    # the folders of one that is still running alone.
+    local rd kr kw left
+    rd=$(ls -d "$H"/bench/runs/*/ 2>/dev/null)
+    out=$(JGOOSE_HOME="$H" "$bin" bench run --tasks "$work/qtasks" --repeat 1 --out "$work/q1.jsonl" 2>&1)
+    before=$(alive)
+    [ "$before" = 4 ] && [ "$(copies)" = 2 ] && [ -e "${rd}1.json" ] && [ "$(stat -c %a "$rd" 2>/dev/null || stat -f %Lp "$rd")" = 700 ]
+    check $? "a bench leaves the folders of a running one alone, and the reports are private" "alive=$before copies=$(copies) $(ls -la "$H/bench/runs" $rd 2>&1) $out"
+    { kill -KILL "$bp"; wait "$bp"; } 2>/dev/null
     for _ in $(seq 100); do [ "$(alive)" = 0 ] && break; sleep 0.1; done
     [ "$before" = 4 ] && [ "$(alive)" = 0 ]
     check $? "the runs end when bench is killed" "before=$before alive=$(alive) $(cat "$work/kill.out")"
-    # what a killed bench could not remove: its working copies, and anything that outlived it
     while read -r p; do kill -9 "$p" 2>/dev/null; done < "$work/pids"
+    # A killed bench cannot tidy up, so the next one in that home removes its working copies and what its runs
+    # reported. What --keep kept is never removed.
+    left="$(copies) $([ -d "$rd" ] && echo reports)"
+    out=$(JGOOSE_HOME="$H" "$bin" bench run --tasks "$work/qtasks" --repeat 1 --keep --out "$work/keep.jsonl" 2>&1)
+    kr=$(echo "$out" | sed -n 's/^what the runs reported kept in //p'); kw=$(echo "$out" | sed -n 's/^working folders kept in //p')
+    out="$out $(JGOOSE_HOME="$H" "$bin" bench run --tasks "$work/qtasks" --repeat 1 --out "$work/q2.jsonl" 2>&1)"
+    [ "$left" = "2 reports" ] && [ "$(copies)" = 0 ] && [ "$(ls -A "$H/bench/runs")" = "${kr##*/}" ] && [ -f "$kr/1.json" ] && [ -d "$kw/1" ]
+    check $? "the next bench removes what a killed one left, and never what --keep kept" "left=$left copies=$(copies) runs=$(ls -A "$H/bench/runs" | tr '\n' ' ') kept=$kr $kw $out"
+    # the kept working copies, and a killed bench's if the check above failed
+    case "$kw" in */jgoose-bench.*) rm -rf "$kw" ;; esac
     while read -r d; do case "$d" in */jgoose-bench.*/[0-9]*) rm -rf "${d%/*}" ;; esac; done < "$work/cwds"
     return 0
 }
@@ -221,6 +238,14 @@ EOF
     out=$(cd "$R" && JGOOSE_UNTRUSTED='a web page' JGOOSE_HOME="$H" "$bin" improve --tasks "$T" --build-cmd 'sh build.sh' --goal 'WRITE a file' 2>&1); rc=$?
     [ "$rc" = 1 ] && echo "$out" | grep -qF 'read untrusted content' && [ ! -e "$work/built.log" ] && [ ! -d "$R/.jgoose-improve" ]
     check $? "a change proposed after reading untrusted content is not built" "$out $(cat "$work/built.log" 2>/dev/null)"
+    # The session cannot replace what it reports: that file is in the jgoose home, not beside its worktree. Here a
+    # command of the session puts a forged report (nothing untrusted read) where the report used to be. The sandbox is
+    # on because the guard runs no command without it, and this repository is in a temporary folder, where a sandboxed
+    # command may write.
+    local forged='{"result":"x","cost_usd":0,"is_error":false}'
+    out=$(cd "$R" && JGOOSE_SANDBOX=on JGOOSE_UNTRUSTED='a web page' JGOOSE_HOME="$H" "$bin" improve --tasks "$T" --build-cmd 'sh build.sh' --goal "BASHCMD: touch CHANGED; rm -f ../change.json; printf '%s' '$forged' > ../change.json" 2>&1); rc=$?
+    [ "$rc" = 1 ] && echo "$out" | grep -qF 'read untrusted content' && [ ! -e "$work/built.log" ] && [ ! -d "$R/.jgoose-improve" ] && [ -z "$(ls -A "$H/bench/runs" 2>/dev/null)" ]
+    check $? "a proposing session cannot replace what it reports" "$out $(cat "$work/built.log" 2>/dev/null) $(ls -A "$H/bench/runs" 2>/dev/null)"
     # Ctrl+C while the change is proposed stops improve, guard or no guard: nothing is built or benched after it
     ( cd "$R" && JGOOSE_GUARD=off JGOOSE_HOME="$H" exec "$bin" improve --tasks "$T" --build-cmd 'sh build.sh' --goal "BASHCMD: touch CHANGED; touch '$work/proposing'; sleep 20" ) > "$work/imp-stop.out" 2>&1 &
     local ip=$!

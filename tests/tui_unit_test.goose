@@ -266,6 +266,22 @@ fn main() {
         tv::active = false; tv::files_root.clear();
         check(r1[..] == "cache/a/b/out.txt" && r2[..] == "cat x.txt /a/bc/y", str("project paths: ", r1, " | ", r2));
     }
+    {   // a long path loses the project folder before it is cut, and tool output is shown as it is
+        var root: u8[>..] = []; root.append("/r"); for k in 110 { root.push('x'); }
+        tv::active = true; tv::files_root.clear(); tv::files_root.append(root);
+        var sm: u8[>..] = []; ui::summarize(sm, str("{\"file_path\":\"", root, "/src/f.txt\"}"));
+        tv::clear_transcript();
+        ui::tool_start("read", str("{\"file_path\":\"", root, "/c.ts\"}"));
+        ui::tool_end("read", str("const root = \"", root, "/config\";"), false);
+        ui::tool_start("write", "{}");
+        ui::tool_end("write", str("created 3 bytes to ", root, "/x.txt"), false);
+        tv::active = false; tv::files_root.clear();
+        print("");   // the calls above drew the window: start the results on a new line
+        check(sm[..] == "src/f.txt", str("a long project path keeps its file name: ", sm));
+        check(find(tv::tr, "const root = \"/rxxxxxxxxx") >= 0 && find(tv::tr, "const root = \"config") < 0, "tool output is not rewritten");
+        check(find(tv::tr, "created 3 bytes to x.txt") >= 0, "the write status line is shortened");
+        tv::clear_transcript();
+    }
     {   // a long language name above plain code stays inside the width
         md::code_mode = 2;
         var src: u8[>..] = []; src.append("```"); for k in 40 { src.push('a'); } src.append("\nx\n```");

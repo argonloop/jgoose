@@ -27,7 +27,7 @@ wait_for() { # session text seconds
 open_win() { # session home dir flags
     mkdir -p "$3"
     tmux -L "$sock" new-session -d -x $W -y 60 -s "$1" -c "$3" -e JGOOSE_HOME="$work/home-$2" "$bin $4"
-    wait_for "$1" "normal" 10; }
+    wait_for "$1" "normal" 30; }   # a wait ends as soon as the text appears; slow CI runners need the margin
 say() { tmux -L "$sock" send-keys -t "$1" -l "$2"; sleep 0.3; tmux -L "$sock" send-keys -t "$1" Enter; }
 key() { tmux -L "$sock" send-keys -t "$1" "$2"; sleep 0.4; }
 # results go to a file per section, so the sections can run at once
@@ -37,11 +37,11 @@ widest() { tmux -L "$sock" capture-pane -J -p -t "$1" |   # -J: a line tmux wrap
 md() { # paste a message that the fake model echoes back as markdown
     printf 'Here it is:\n\n## Markdown basics\n\nSome text.\n\n- **bold** words\n\n```sh\necho hello\n```' > "$work/md.$1"
     tmux -L "$sock" load-buffer -b "m$1" "$work/md.$1"; tmux -L "$sock" paste-buffer -p -b "m$1" -t "$1"; sleep 0.5
-    tmux -L "$sock" send-keys -t "$1" Enter; wait_for "$1" "echo hello" 8; }
+    tmux -L "$sock" send-keys -t "$1" Enter; wait_for "$1" "echo hello" 20; }
 conversation() { # session style
     say "$1" "/ui $2"; wait_for "$1" "layout: $2" 5
-    say "$1" 'WRITE a small file'; wait_for "$1" 'done writing' 8
-    say "$1" 'BASHCMD: printf "line one\nline two\nline three\n"'; wait_for "$1" 'bash said' 8
+    say "$1" 'WRITE a small file'; wait_for "$1" 'done writing' 20
+    say "$1" 'BASHCMD: printf "line one\nline two\nline three\n"'; wait_for "$1" 'bash said' 20
     md "$1"; sleep 0.5; }
 
 style_classic() {
@@ -86,9 +86,9 @@ style_focus() {
 }
 picker() {
     open_win k k "$work/k/proj" --yes
-    say k 'WRITE a small file'; wait_for k 'done writing' 8
+    say k 'WRITE a small file'; wait_for k 'done writing' 20; check $? "the first message gets its answer" "$(cap k)"
     say k '/ui'; wait_for k 'compact  ' 5; check $? "/ui lists the layouts" "$(cap k)"
-    key k Down; wait_for k '┃ WRITE a small file' 5; check $? "the chat previews the highlighted layout" "$(cap k)"
+    key k Down; wait_for k '┃ WRITE a small file' 10; check $? "the chat previews the highlighted layout" "$(cap k)"
     key k Escape; sleep 0.3; ! cap k | grep -qF '┃' && ! grep -qs '"ui"' "$work/home-k/config.json"
     check $? "Esc keeps the old layout" "$(cap k)"
     say k '/ui'; wait_for k 'compact  ' 5; key k Down; key k Down; key k Enter
@@ -96,7 +96,7 @@ picker() {
     say k '/ui nope'; wait_for k 'unknown layout' 5 && grep -qs '"ui":"compact"' "$work/home-k/config.json"
     check $? "an unknown layout changes nothing" "$(cap k)"
     open_win k2 k "$work/k/proj" --yes
-    say k2 'WRITE a small file'; wait_for k2 'done writing' 8
+    say k2 'WRITE a small file'; wait_for k2 'done writing' 20
     cap k2 | grep -qF '✓ write out.txt'; check $? "a new window starts in the saved layout" "$(cap k2)"
 }
 long_folder() {

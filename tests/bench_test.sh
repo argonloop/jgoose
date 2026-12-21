@@ -109,6 +109,8 @@ EOF
 
 pids=()
 for s in run_section compare_section collect_section improve_section; do $s > "$work/res.$s" 2>&1 & pids+=($!); done
-wait "${pids[@]}"
+status=0
+for pid in "${pids[@]}"; do wait "$pid" || status=1; done
 cat "$work"/res.*
-! grep -q '^FAIL' "$work"/res.*
+! grep -q '^FAIL' "$work"/res.* || status=1
+exit $status

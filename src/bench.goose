@@ -17,6 +17,7 @@ import src.ui;
 import src.branch_try;
 import src.sandbox;
 import src.replay;
+import src.tools_path;
 
 let WORSE:   i32 = 1;
 let BETTER:  i32 = 2;
@@ -107,7 +108,25 @@ fn list_tasks(dir: const u8[:], only: const u8[:], out: u8[>..]&) -> i64 {
 struct Opts { tasks: u8[..1024] = "", build: u8[..1024] = "", model: u8[..160] = "", repeat: i64 = 3, only: u8[..64] = "",
               out: u8[..1024] = "", budget: f64 = -1.0, label: u8[..64] = "", keep: bool = false }
 
-struct Run { task: u8[..64], rep: i64, h: i32, state: i32, t0: f64, secs: f64, cost: f64, passed: bool, finished: bool }   // state 0 waiting 1 running 2 over 3 skipped
+// Runs a task's check in its working copy. The check runs the model's edited code, so it is contained the same way a
+// run is: OFF only when the user turned the sandbox off on purpose, and strict when untrusted content could have shaped it.
+fn run_check(cfg: const jc::Config&, check: const u8[:], w: const u8[:], out: u8[>..]&) -> i32 {
+    let m = if !sandbox::chosen && sandbox::mode == sandbox::OFF { sandbox::ON } else { sandbox::mode };
+    let old = sandbox::mode; let old_strict = sandbox::strict;
+    var c2 = copy(cfg); c2.cwd.clear(); c2.cwd.append(w);
+    sandbox::strict = old_strict;
+    var warn: u8[>..] = [];
+    sandbox::apply(c2, m, warn);
+    var o: u8[>..] = [];
+    let code = sys::run(str("sh ", q(check)), w, CHECK_MS, o);
+    sandbox::strict = old_strict;
+    var w2: u8[>..] = [];
+    sandbox::apply(cfg, old, w2);
+    out.append(o);
+    return code;
+}
+
+struct Run { task: u8[..64], rep: i64, h: i32, state: i32, t0: f64, secs: f64, cost: f64, share: f64, passed: bool, finished: bool }   // state 0 waiting 1 running 2 over 3 skipped
 
 // Runs every task o.repeat times. results gets the path of the JSON lines. False when nothing could run.
 fn run_all(cfg: const jc::Config&, o: const Opts&, report: u8[>..]&, results: u8[>..]&) -> bool {
@@ -122,7 +141,7 @@ fn run_all(cfg: const jc::Config&, o: const Opts&, report: u8[>..]&, results: u8
     var list: Run[>..] = [];
     each_split(names, '\n') {
         guard it.len > 0;
-        for r in 0..o.repeat { list.push(Run { task: it, rep: r + 1, h: -1, state: 0, t0: 0.0, secs: 0.0, cost: 0.0, passed: false, finished: false }); }
+        for r in 0..o.repeat { list.push(Run { task: it, rep: r + 1, h: -1, state: 0, t0: 0.0, secs: 0.0, cost: 0.0, share: 0.0, passed: false, finished: false }); }
     };
     var tag: u8[>..] = []; session::new_id(tag);
     // outside the jgoose home: jgoose refuses to let an agent write in its own home
@@ -130,7 +149,15 @@ fn run_all(cfg: const jc::Config&, o: const Opts&, report: u8[>..]&, results: u8
     guard sys::run("mktemp -d -t jgoose-bench.XXXXXX", "", 10000, mk) == 0 && ::is_dir(trim(mk)) else { report.append(str("cannot create a temporary folder: ", trim(mk), "\n")); return false; }
     let base = trim(mk);
     var build: u8[>..] = [];
-    if o.build.len > 0 { build.append(o.build); } else { sys::self_exe(build); }
+    if o.build.len > 0 {
+        if o.build[0] == '/' { build.append(o.build); } else { build.append(cfg.cwd); if cfg.cwd.len == 0 || cfg.cwd[cfg.cwd.len - 1] != '/' { build.push('/'); } build.append(o.build); }
+    } else { sys::self_exe(build); }
+    // the tasks folder is used from a child's temp cwd too, so make it absolute once
+    var tdir: u8[>..] = [];
+    if o.tasks.len > 0 && o.tasks[0] == '/' { tdir.append(o.tasks); }
+    else if o.tasks.len > 0 { tdir.append(cfg.cwd); if cfg.cwd.len == 0 || cfg.cwd[cfg.cwd.len - 1] != '/' { tdir.push('/'); } tdir.append(o.tasks); }
+    else { tdir.append(o.tasks); }
+    let tasks = if tdir.len > 0 { tdir[..] } else { o.tasks[..] };
     var sm: u8[>..] = [];
     let sandboxed = !sandbox::chosen && (!::env("JGOOSE_SANDBOX", sm) || sandbox::parse_mode(sm) < 0);
     ::write_stderr(str("bench: ", list.len, " run", if list.len == 1 { "" } else { "s" }, " of ", nt, " task", if nt == 1 { "" } else { "s" }, " with ", build, "\n"));
@@ -141,8 +168,10 @@ fn run_all(cfg: const jc::Config&, o: const Opts&, report: u8[>..]&, results: u8
         for &r in list {
             n++;
             let w = str(base, "/", n);
-            let td = str(o.tasks, "/", r.task);
-            if r.state == 0 && o.budget >= 0.0 && spent >= o.budget { r.state = 3; left--; continue; }
+            let td = str(tasks, "/", r.task);
+            // the budget is shared: count what running children may still spend, so parallel runs cannot overshoot
+            var committed = spent; for q in list { if q.state == 1 { committed += q.share; } }
+            if r.state == 0 && o.budget >= 0.0 && committed >= o.budget { r.state = 3; left--; continue; }
             if r.state == 0 && busy < PARALLEL {
                 busy++;
                 ::make_dir(w);
@@ -154,7 +183,15 @@ fn run_all(cfg: const jc::Config&, o: const Opts&, report: u8[>..]&, results: u8
                 c.append(q(build)); c.append(" -p - --json --yes --session "); c.append(q(str("bench-", tag, "-", n)));
                 if sandboxed { c.append(" --sandbox"); }
                 if o.model.len > 0 { c.append(" --model "); c.append(q(o.model)); }
-                if o.budget >= 0.0 { var b: u8[>..] = []; format_flt(b, max(0.0, o.budget - spent), 4); c.append(" --budget "); c.append(b); }
+                r.share = 0.0;
+                if o.budget >= 0.0 {
+                    // everything not yet spoken for, split over the runs still to start (this one included)
+                    let room = max(0.0, o.budget - committed);
+                    var left_now = 0; for q in list { if q.state == 0 || q.state == 1 { left_now++; } }
+                    r.share = if left_now > 0 { room / left_now } else { room };
+                    if r.share < 0.0001 { r.share = 0.0001; }
+                    var b: u8[>..] = []; format_flt(b, r.share, 4); c.append(" --budget "); c.append(b);
+                }
                 c.append(" < "); c.append(q(str(td, "/prompt.txt")));
                 c.append(" > "); c.append(q(str(base, "/", n, ".json"))); c.append(" 2> "); c.append(q(str(base, "/", n, ".log")));
                 r.t0 = ::time(); r.state = 1;
@@ -163,15 +200,22 @@ fn run_all(cfg: const jc::Config&, o: const Opts&, report: u8[>..]&, results: u8
             } else if r.state == 1 {
                 var junk: u8[>..] = [];
                 let late = ::time() - r.t0 > RUN_SECS;
-                if late { sys::proc_kill(r.h); }
+                if late {
+                    // SIGTERM first so the child stops its bash/MCP process groups, then SIGKILL
+                    sys::proc_term(r.h);
+                    var quiet: u8[>..] = [];
+                    var k = 0; while k < 20 && sys::proc_read(r.h, 50, quiet) == 1 { k++; quiet.clear(); }
+                    sys::proc_kill(r.h);
+                }
                 if late || sys::proc_read(r.h, 30, junk) != 1 {
                     sys::proc_close(r.h); r.state = 2; left--; r.secs = ::time() - r.t0;
                     var res = brtry::Result { ok: false, is_error: false, cost: 0.0, text: [] };
                     brtry::read_result(str(base, "/", n, ".json"), res);
-                    r.cost = res.cost; spent += res.cost;
+                    r.cost = res.cost; spent += res.cost; r.share = 0.0;
                     r.finished = !late && res.ok && !res.is_error;
                     sc.clear();
-                    r.passed = !late && sys::run(str("sh ", q(str(td, "/check.sh"))), w, CHECK_MS, sc) == 0;
+                    // the check runs the model's edited code: contain it the same way the run was contained
+                    r.passed = !late && run_check(cfg, str(td, "/check.sh"), w, sc) == 0;
                 }
             }
         }
@@ -194,7 +238,12 @@ fn run_all(cfg: const jc::Config&, o: const Opts&, report: u8[>..]&, results: u8
         lines.push(','); json::format_key(lines, "seconds"); format_flt(lines, r.secs, 1);
         lines.append("}\n");
     }
-    guard ::write_file(results, lines) else { report.append(str("cannot write ", results, "\n")); return false; }
+    guard ::write_file(results, lines) else {
+        report.append(str("cannot write ", results, "\n"));
+        if !o.keep { sc.clear(); sys::run(str("rm -rf ", q(base)), "", 120000, sc); }
+        else { report.append(str("working folders kept in ", base, "\n")); }
+        return false;
+    }
     if o.keep { report.append(str("working folders kept in ", base, "\n")); }
     else { sc.clear(); sys::run(str("rm -rf ", q(base)), "", 120000, sc); }
     // table
@@ -247,6 +296,8 @@ fn compare(a: const u8[:], b: const u8[:], report: u8[>..]&) -> i32 {
     var aggs: Agg[>..] = []; var ca: f64[>..] = []; var cb: f64[>..] = [];
     guard read_lines(a, 0, aggs, ca) else { report.append(str("cannot read ", a, "\n")); return 0; }
     guard read_lines(b, 1, aggs, cb) else { report.append(str("cannot read ", b, "\n")); return 0; }
+    guard ca.len > 0 else { report.append(str("no results in ", a, "\n")); return 0; }
+    guard cb.len > 0 else { report.append(str("no results in ", b, "\n")); return 0; }
     var pass_a = 0; var pass_b = 0; var newly: u8[>..] = []; var nnew = 0;
     report.append("\n"); col(report, "task", 28); report.append("before  after\n");
     for g in aggs {
@@ -328,7 +379,10 @@ let CHECK_TEMPLATE = "#!/bin/sh\n# Exit 0 only when the task is done. Runs with 
 fn make(cfg: const jc::Config&, id: const u8[:], name: const u8[:], tasks_arg: const u8[:], out: u8[>..]&) -> i32 {
     guard good_name(name) else { out.append(str("bad task name: ", name, " (lowercase letters, digits and dashes)\n")); return 1; }
     var dir: u8[>..] = [];
-    if tasks_arg.len > 0 { dir.append(tasks_arg); } else { ::make_dir(str(cfg.home, "/bench")); dir.append(str(cfg.home, "/bench/tasks")); }
+    if tasks_arg.len > 0 {
+        if tasks_arg[0] == '/' { dir.append(tasks_arg); }
+        else { dir.append(cfg.cwd); if cfg.cwd.len == 0 || cfg.cwd[cfg.cwd.len - 1] != '/' { dir.push('/'); } dir.append(tasks_arg); }
+    } else { ::make_dir(str(cfg.home, "/bench")); dir.append(str(cfg.home, "/bench/tasks")); }
     ::make_dir(dir);
     let dest = str(dir, "/", name);
     guard !::is_dir(dest) && !::file_exists(dest) else { out.append(str(dest, " already exists\n")); return 1; }
@@ -338,8 +392,10 @@ fn make(cfg: const jc::Config&, id: const u8[:], name: const u8[:], tasks_arg: c
     let np = replay::prompts(h, none, texts);
     guard np > 0 else { out.append("this session has no prompts\n"); return 1; }
     guard ::make_dir(dest) && ::make_dir(str(dest, "/repo")) else { out.append(str("cannot create ", dest, "\n")); return 1; }
-    ::write_file(str(dest, "/prompt.txt"), split(texts, 0)[0]);
-    ::write_file(str(dest, "/check.sh"), CHECK_TEMPLATE);
+    if !::write_file(str(dest, "/prompt.txt"), split(texts, 0)[0]) || !::write_file(str(dest, "/check.sh"), CHECK_TEMPLATE) {
+        var rm: u8[>..] = []; sys::run(str("rm -rf ", q(dest)), "", 60000, rm);
+        out.append(str("cannot write the task files in ", dest, "\n")); return 1;
+    }
     var m = meta::M {};
     var top:  u8[>..] = [];
     var from: u8[>..] = [];
@@ -410,7 +466,8 @@ fn improve(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> i32 {
     var sm: u8[>..] = [];
     if !sandbox::chosen && (!::env("JGOOSE_SANDBOX", sm) || sandbox::parse_mode(sm) < 0) { c.append(" --sandbox"); }
     if o.model.len > 0 { c.append(" --model "); c.append(q(o.model)); }
-    var bs: u8[>..] = []; format_flt(bs, budget * 0.2, 4); c.append(" --budget "); c.append(bs);
+    var share = budget * 0.2; if share < 0.0001 { share = 0.0001; }
+    var bs: u8[>..] = []; format_flt(bs, share, 4); c.append(" --budget "); c.append(bs);
     c.append(" < "); c.append(q(pf)); c.append(" > "); c.append(q(str(d, "/change.json"))); c.append(" 2> "); c.append(q(str(d, "/change.log")));
     ::write_stderr("improve: asking for one change\n");
     sc.clear(); sys::run(c, wt, 1800000, sc);
@@ -418,12 +475,12 @@ fn improve(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> i32 {
     brtry::read_result(str(d, "/change.json"), ch);
     sc.clear(); brtry::git(wt, "add -A", sc);
     var files: u8[>..] = [];
-    brtry::git(wt, str("diff --cached --name-only ", base_c), files);
+    brtry::git(wt, str("diff --cached --name-only -z ", base_c), files);
     if trim(files).len == 0 { out.append("the agent proposed no change\n"); undo(top, d); return 1; }
     var bad: u8[>..] = [];
-    each_split(files, '\n') { if starts_with(it, "tests/") || starts_with(it, "bench/") || starts_with(it, ".github/") { if bad.len > 0 { bad.append(", "); } bad.append(it); } };
+    each_split(files, 0) { if starts_with(it, "tests/") || starts_with(it, "bench/") || starts_with(it, ".github/") { if bad.len > 0 { bad.append(", "); } bad.append(it); } };
     if bad.len > 0 { out.append(str("the proposed change changes the benchmark or its tests (", bad, "), so it cannot be measured fairly; dropped\n")); undo(top, d); return 1; }
-    out.append(str("proposed change:\n")); each_split(files, '\n') { if it.len > 0 { out.append(str("  ", it, "\n")); } };
+    out.append(str("proposed change:\n")); each_split(files, 0) { if it.len > 0 { out.append(str("  ", it, "\n")); } };
     // 2. build both
     for k in 0..2 {
         let w = if k == 0 { wb[..] } else { wt[..] };

@@ -1,0 +1,1 @@
+Write the total of the price column of data.csv to total.txt, as a plain number.

@@ -160,10 +160,11 @@ fn payload(event: const u8[:], tool: const u8[:], input: const u8[:], output: co
 // Runs PreToolUse hooks matching `tool`. Returns false (and appends the reason) if a hook blocks the call.
 fn pre_tool(cfg: const jc::Config&, tool: const u8[:], input: const u8[:], reason: u8[>..]&) -> bool {
     guard !plan_blocked(cfg, tool) else { return true; }
-    var p: u8[>..] = []; payload("PreToolUse", tool, input, "", false, p);
+    var p: u8[>..] = [];   // built for the first hook that runs: most calls match none
     var ok = true;
     each_command(cfg, "PreToolUse", tool) { c =>
         if ok {
+            if p.len == 0 { payload("PreToolUse", tool, input, "", false, p); }
             var o: u8[>..] = [];
             if run_hook(cfg, c, p, o) == 2 {
                 ok = false;
@@ -177,9 +178,10 @@ fn pre_tool(cfg: const jc::Config&, tool: const u8[:], input: const u8[:], reaso
 // Runs PostToolUse hooks matching `tool`; may append hook output to `output`.
 fn post_tool(cfg: const jc::Config&, tool: const u8[:], input: const u8[:], output: u8[>..]&, ok: bool) {
     guard !plan_blocked(cfg, tool) else { return; }
-    var p:     u8[>..] = []; payload("PostToolUse", tool, input, output, true, p);
+    var p:     u8[>..] = [];
     var extra: u8[>..] = [];
     each_command(cfg, "PostToolUse", tool) { c =>
+        if p.len == 0 { payload("PostToolUse", tool, input, output, true, p); }
         var o: u8[>..] = [];
         let code = run_hook(cfg, c, p, o);
         let t = trim(o);

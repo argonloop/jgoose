@@ -217,6 +217,23 @@ jgoose fleet --hosts a,b --split 4 -p "port the module"           # or let jgoos
 - **Fleet** brings every result back as a local branch, `jgoose-fleet/<run>/<n>`. Nothing is merged for you. `--forward-keys` sends your API keys to the hosts over ssh.
 - **`/try --check "npm test" a | b`** runs the check on every approach and suggests the cheapest one that passes. `/compare keep best` merges it.
 
+### Benchmarks and self-improvement
+
+```sh
+jgoose bench run --repeat 3 --model deepseek/deepseek-v4.1-flash@openrouter --budget 2   # every task in bench/tasks, 3 runs each
+jgoose bench compare before.jsonl after.jsonl      # better, worse, same or unclear (exit 0, 1, 0, 2)
+jgoose bench collect                               # failed sessions you could turn into tasks
+jgoose bench collect --make <session> my-task      # writes ~/.jgoose/bench/tasks/my-task; you write its check
+jgoose improve --budget 5                          # asks jgoose for one change to its own source, keeps it only if better
+```
+
+- A **task** is a folder with `prompt.txt`, `check.sh` (exit 0 means done) and `repo/`, the starting files. Each run copies `repo/` into a fresh temporary folder, runs jgoose there with `--yes` in the sandbox, then runs `check.sh` from the task folder, so the agent cannot change the check.
+- A task **passes** when most of its runs pass. **Worse** means a task that passed now fails, or fewer tasks pass. **Better** means more tasks pass with none lost, or the same tasks pass at least 5% cheaper. The cost compared is one run of every task at its median cost, so cheap tasks cannot hide a costly one. A cost more than 5% higher is **unclear**.
+- What nobody observed is never scored. A repeat the budget skipped, a check that was not run, a task only one of the two files has and a run that left no result (so no cost) are unknown. A verdict has to hold whichever way they went, otherwise it is **unclear**. `compare` gives no verdict (exit 1) when a file holds no run at all.
+- A check runs what the model wrote. After a run that may have read untrusted content (see [injection guard](#injection-guard)), it runs only where the [sandbox](#sandbox) keeps it off the network and away from other programs. Elsewhere the check is not run and the run is reported as not judged. What a run reports (its cost, whether it read untrusted content) is kept in the jgoose home, where the run cannot write. A run that leaves no result counts its whole share of `--budget`. A run ends when bench does, so no agent goes on spending after Ctrl+C or after bench is killed. After a plain `kill` or a closed terminal, a command an agent had already started still runs to its own end. A killed bench cannot remove its folders, so the next bench in that home does.
+- `bench/tasks` holds five small starter tasks. Tasks made from your own sessions go to `~/.jgoose/bench/tasks`, outside the repository, because they contain your code.
+- **improve** works in two worktrees of the current commit. It refuses a change that touches `tests/`, `bench/` or `.github/`, and keeps a better change as a local branch `improve/<id>`. Nothing is pushed or merged. 20% of `--budget` goes to the change, 40% to each bench. The change is built and run outside the sandbox, so one proposed by a session that read untrusted content is dropped before it is built.
+
 ## Sandbox
 
 Shell commands run by the bash tool can be sandboxed. It is on by default with `--yes` (auto-approve) and off otherwise.

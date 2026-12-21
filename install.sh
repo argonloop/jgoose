@@ -57,8 +57,9 @@ else
     SUMS="$(dirname "$TARBALL")/SHA256SUMS"
     if [ -f "$SUMS" ]; then
         want=$(grep " $(basename "$TARBALL")\$" "$SUMS" | cut -d' ' -f1)
-        [ -z "$want" ] || [ "$want" = "$(sha256 "$TARBALL")" ] || die "checksum mismatch for $TARBALL"
+        [ -z "$want" ] || [ "$want" = "$(sha256 "$LOCAL_COPY")" ] || die "checksum mismatch for $TARBALL"
     fi
+    TARBALL="$LOCAL_COPY"
 fi
 
 # 2. Unpack and install.

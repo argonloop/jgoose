@@ -1,0 +1,1 @@
+Rename the shell function old_name to print_ok everywhere in this folder. main.sh and extra.sh must still work.

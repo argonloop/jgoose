@@ -2,53 +2,54 @@
   "prompt": "Reply with exactly the word: ok",
   "model": "Claude Haiku 4.5",
   "machine": "Apple M1 Max",
+  "measured": "2026-12-21",
   "agents": [
     {
       "name": "jgoose",
-      "version": "jgoose 0.3.1",
+      "version": "jgoose 0.5.0",
       "route": "OpenRouter",
       "startup": {
-        "mean": 0.004885880433333335,
-        "median": 0.004789166500000001,
-        "stddev": 0.0003442783071029923,
-        "min": 0.004463833,
-        "max": 0.005805625,
+        "mean": 0.004806415333333334,
+        "median": 0.0047612505000000005,
+        "stddev": 0.00020920811322375552,
+        "min": 0.004531,
+        "max": 0.005342333,
         "runs": 30
       },
-      "startup_rss_mb": 4.4,
+      "startup_rss_mb": 2.1,
       "turn": {
-        "mean": 0.8902182103900002,
-        "median": 0.8303315491400001,
-        "stddev": 0.1183119283325012,
-        "min": 0.82570067414,
-        "max": 1.16785484014,
+        "mean": 0.886387431155,
+        "median": 0.78603419628,
+        "stddev": 0.202095570298878,
+        "min": 0.74538709228,
+        "max": 1.28778842628,
         "runs": 8
       },
-      "turn_rss_mb": 9.5,
-      "size_mb": 0.9
+      "turn_rss_mb": 19.0,
+      "size_mb": 1.6
     },
     {
       "name": "jcode",
       "version": "jcode v1.11.7 (632b29e76)",
       "route": "OpenRouter",
       "startup": {
-        "mean": 0.009992116666666667,
-        "median": 0.010043021000000001,
-        "stddev": 0.00040452709276723694,
-        "min": 0.00931825,
-        "max": 0.010847167000000001,
+        "mean": 0.008722120833333336,
+        "median": 0.008700062000000001,
+        "stddev": 0.0004012137462632075,
+        "min": 0.008019916,
+        "max": 0.009443125,
         "runs": 30
       },
       "startup_rss_mb": 13.9,
       "turn": {
-        "mean": 8.92945279387,
-        "median": 8.89542611662,
-        "stddev": 0.3072886895119586,
-        "min": 8.58166297112,
-        "max": 9.32410505412,
+        "mean": 9.060441464385,
+        "median": 9.057961834259999,
+        "stddev": 0.24447107764698786,
+        "min": 8.73598564626,
+        "max": 9.41039256326,
         "runs": 8
       },
-      "turn_rss_mb": 76.7,
+      "turn_rss_mb": 76.8,
       "size_mb": 182.1
     },
     {
@@ -56,23 +57,23 @@
       "version": "1.10.0",
       "route": "OpenRouter",
       "startup": {
-        "mean": 0.23168309720000002,
-        "median": 0.229099979,
-        "stddev": 0.007573453532304506,
-        "min": 0.224109791,
-        "max": 0.26207504200000004,
+        "mean": 0.20997525976666667,
+        "median": 0.2085569375,
+        "stddev": 0.006930809074411522,
+        "min": 0.20001633300000002,
+        "max": 0.22596975000000002,
         "runs": 30
       },
-      "startup_rss_mb": 102.6,
+      "startup_rss_mb": 104.2,
       "turn": {
-        "mean": 1.93365200044,
-        "median": 1.88829602694,
-        "stddev": 0.18804396021382408,
-        "min": 1.8050450064399999,
-        "max": 2.37489908844,
+        "mean": 2.051701088195,
+        "median": 2.02922582232,
+        "stddev": 0.2851417727898725,
+        "min": 1.7173821558200002,
+        "max": 2.38694269682,
         "runs": 8
       },
-      "turn_rss_mb": 142.2,
+      "turn_rss_mb": 138.4,
       "size_mb": 123.8,
       "size_note": "+ Node.js runtime"
     },
@@ -98,7 +99,8 @@
         "runs": 8
       },
       "turn_rss_mb": 270.2,
-      "size_mb": 337.3
+      "size_mb": 337.3,
+      "note": "not re-measured 2026-12-21: the local Claude Code install had an invalid API key; numbers are from 2026-12-20"
     }
   ]
 }

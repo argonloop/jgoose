@@ -111,7 +111,7 @@ struct Opts { tasks: u8[..1024] = "", build: u8[..1024] = "", model: u8[..160] =
 
 // Runs a task's check in its working copy. The check runs the model's edited code, so it is contained like the run was.
 // bench runs before config::load, so sandbox::mode/chosen are not set here: the same env the child reads decides.
-fn run_check(cfg: const jc::Config&, check: const u8[:], w: const u8[:], out: u8[>..]&) -> i32 {
+fn run_check(cfg: const jc::Config&, check: const u8[:], w: const u8[:], wary: bool, out: u8[>..]&) -> i32 {
     var sm: u8[>..] = [];
     let env_m = if ::env("JGOOSE_SANDBOX", sm) && sm.len > 0 { sandbox::parse_mode(sm) } else { -1 };
     let m = if env_m >= 0 { env_m } else if sandbox::mode != sandbox::OFF { sandbox::mode } else { sandbox::ON };
@@ -119,6 +119,7 @@ fn run_check(cfg: const jc::Config&, check: const u8[:], w: const u8[:], out: u8
     let old = sandbox::mode; let old_strict = sandbox::strict;
     var c2 = copy(cfg); c2.cwd.clear(); c2.cwd.append(w);
     var warn: u8[>..] = [];
+    sandbox::strict = old_strict || wary;
     sandbox::apply(c2, m, warn);
     var o: u8[>..] = [];
     let code = sys::run(str("sh ", q(check)), w, CHECK_MS, o);
@@ -221,7 +222,7 @@ fn run_all(cfg: const jc::Config&, o: const Opts&, report: u8[>..]&, results: u8
                     r.finished = !late && res.ok && !res.is_error;
                     sc.clear();
                     // the check runs the model's edited code: contain it the same way the run was contained
-                    r.passed = !late && run_check(cfg, str(td, "/check.sh"), w, sc) == 0;
+                    r.passed = !late && run_check(cfg, str(td, "/check.sh"), w, !res.ok || res.untrusted, sc) == 0;
                 }
             }
         }
@@ -318,13 +319,16 @@ fn compare(a: const u8[:], b: const u8[:], report: u8[>..]&) -> i32 {
         col(report, g.task, 28); let before: u8[>..] = if g.ra > 0 { str(g.pa, "/", g.ra) } else { "-" }; col(report, before, 8);
         let after: u8[>..] = if g.rb > 0 { str(g.pb, "/", g.rb) } else { "-" }; report.append(after); report.append("\n");
     }
-    // a side with no readable result has an unknown cost: do not let that read as cheaper
+    // a side with an unknown cost (no readable result for some run) must not read as cheaper: keep its sample out
     var ma = median(ca); var mb = median(cb);
+    var cost_known = ca.len == ra && cb.len == rb;
     if ca.len == 0 && cb.len > 0 { ma = mb; }
     if cb.len == 0 && ca.len > 0 { mb = ma; }
+    if !cost_known { ma = 0.0; mb = 0.0; }
     report.append(str("\ntasks passed: ", pass_a, " -> ", pass_b, "\nmedian cost per run: "));
-    money(report, ma); report.append(" -> ");
-    if cb.len == 0 && ca.len > 0 { report.append("unknown"); } else { money(report, mb); }
+    if ca.len == 0 { report.append("unknown"); } else { money(report, ma); }
+    report.append(" -> ");
+    if cb.len == 0 { report.append("unknown"); } else { money(report, mb); }
     report.append("\n");
     if nnew > 0 { report.append(str("newly failing: ", newly, "\n")); }
     let v = verdict(pass_a, pass_b, nnew, ma, mb);

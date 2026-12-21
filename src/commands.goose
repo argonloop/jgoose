@@ -28,6 +28,7 @@ import src.theme;
 import src.look;
 import src.cmd_branch;
 import src.cmd_trust;
+import src.branch_tree;
 
 // What the caller (TUI or plain REPL) does after dispatch.
 let NONE:        i32 = 0;  // handled; output already shown via ui::info / ui::error
@@ -74,7 +75,7 @@ let SHORT = ["Show commands, or /help <command>", "Exit jgoose", "Exit jgoose", 
              "A turn is done only when this command passes (/until <command>|off)", "Injection guard (/guard on|off|trust)",
              "Commands always allowed in this project (/rules remove <n>)", "Receipts of checked work (/receipt verify <file>)",
              "Background runs (/jobs show|log|stop|resume <id>)"];
-let UNAVAILABLE = ["mobile", "cloud", "local", "cache", "provider-test-coverage", "refresh-model-list", "agents", "swarm-prompt",
+let UNAVAILABLE = ["mobile", "cloud", "cache", "provider-test-coverage", "refresh-model-list", "agents", "swarm-prompt",
                    "subagent", "observe", "splitview", "merge-remote-release", "fast-release", "fast-macos-release", "remote-release",
                    "catchup", "back", "subagent-model", "autoreview", "autojudge", "judge", "log", "goals", "swarm", "loop",
                    "overnight", "jarvis", "voice", "dictate", "poke", "transfer", "reload", "restart", "rebuild", "selfdev", "fork",
@@ -146,26 +147,16 @@ fn long_help(name: const u8[:], out: u8[>..]&) -> bool {
 }
 
 // ---- helpers ----
-fn text_msg(role: u8, text: const u8[:]) -> jc::Msg {
-    var bs: jc::Block[>..] = [];
-    bs.push(jc::Block { kind: jc::TEXT, is_error: false, id: "", name: "", text: text });
-    return jc::Msg { role: role, blocks: copy(bs) };
-}
+fn text_msg(role: u8, text: const u8[:]) -> jc::Msg { return agent::ctext_msg(role, text); }
 
 // A user prompt (as opposed to a tool-result carrier) has a TEXT block.
-fn is_prompt(m: const jc::Msg&) -> bool {
-    guard m.role == jc::USER else { return false; }
-    for b in m.blocks { if b.kind == jc::TEXT { return true; } }
-    return false;
-}
+fn is_prompt(m: const jc::Msg&) -> bool { return brtree::is_prompt(m); }
 
 fn first_text(m: const jc::Msg&, out: u8[>..]&, n: i64) {
     for b in m.blocks { if b.kind == jc::TEXT { ui::oneline(out, b.text, n); return; } }
 }
 
-fn count_prompts(history: const jc::Msg[:]) -> i64 {
-    var n = 0; for m in history { if is_prompt(m) { n++; } } return n;
-}
+fn count_prompts(history: const jc::Msg[:]) -> i64 { return brtree::count_prompts(history); }
 
 fn new_session(cfg: jc::Config&) {
     var id: u8[>..] = []; session::new_id(id); cfg.session_id.clear(); cfg.session_id.append(id);
@@ -183,7 +174,7 @@ fn load_bookmarks(cfg: const jc::Config&, bms: Bm[>..]&) {
     var r = json::reader(text);
     var scratch: u8[>..] = [];
     json::each_member(r) { key =>
-        var b = Bm { id: [], saved: false, label: [], name: [] };
+        var b = Bm { .. };
         b.id.append(key);
         json::each_member(r) { k =>
             if k == "saved" { b.saved = json::read_bool(r); }
@@ -217,7 +208,7 @@ fn save_bookmarks(cfg: const jc::Config&, bms: const Bm[:]) -> bool {
 fn bookmark_index(cfg: const jc::Config&, bms: Bm[>..]&) -> i64 {
     var i = 0;
     while i < bms.len { if bms[i].id == cfg.session_id { return i; } i++; }
-    var b = Bm { id: [], saved: false, label: [], name: [] };
+    var b = Bm { .. };
     b.id.append(cfg.session_id);
     bms.push(b);
     return bms.len - 1;
@@ -247,8 +238,7 @@ fn fetch_models(cfg: const jc::Config&, ids: u8[>..]&) -> bool {
     var url: u8[>..] = []; url.append(cfg.base_url);
     if cfg.provider == "anthropic" { url.append("/v1/models?limit=100"); } else { url.append("/models"); }
     var h: u8[>..] = [];
-    if cfg.provider == "anthropic" { format(h, "x-api-key: ", cfg.api_key, "\nanthropic-version: 2023-06-01\n"); }
-    else if cfg.api_key.len > 0 { format(h, "Authorization: Bearer ", cfg.api_key, "\n"); }
+    provider::auth_headers(cfg, h);
     var body: u8[>..] = [];
     let st = sys::http("GET", url, h, "", 15, body);
     guard st >= 200 && st < 300 else { return false; }
@@ -268,13 +258,13 @@ fn show_models(cfg: const jc::Config&, filter: const u8[:], out: u8[>..]&) {
     out.append(str("current: ", config::provider_label(cfg), " · ", cfg.model, "\n"));
     var ids: u8[>..] = [];
     if fetch_models(cfg, ids) {
-        var shown = 0; var total = 0; var line: u8[>..] = [];
+        var total = 0; var line: u8[>..] = [];
         each_split(ids, '\n') {
             guard it.len > 0;
             guard filter.len == 0 || find(it, filter) >= 0;
             total++;
             if line.len + it.len + 2 > 100 { out.append(line); out.push('\n'); line.clear(); }
-            line.append("  "); line.append(it); shown++;
+            line.append("  "); line.append(it);
         };
         if line.len > 0 { out.append(line); out.push('\n'); }
         out.append(str("  (", total, " models", if filter.len > 0 { str(" matching '", filter, "'") } else { str("; narrow with /model ?<filter>") }, ")\n"));
@@ -680,7 +670,7 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
         if arg.len == 0 { var out: u8[>..] = []; look::show(out); ui::info(out); }
         else if look::choose(arg) { save_theme(cfg); }
         else { ui::error(str("unknown layout: ", arg, " (/ui lists them)")); }
-        return 0;
+        return NONE;
     }
     if cmd == "themes" || cmd == "theme" {
         if arg.len == 0 { var out: u8[>..] = []; theme::show(out); ui::info(out); }

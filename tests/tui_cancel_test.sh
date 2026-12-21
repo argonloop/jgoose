@@ -9,11 +9,9 @@ bin="${JGOOSE_BIN:-$root/jgoose}"
 command -v tmux >/dev/null || { echo "ok   skip: tmux unavailable"; exit 0; }
 work=$(mktemp -d)
 sock="jgoose-cancel-$$"
-port=$((20000 + RANDOM % 20000))
-python3 "$root/tests/fixtures/fake_provider.py" "$port" "$work/requests.log" 2>/dev/null &
-srv=$!
-trap 'tmux -L "$sock" kill-server 2>/dev/null; kill $srv 2>/dev/null; rm -rf "$work"' EXIT
-for _ in $(seq 50); do (echo > /dev/tcp/127.0.0.1/$port) 2>/dev/null && break; sleep 0.1; done
+source "$root/tests/fixtures/start_fake_provider.sh"
+trap 'tmux -L "$sock" kill-server 2>/dev/null; stop_fake_provider; rm -rf "$work"' EXIT
+start_fake_provider "$work/requests.log" || exit 1
 unset ANTHROPIC_API_KEY OPENROUTER_API_KEY
 export JGOOSE_PROVIDER=openai OPENAI_API_KEY=sk-test JGOOSE_BASE_URL="http://127.0.0.1:$port/v1" JGOOSE_MODEL=fake-model JGOOSE_SANDBOX=off
 tmux -L "$sock" -f /dev/null new-session -d -s keep "sleep 300"
@@ -32,29 +30,29 @@ report() { # session rc label
 
 # Sends the given key bytes while a 2s command runs; the turn must still finish.
 survives() { local s=$1 label=$2; shift 2
-    open_win "$s" --yes
+    open_win "$s" "--allow bash"
     say "$s" "BASHCMD: touch started; sleep 2; echo fin\$((40+2))"
     for _ in $(seq 100); do [ -e "$work/$s/proj/started" ] && break; sleep 0.1; done
     sleep 0.3; hex "$s" "$@"
     wait_for "$s" "bash said: fin42" 8; report "$s" $? "$label"; }
 # Same, but the turn must stop.
 cancels() { local s=$1 label=$2; shift 2
-    open_win "$s" --yes
+    open_win "$s" "--allow bash"
     say "$s" "BASHCMD: touch started; sleep 6; touch finished"
     for _ in $(seq 100); do [ -e "$work/$s/proj/started" ] && break; sleep 0.1; done
     sleep 0.3; hex "$s" "$@"
     wait_for "$s" "cancelled" 3 && [ ! -e "$work/$s/proj/finished" ]; report "$s" $? "$label"; }
 
 marker_case() {
-    open_win mark --yes
+    open_win mark "--allow bash"
     say mark "BASHCMD: echo '[cancelled by user]'"
     wait_for mark "bash said:" 6; report mark $? "tool output that mentions the cancel marker does not stop the turn"; }
 tty_case() {
-    open_win tty --yes
+    open_win tty "--allow bash"
     say tty "BASHCMD: (exec 3</dev/tty) 2>/dev/null && echo has\$((1+1))tty || echo no\$((1+1))tty"
     wait_for tty "bash said: no2tty" 6; report tty $? "a command cannot open the user's terminal"; }
 typeahead_case() {
-    open_win ahead --yes
+    open_win ahead "--allow bash"
     say ahead "BASHCMD: touch started; sleep 2; echo fin\$((40+2))"
     for _ in $(seq 100); do [ -e "$work/ahead/proj/started" ] && break; sleep 0.1; done
     sleep 0.3; tmux -L "$sock" send-keys -t ahead -l "next question"
@@ -62,13 +60,13 @@ typeahead_case() {
 # Esc while a long session is being summarized stops the turn as well.
 compact_case() {
     mkdir -p "$work/comp/home"; echo "{\"fetched_at\":$(date +%s),\"models\":[[\"openai/fake-model\",100,0,0]]}" > "$work/comp/home/models_cache.json"
-    open_win comp --yes
+    open_win comp ""
     say comp "hello DELAY1"; wait_for comp "pong: hello" 6; sleep 0.5
     say comp "second question"; wait_for comp "compacting" 4; sleep 0.3; hex comp 1b; sleep 2
     cap comp | grep -q "compacting" && cap comp | grep -q "cancelled" && ! cap comp | grep -q "pong: second"; report comp $? "Esc while summarizing stops the turn"; }
 # What a stopped reply already cost still counts, for /cost and --budget.
 paid_case() {
-    open_win paid --yes
+    open_win paid ""
     say paid "PAIDSLOW"; sleep 1.5; hex paid 1b; wait_for paid "cancelled" 2 && sleep 0.5 && cap paid | grep -qF '$0.5'; report paid $? "the cost of a reply stopped with Esc is counted"; }
 # Esc during a /try check stops all checks and does not commit what it left behind.
 trycheck_case() { local p="$work/tryc/proj"

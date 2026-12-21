@@ -702,19 +702,31 @@ static int64_t jc_ms_since(struct timespec t) {
 static int32_t jc_run_step(int32_t wait_ms, gs_rref out) {
     char buf[8192];
     if (jc_run_sigint || (jc_raw_on && jc_input_cancel())) { jc_run_kill(jc_r.pid); jc_r.cancelled = 1; return 0; }
-    int r = jc_wait_fd(jc_r.fd, wait_ms);
+    /* After EOF, poll ignores the closed fd but still paces deadline and cancellation checks. */
+    int r = jc_wait_fd(jc_r.fd, jc_r.fd < 0 && wait_ms < 0 ? 100 : wait_ms);
     if (r > 0) {
         ssize_t n = read(jc_r.fd, buf, sizeof buf);
-        if (n <= 0) return 0;
-        gs_bld_append(out, buf, (size_t)n);
-        jc_r.idle_after_exit = 0;
+        if (n > 0) {
+            gs_bld_append(out, buf, (size_t)n);
+            jc_r.idle_after_exit = 0;
+        } else if (n == 0 || errno != EINTR) {
+            close(jc_r.fd);
+            jc_r.fd = -1;
+        }
     } else if (r == 0 && jc_r.reaped) {
         /* The shell exited but a backgrounded grandchild still holds the pipe:
            stop waiting after 300ms of silence instead of blocking until it dies. */
         jc_r.idle_after_exit += wait_ms;
         if (jc_r.idle_after_exit >= 300) return 0;
     }
-    if (!jc_r.reaped && waitpid(jc_r.pid, &jc_r.status, WNOHANG) == jc_r.pid) { jc_r.reaped = 1; clock_gettime(CLOCK_MONOTONIC, &jc_r.t_exit); }
+    if (!jc_r.reaped) {
+        pid_t pid = waitpid(jc_r.pid, &jc_r.status, WNOHANG);
+        if (pid == jc_r.pid || (pid < 0 && errno == ECHILD)) {
+            jc_r.reaped = 1;
+            clock_gettime(CLOCK_MONOTONIC, &jc_r.t_exit);
+        }
+    }
+    if (jc_r.fd < 0 && jc_r.reaped) return 0;
     if (jc_r.reaped && jc_ms_since(jc_r.t_exit) > 2000) return 0;   /* a chatty background grandchild: at most 2s after the shell exits */
     if (jc_r.timeout_ms > 0 && jc_ms_since(jc_r.t0) > jc_r.timeout_ms) { jc_run_kill(jc_r.pid); jc_r.timed_out = 1; return 0; }
     return 1;
@@ -722,7 +734,7 @@ static int32_t jc_run_step(int32_t wait_ms, gs_rref out) {
 
 /* Cleans up. Returns exit code, 124 on timeout, 130 when the user cancelled. */
 static int32_t jc_run_end(gs_rref out) {
-    close(jc_r.fd);
+    if (jc_r.fd >= 0) close(jc_r.fd);
     signal(SIGINT, jc_r.old_int);
     if (!jc_r.reaped) waitpid(jc_r.pid, &jc_r.status, 0);
     int status = jc_r.status;

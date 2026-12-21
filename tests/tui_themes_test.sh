@@ -8,11 +8,9 @@ bin="${JGOOSE_BIN:-$root/jgoose}"
 command -v tmux >/dev/null || { echo "ok   skip: tmux unavailable"; exit 0; }
 work=$(mktemp -d)
 sock="jgoose-themes-$$"
-port=$((20000 + RANDOM % 20000))
-python3 "$root/tests/fixtures/fake_provider.py" "$port" "$work/requests.log" 2>/dev/null &
-srv=$!
-trap 'tmux -L "$sock" kill-server 2>/dev/null; kill $srv 2>/dev/null; rm -rf "$work"' EXIT
-for _ in $(seq 50); do (echo > /dev/tcp/127.0.0.1/$port) 2>/dev/null && break; sleep 0.1; done
+source "$root/tests/fixtures/start_fake_provider.sh"
+trap 'tmux -L "$sock" kill-server 2>/dev/null; stop_fake_provider; rm -rf "$work"' EXIT
+start_fake_provider "$work/requests.log" || exit 1
 unset ANTHROPIC_API_KEY OPENROUTER_API_KEY
 export JGOOSE_PROVIDER=openai OPENAI_API_KEY=sk-test JGOOSE_BASE_URL="http://127.0.0.1:$port/v1" JGOOSE_MODEL=fake-model JGOOSE_SANDBOX=off
 tmux -L "$sock" -f /dev/null new-session -d -s keep "sleep 300"
@@ -38,7 +36,7 @@ open_win() { # session home flags
 lavender='205;184;245'
 cfg="$work/a/config.json"
 
-open_win a a --yes
+open_win a a ""
 say a '/themes'; wait_for a 'gold  ' 5; check $? "/themes opens the colors" "$(cap a)"
 [ "$(cap a | grep -E '^[╭│╰].*[╮│╯]$' | tail -8 | LC_ALL=C tr -d '\200-\277' | LC_ALL=C awk '{print length($0)}' | LC_ALL=C sort -u | wc -l)" -eq 1 ]; check $? "the box is even" "$(cap a)"
 ! ccap a | grep -qF "$lavender"; check $? "starts on the current color" "$(ccap a)"
@@ -50,7 +48,7 @@ key a Down; key a Down; cap a | grep -F 'Running npm test' | grep -q '[◜◝◞
 key a Enter; wait_for a 'theme: lavender · arc' 5; check $? "says what was chosen" "$(cap a)"
 grep -qs '"theme":"lavender"' "$cfg" && grep -qs '"spinner":"arc"' "$cfg"; check $? "saves the choice" "$(cat "$cfg" 2>&1)"
 
-open_win b a --yes
+open_win b a "--allow bash"
 ccap b | grep -F 'normal' | grep -qF "$lavender"; check $? "a new window starts with it" "$(ccap b)"
 say b 'BASHCMD: sleep 3'; wait_for b 'Running sleep 3' 5
 seen=$(for _ in 1 2 3 4 5 6 7 8; do cap b | grep -F 'Running sleep 3' | grep -F 'esc to stop' | grep -o '[◜◝◞◟]'; sleep 0.15; done | LC_ALL=C sort -u | wc -l)

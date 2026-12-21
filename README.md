@@ -61,14 +61,19 @@ Pin a version or pick the install directory:
 curl -fsSL https://raw.githubusercontent.com/argonloop/jgoose/master/install.sh | JGOOSE_VERSION=0.5.0 JGOOSE_INSTALL_DIR=/usr/local/bin sh
 ```
 
-From a checkout or a downloaded archive:
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:70d4631e5c206adf5378158d43a33965591416a6831407a2fa8f497757f3b808 -->
+
+To install an archive you built with `scripts/release.sh` or downloaded yourself, pass its path explicitly:
 
 ```sh
-./install.sh                                   # uses dist/ built by scripts/release.sh
-./install.sh jgoose-0.5.0-linux-x86_64.tar.gz
+./install.sh dist/jgoose-0.5.0-linux-x86_64.tar.gz
 ```
 
-The installer picks the right archive for your OS and CPU and checks it against `SHA256SUMS`. It installs to `~/.local/bin/jgoose`. Set `JGOOSE_INSTALL_DIR` to install somewhere else, `JGOOSE_REPO` to download from a different `owner/repo`, and `JGOOSE_VERSION` to pin a release.
+With no archive argument, the installer downloads the release archive for your OS and CPU. Set `JGOOSE_REPO` to download from a different `owner/repo` and `JGOOSE_VERSION` to pin the download. The installer requires a matching entry in `SHA256SUMS` before extraction. For local installs, keep `SHA256SUMS` beside the archive. It installs to `~/.local/bin/jgoose` by default; set `JGOOSE_INSTALL_DIR` to change the destination.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 Then set a key and run it:
 
@@ -290,7 +295,7 @@ Once keys exist (or with `JGOOSE_ENCRYPT=1`, which creates them), every saved se
 
 Every tool call is appended to `~/.jgoose/audit/<session>.jsonl` as `{ts, tool, input_sha256, output_sha256, is_error, prev, hash}` with `hash = SHA-256(prev || line)`. `/audit` shows the last entries, and `/audit verify` reports the first modified, removed or reordered record. With keys, the chain head is signed with ML-DSA, which also catches records cut off the end.
 
-Caveats. The private keys live on the same disk, unencrypted, under the same account. The encryption therefore protects session files that are copied, synced or backed up without `~/.jgoose/keys`; it does not protect against anyone who can read your account's files. The same holds for signatures and the audit log: they detect accidental or third-party edits, but someone with your account can re-sign. Only file contents are encrypted, not names, sizes or timestamps. `/keys init --force` replaces keys and leaves older sealed sessions unreadable. These features need OpenSSL 3.5 or newer; a build against an older libcrypto reports them as unavailable and keeps plain sessions.
+Caveats. The private keys live on the same disk, unencrypted, under the same account. The encryption therefore protects session files that are copied, synced or backed up without `~/.jgoose/keys`; it does not protect against anyone who can read your account's files. The same holds for signatures and the audit log: they detect accidental or third-party edits, but someone with your account can re-sign. Only file contents are encrypted, not names, sizes or timestamps. `/keys init --force` replaces keys and leaves older sealed sessions unreadable. These features need OpenSSL 3.5 or newer; a build against an older libcrypto reports them as unavailable. If keys exist or `JGOOSE_ENCRYPT=1` is set, the save fails when encryption cannot be completed. Without either, sessions are saved as plain JSON.
 
 ## Building from source
 

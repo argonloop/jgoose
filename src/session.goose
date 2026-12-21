@@ -95,34 +95,28 @@ fn decode(text: const u8[:], history: jc::Msg[>..]&, err: u8[>..]&) -> bool {
     return true;
 }
 
-// True when sessions should be sealed: keys exist, or JGOOSE_ENCRYPT=1 (keys are then created).
-fn want_encrypt(cfg: const jc::Config&) -> bool {
-    if pq::have_keys(cfg) { return true; }
-    var e: u8[>..] = [];
-    guard ::env("JGOOSE_ENCRYPT", e) && e == "1" else { return false; }
-    var m: u8[>..] = [];
-    return pq::init_keys(cfg, false, m);
-}
-
 // Saves history to <cfg.home>/sessions/<cfg.session_id>.json, or .json.pqe (ML-KEM + AES-256-GCM)
-// when keys exist. With keys the written file also gets a detached ML-DSA signature (<file>.sig).
-// Returns false on IO error.
+// when keys exist or JGOOSE_ENCRYPT=1. Sealed files also get a detached ML-DSA signature (<file>.sig).
+// Returns false if required encryption or the session write fails.
 fn save(cfg: const jc::Config&, history: const jc::Msg[:]) -> bool {
     var out: u8[>..] = []; encode(history, out);
     var p:   u8[>..] = []; path_of(cfg, cfg.session_id, p);
-    if want_encrypt(cfg) {
-        var blob: u8[>..] = [];
-        if pq::seal(cfg, out, blob) {
-            let pe = str(p, ".pqe");
-            guard ::write_file_atomic(pe, blob) else { return false; }
-            pq::sign_file(cfg, blob, str(pe, ".sig"));
-            if ::file_exists(p) { ::delete_file(p); ::delete_file(str(p, ".sig")); }   // no plaintext copy left behind
-            return true;
+    let have_keys = pq::have_keys(cfg);
+    var e: u8[>..] = [];
+    if have_keys || (::env("JGOOSE_ENCRYPT", e) && e == "1") {
+        if !have_keys {
+            var m: u8[>..] = [];
+            guard pq::init_keys(cfg, false, m) else { return false; }
         }
+        var blob: u8[>..] = [];
+        guard pq::seal(cfg, out, blob) else { return false; }
+        let pe = str(p, ".pqe");
+        guard ::write_file_atomic(pe, blob) else { return false; }
+        pq::sign_file(cfg, blob, str(pe, ".sig"));
+        if ::file_exists(p) { ::delete_file(p); ::delete_file(str(p, ".sig")); }   // no plaintext copy left behind
+        return true;
     }
-    guard sys::write_swap(p, out) != 0 else { return false; }   // no fsync: rewritten every step, crash-safe
-    if pq::have_keys(cfg) { pq::sign_file(cfg, out, str(p, ".sig")); }
-    return true;
+    return sys::write_swap(p, out) != 0;   // no fsync: rewritten every step, crash-safe
 }
 
 // Reads a session file (sealed .json.pqe preferred, else plain .json) and returns its JSON in text.

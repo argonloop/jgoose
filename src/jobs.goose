@@ -8,7 +8,6 @@ import std;
 import os;
 import src.types;
 import src.sys;
-import src.config;
 import src.session;
 import src.meta;
 import src.undo;
@@ -30,7 +29,7 @@ fn state_of(cfg: const jc::Config&, id: const u8[:], out: u8[>..]&) {
     sys::fd_close(fd);
     out.clear();
     if get(str(d, "/state"), out) && out.len > 0 { return; }   // it ended between the two looks
-    var r = brtry::Result { ok: false, is_error: false, cost: 0.0, text: [] };
+    var r = brtry::Result { .. };
     brtry::read_result(str(d, "/result.json"), r);
     out.append(if !r.ok { "interrupted" } else if r.is_error { "failed" } else { "done" });
 }
@@ -65,8 +64,7 @@ fn runner(cfg: const jc::Config&, id: const u8[:]) -> i32 {
     var args:    u8[>..] = []; get(str(d, "/args"), args);
     var crashes: i64     = 0;
     loop {
-        var sp: u8[>..] = []; session::path_of(cfg, id, sp);
-        let saved = ::file_exists(sp) || ::file_exists(str(sp, ".pqe"));
+        let saved = session::exists(cfg, id);
         var cmd: u8[>..] = []; mcprpc::shell_quote(cmd, exe);
         if saved { cmd.append(" --json --continue --resume "); mcprpc::shell_quote(cmd, id); }
         else { cmd.append(" -p - --json --session "); mcprpc::shell_quote(cmd, id); }
@@ -74,7 +72,7 @@ fn runner(cfg: const jc::Config&, id: const u8[:]) -> i32 {
         if saved { cmd.append("/dev/null"); } else { mcprpc::shell_quote(cmd, str(d, "/prompt")); }
         cmd.append(" > "); mcprpc::shell_quote(cmd, str(d, "/result.json"));
         let code = sys::system(cmd);
-        var r = brtry::Result { ok: false, is_error: false, cost: 0.0, text: [] };
+        var r = brtry::Result { .. };
         brtry::read_result(str(d, "/result.json"), r);
         if r.ok { ::write_file_atomic(str(d, "/state"), if r.is_error { "failed\n" } else { "done\n" }); return 0; }
         if code == 1 || code == 2 { ::write_file_atomic(str(d, "/state"), "failed\n"); return 1; }   // refused to start: see the log
@@ -164,7 +162,7 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
     }
     if what == "show" {
         var m = meta::M {}; meta::load(cfg, id, m);
-        var r = brtry::Result { ok: false, is_error: false, cost: 0.0, text: [] }; brtry::read_result(str(d, "/result.json"), r);
+        var r = brtry::Result { .. }; brtry::read_result(str(d, "/result.json"), r);
         var p: u8[>..] = []; get(str(d, "/prompt"), p);
         out.append(str("job ", id, ": ", s, "\ntask: ", p, "\ncost: $")); format_flt(out, m.cost, 4);
         if r.ok { out.append(str("\n\n", trim(r.text))); }

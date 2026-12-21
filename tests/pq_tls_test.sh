@@ -10,8 +10,9 @@ root=$(pwd)
 bin="$root/jgoose"
 [ -x "$bin" ] || { echo "FAIL jgoose binary missing (goose build jgoose.goose)"; exit 1; }
 work=$(mktemp -d)
+source "$root/tests/fixtures/start_fake_provider.sh"
 pids=()
-trap 'for p in "${pids[@]}"; do kill $p 2>/dev/null; done; rm -rf "$work"' EXIT
+trap 'for srv in "${pids[@]}"; do stop_fake_provider; done; rm -rf "$work"' EXIT
 
 fails=0
 check() { if [ "$1" = 0 ]; then echo "ok   $2"; else echo "FAIL $2"; [ $# -gt 2 ] && echo "  got: $3"; fails=$((fails+1)); fi; }
@@ -55,34 +56,32 @@ printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\n' > ext.cnf
 export SSL_CERT_FILE="$work/ca.pem"
 
 serve() {  # serve <groups or ""> -> sets port
-    port=$((20000 + RANDOM % 20000))
     FAKE_TLS_CERT=srv.pem FAKE_TLS_KEY=srv.key FAKE_TLS_GROUPS="$1" \
-        python3 "$root/tests/fixtures/fake_provider.py" "$port" "$work/req-$port.log" 2>>"$work/server.err" &
-    pids+=($!)
-    for _ in $(seq 50); do (echo > /dev/tcp/127.0.0.1/$port) 2>/dev/null && break; sleep 0.1; done
+        start_fake_provider "$2" || { pids+=("$srv"); return 1; }
+    pids+=("$srv")
 }
 
-serve ""   # server defaults: ML-KEM offered alongside classical groups
+serve "" "$work/req-pq.log" || exit 1   # server defaults: ML-KEM offered alongside classical groups
 pq=$port
-out=$(JGOOSE_BASE_URL="https://localhost:$pq/v1" "$bin" -p "quantum safe" 2>&1); rc=$?
+out=$(JGOOSE_BASE_URL="https://127.0.0.1:$pq/v1" "$bin" -p "quantum safe" 2>&1); rc=$?
 [ $rc = 0 ] && [ "$out" = "pong: quantum safe" ]; check $? "require: turn over TLS to an ML-KEM server" "$out"
-grp=$(python3 -c 'import json,sys; print(json.loads(open(sys.argv[1]).readline())["tls_group"])' "$work/req-$pq.log" 2>&1)
+grp=$(python3 -c 'import json,sys; print(json.loads(open(sys.argv[1]).readline())["tls_group"])' "$work/req-pq.log" 2>&1)
 [ "$grp" = "X25519MLKEM768" ]; check $? "negotiated key exchange is X25519MLKEM768" "$grp"
 
-serve "X25519:secp256r1"   # classical-only server
+serve "X25519:secp256r1" "$work/req-cl.log" || exit 1   # classical-only server
 cl=$port
-out=$(JGOOSE_BASE_URL="https://localhost:$cl/v1" "$bin" -p "downgrade me" 2>&1); rc=$?
+out=$(JGOOSE_BASE_URL="https://127.0.0.1:$cl/v1" "$bin" -p "downgrade me" 2>&1); rc=$?
 [ $rc != 0 ] && has "$out" "post-quantum TLS is required"; check $? "require: classical-only server is refused with a hint" "$out"
 has "$out" "retrying" && r=1 || r=0; check $r "require: a policy refusal is not retried" "$out"
-[ ! -s "$work/req-$cl.log" ]; check $? "require: no request reached the classical server"
-out=$(JGOOSE_PQ_TLS=prefer JGOOSE_BASE_URL="https://localhost:$cl/v1" "$bin" -p "classical ok" 2>&1); rc=$?
+[ ! -s "$work/req-cl.log" ]; check $? "require: no request reached the classical server"
+out=$(JGOOSE_PQ_TLS=prefer JGOOSE_BASE_URL="https://127.0.0.1:$cl/v1" "$bin" -p "classical ok" 2>&1); rc=$?
 [ $rc = 0 ] && [ "$out" = "pong: classical ok" ]; check $? "prefer: classical-only server is allowed" "$out"
-out=$(JGOOSE_PQ_TLS=prefer JGOOSE_BASE_URL="https://localhost:$pq/v1" "$bin" -p "still pq" 2>&1)
-grp=$(tail -1 "$work/req-$pq.log" | python3 -c 'import json,sys; print(json.loads(sys.stdin.read())["tls_group"])' 2>&1)
+out=$(JGOOSE_PQ_TLS=prefer JGOOSE_BASE_URL="https://127.0.0.1:$pq/v1" "$bin" -p "still pq" 2>&1)
+grp=$(tail -1 "$work/req-pq.log" | python3 -c 'import json,sys; print(json.loads(sys.stdin.read())["tls_group"])' 2>&1)
 [ "$grp" = "X25519MLKEM768" ]; check $? "prefer: ML-KEM is chosen when the server has it" "$grp"
 
 unset SSL_CERT_FILE
-out=$(JGOOSE_BASE_URL="https://localhost:$pq/v1" "$bin" -p "untrusted" 2>&1); rc=$?
+out=$(JGOOSE_BASE_URL="https://127.0.0.1:$pq/v1" "$bin" -p "untrusted" 2>&1); rc=$?
 [ $rc != 0 ]; check $? "certificate is still verified (untrusted CA refused)" "$out"
 
 exit $((fails > 0))

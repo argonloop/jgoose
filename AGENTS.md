@@ -39,3 +39,9 @@ Goose gotchas found so far:
   src/mcp.goose, src/subagent.goose (mcp-subagents lane).
 - Headless: `jgoose -p "task" [--json] [--yes] [--model id@provider]` (ui-commands lane, in jgoose.goose) prints the final answer,
   or with --json one object: {"result","session","model","usage":{"input_tokens","output_tokens"},"cost_usd","is_error"}.
+
+## Security
+
+- Post-quantum by default, and no change may weaken that default. New crypto and new connections use ML-KEM or ML-DSA, with no silent classical fallback.
+- The only exceptions are the ones the README documents: the `JGOOSE_PQ_TLS=prefer|off` opt-outs, plain http to localhost, and classical WebPKI server certificates. Ask before adding another.
+- Guides: ~/dev/factory/TSF/tsf-post-quantum-migrator

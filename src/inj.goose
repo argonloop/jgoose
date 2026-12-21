@@ -9,6 +9,7 @@ import src.sys;
 import src.ui;
 import src.meta;
 import src.sandbox;
+import src.tools;
 
 var off:     bool    = false;   // --no-guard, /guard off, JGOOSE_GUARD=off
 var trusted: bool    = false;   // the user chose to trust this session in spite of it
@@ -29,7 +30,7 @@ fn contained(cfg: const jc::Config&) -> bool {
 // --yes and remembered tool names do not cover this mutating tool right now. Edits stay inside the project and can be undone.
 fn suspends(cfg: const jc::Config&, name: const u8[:]) -> bool {
     guard active() else { return false; }
-    if name == "write" || name == "edit" || name == "multiedit" { return false; }
+    if tools::is_edit(name) { return false; }
     if (name == "bash" || name == "subagent") && contained(cfg) { return false; }
     return true;
 }

@@ -12,6 +12,7 @@ import src.ui;
 import src.sandbox;
 import src.proof;
 import src.inj;
+import src.mcp_rpc;
 
 let DIR = ".jgoose-try";
 
@@ -23,11 +24,7 @@ fn parse_approaches(arg: const u8[:], out: const u8[:][>..]&) -> u8[>..] {
 }
 
 // Single-quoted shell word.
-fn sq(s: const u8[:], out: u8[>..]&) {
-    out.push('\'');
-    for c in s { if c == '\'' { out.append("'\\''"); } else { out.push(c); } }
-    out.push('\'');
-}
+fn sq(s: const u8[:], out: u8[>..]&) { mcprpc::shell_quote(out, s); }
 
 fn git(cwd: const u8[:], args: const u8[:], out: u8[>..]&) -> i32 {
     return sys::run(str(sys::GIT, " ", args), cwd, 120000, out);
@@ -144,8 +141,7 @@ fn tests_line(text: const u8[:], out: u8[>..]&) {
     var done = false;
     each_split(text, '\n') {
         guard !done;
-        var low: u8[>..] = [];
-        for c in it { low.push(if c >= 'A' && c <= 'Z' { c + 32 } else { c }); }
+        var low: u8[>..] = []; low.append(it); to_lower(low);
         if find(low, "test") >= 0 { ui::oneline(out, trim(it), 100); done = true; }
     };
 }
@@ -171,7 +167,7 @@ fn best(top: const u8[:], st: const State&) -> i64 {
     var b: i64 = 0; var cost = 0.0;
     for i in 1..st.n + 1 {
         guard check_result(top, i) == 0;
-        var r = Result { ok: false, is_error: false, cost: 0.0, text: [] };
+        var r = Result { .. };
         read_result(str(top, "/", DIR, "/", i, ".json"), r);
         if r.ok && (b == 0 || r.cost < cost) { b = i; cost = r.cost; }
     }
@@ -188,7 +184,7 @@ fn run_checks(cfg: const jc::Config&, d: const u8[:], gds: const GitDir[:], chec
         let wt = str(d, "/", i);
         ::delete_file(str(wt, ".check"));
         guard go && gd.p.len > 0 && ::is_dir(wt) && wt.len <= 1024;
-        var r = Result { ok: false, is_error: false, cost: 0.0, text: [] }; read_result(str(wt, ".json"), r);
+        var r = Result { .. }; read_result(str(wt, ".json"), r);
         let wary = !inj::off && (!r.ok || r.untrusted || inj::active());   // what it read (unknown without a result) may have told it to change what the check runs
         var c2 = copy(cfg); c2.cwd.clear(); c2.cwd.append(wt);
         sandbox::strict = old_strict || wary;
@@ -228,7 +224,7 @@ fn summary(top: const u8[:], st: const State&, out: u8[>..]&) {
     var checked = false;
     for i in 1..st.n + 1 {
         var ap: u8[>..] = []; ::read_file(str(top, "/", DIR, "/", i, ".prompt.approach"), ap);
-        var r = Result { ok: false, is_error: false, cost: 0.0, text: [] };
+        var r = Result { .. };
         read_result(str(top, "/", DIR, "/", i, ".json"), r);
         let chk = check_result(top, i);
         let status = if !r.ok { "failed (no result)" } else if r.is_error { "error" } else { "done" };
@@ -331,7 +327,7 @@ fn run_try(cfg: const jc::Config&, history: const jc::Msg[:], arg0: const u8[:])
         k++;
         guard gd.p.len > 0;
         var o: u8[>..] = []; let wt = str(d, "/", k);
-        var r = Result { ok: false, is_error: false, cost: 0.0, text: [] }; read_result(str(wt, ".json"), r);
+        var r = Result { .. }; read_result(str(wt, ".json"), r);
         var fl: u8[>..] = []; if !inj::off && (!r.ok || r.untrusted || inj::active()) { own_filter(gd.p, wt, fl); }
         if fl.len > 0 {
             ::write_file(str(wt, ".refused"), "");

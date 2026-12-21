@@ -11,6 +11,7 @@ import src.theme;
 import src.look;
 import src.inj;
 import src.proof;
+import src.pqcrypto;
 
 // allow: comma-separated tools pre-approved for the session (--allow, used by subagents to inherit grants).
 struct Args { resume: u8[..64], allow: u8[..512] = "", list_sessions: bool, help: bool, version: bool, tls_info: bool = false, plain: bool, print: bool = false, json: bool = false, stdin_read: bool = false, session: u8[..64] = "", go_on: bool = false, prompt: u8[>..] }
@@ -77,7 +78,8 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
     }
     guard fits(home, 1000, "JGOOSE_HOME", err) else { return false; }
     cfg.home.clear(); cfg.home.append(home);
-    ::make_dir(home); ::make_dir(str(home, "/sessions"));
+    // private to you: sessions hold whole conversations, and everything else in the home is jgoose's own state
+    pq::native_mkdir_private(home); pq::native_mkdir_private(str(home, "/sessions"));
 
     // provider selection: flags > env > config file > key-based default
     var flag_provider: u8[>..] = []; var flag_model: u8[>..] = [];

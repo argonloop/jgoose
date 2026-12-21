@@ -4,6 +4,8 @@ import std;
 import json;
 import src.types;
 import src.sys;
+import src.oauth;
+import src.oauth_claude;
 import src.ui;
 import src.pricing;
 import src.config;
@@ -20,6 +22,7 @@ fn auth_headers(cfg: const jc::Config&, out: u8[>..]&) {
 // tools_json: the Anthropic-style tool array from tools::schema_json.
 // Returns false with err filled on failure (history untouched).
 fn complete_once(cfg: const jc::Config&, system: const u8[:], tools_json: const u8[:], history: jc::Msg[>..]&, usage: jc::Usage&, err: u8[>..]&) -> bool {
+    if cfg.provider == "claude" { return claude_turn(cfg, system, tools_json, history, usage, err); }
     let anthropic = cfg.provider == "anthropic";
     var url:  u8[>..] = [];
     var base: u8[>..] = [];
@@ -29,7 +32,8 @@ fn complete_once(cfg: const jc::Config&, system: const u8[:], tools_json: const 
     url.append(base);
     var headers: u8[>..] = [];
     headers.append("Content-Type: application/json\nAccept: text/event-stream\n");
-    auth_headers(cfg, headers);
+    if oauth::supported(cfg.provider) { guard oauth::authorize(cfg.provider, cfg.base_url, headers, err) else { return false; } }
+    else { auth_headers(cfg, headers); }
     var body: u8[>..] = [];
     if anthropic {
         url.append("/v1/messages");
@@ -95,6 +99,7 @@ fn complete_once(cfg: const jc::Config&, system: const u8[:], tools_json: const 
     if has_data { sse_dispatch(anthropic, ev, p, cur_id, cur_name, cur_text, blocks, perr); }
     let status = sys::stream_status(h);
     sys::stream_close(h);
+    if status == 401 && oauth::supported(cfg.provider) { format(err, "provider: HTTP 401; use /login ", cfg.provider); return false; }
     guard status >= 200 && status < 300 else { format(err, "provider: HTTP ", status, ": "); short_error(raw, err); return false; }
     guard !p.failed else { format(err, "provider: stream error: ", perr); return false; }
     flush(p, cur_id, cur_name, cur_text, blocks);
@@ -667,4 +672,62 @@ fn complete_retry(cfg: const jc::Config&, system: const u8[:], tools_json: const
         }
         attempt++;
     }
+}
+
+// Claude Code performs inference only. Return at most one structured tool request
+// to the normal jgoose approval and execution loop. Never put history in argv.
+let CLAUDE_SCHEMA = "{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"},\"tool\":{\"type\":\"string\"},\"arguments\":{\"type\":\"string\"}},\"required\":[\"text\",\"tool\",\"arguments\"],\"additionalProperties\":false}";
+fn offered(tools: const u8[:], name: const u8[:]) -> bool {
+    var doc: json::Node[>..] = []; var dec: u8[>..] = [];
+    let root, _ = json::parse(tools, doc, dec); guard root else { return false; }
+    var c = root.first;
+    while c {
+        let n, ok = json::as_string(json::member(c, "name"));
+        if ok && n == name { return true; }
+        c .= c.next;
+    }
+    return false;
+}
+fn claude_reply(raw: const u8[:], tools: const u8[:], history: jc::Msg[>..]&, usage: jc::Usage&, err: u8[>..]&) -> bool {
+    var doc: json::Node[>..] = []; var dec: u8[>..] = [];
+    let root, _ = json::parse(raw, doc, dec);
+    guard root else { err.append("Invalid Claude CLI response"); return false; }
+    let failed, _f = json::as_bool(json::member(root, "is_error"));
+    guard !failed else { err.append("Claude CLI request failed; check /auth and /model"); return false; }
+    let u = json::member(root, "usage");
+    let input, _i = json::as_i64(json::member(u, "input_tokens"));
+    let output, _o = json::as_i64(json::member(u, "output_tokens"));
+    let cost, _c = json::as_f64(json::member(root, "total_cost_usd"));
+    let obj = json::member(root, "structured_output");
+    let text, ok = json::as_string(if obj { json::member(obj, "text") } else { json::member(root, "result") });
+    let name, _n = json::as_string(json::member(obj, "tool"));
+    let args, _a = json::as_string(json::member(obj, "arguments"));
+    guard ok && (text.len > 0 || name.len > 0) else { err.append("Empty Claude CLI response"); return false; }
+    var blocks: jc::Block[>..] = [];
+    if text.len > 0 { blocks.push(jc::Block { kind: jc::TEXT, is_error: false, id: "", name: "", text: text }); }
+    if name.len > 0 {
+        guard offered(tools, name) && valid_object(args) else { err.append("Invalid Claude tool request"); return false; }
+        blocks.push(jc::Block { kind: jc::TOOL_USE, is_error: false, id: str("cli_", history.len), name: name, text: args });
+    }
+    usage.input_tokens += input; usage.last_input_tokens = input; usage.output_tokens += output; usage.cost_usd += cost;
+    if text.len > 0 { ui::stream_text(text); }
+    history.push(jc::Msg { role: jc::ASSISTANT, blocks: copy(blocks) });
+    return true;
+}
+fn claude_turn(cfg: const jc::Config&, system: const u8[:], tools: const u8[:], history: jc::Msg[>..]&, usage: jc::Usage&, err: u8[>..]&) -> bool {
+    for c in cfg.model { guard tok_char(c) || c == ':' else { err.append("Invalid Claude model"); return false; } }
+    let auth = oclaude::status();
+    guard auth == "signed in" else { format(err, "Claude: ", auth, "; use /login claude"); return false; }
+    var cmd: u8[>..] = [];
+    format(cmd, "-p --output-format json --tools '' --strict-mcp-config --disable-slash-commands --no-session-persistence --model '", cfg.model, "'");
+    if trim(tools).len > 2 { format(cmd, " --json-schema '", CLAUDE_SCHEMA, "'"); }
+    var prompt: u8[>..] = [];
+    prompt.append("Respond as the assistant to the following conversation. Follow its system instructions. For structured output, return text, tool (empty for final answers), and arguments (JSON object encoded as a string). Only request tools listed in the conversation.\n");
+    var body: u8[>..] = []; anthropic_body(cfg, system, tools, history, body);
+    oclaude::no_mentions(body, prompt);
+    var raw: u8[>..] = [];
+    let rc = oclaude::run(cmd, prompt, 600, raw);
+    if rc == -2 { stopped = true; err.append("cancelled"); return false; }
+    guard rc == 0 else { format(err, "Claude CLI failed (exit ", rc, "); check /auth and /model"); return false; }
+    return claude_reply(raw, tools, history, usage, err);
 }

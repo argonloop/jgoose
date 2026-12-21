@@ -5,6 +5,7 @@ import os;
 import json;
 import src.types;
 import src.sys;
+import src.oauth;
 import src.sandbox;
 import src.router;
 import src.theme;
@@ -33,7 +34,14 @@ fn home_only(cfg: jc::Config&) {
 
 fn set_provider_defaults(cfg: jc::Config&, p: const u8[:]) {
     cfg.provider.clear(); cfg.model.clear(); cfg.base_url.clear();
-    if p == "openai" {
+    if p == "claude" {
+        cfg.provider.append("claude"); cfg.model.append("sonnet");
+    } else if oauth::supported(p) {
+        cfg.provider.append(p);
+        let model = oauth::setting(if p == "azure" { "JGOOSE_AZURE_DEPLOYMENT" } else { "JGOOSE_OAUTH_MODEL" });
+        if model.len > 0 && model.len <= 128 { cfg.model.append(model); } else { cfg.model.append("gpt-4o-mini"); }
+        let url = oauth::base(p); if url.len <= 256 { cfg.base_url.append(url); }
+    } else if p == "openai" {
         cfg.provider.append("openai"); cfg.model.append("gpt-5.4-mini"); cfg.base_url.append("https://api.openai.com/v1");
     } else if p == "local" || p == "ollama" {
         cfg.provider.append("local"); cfg.model.append("llama3.2"); cfg.base_url.append(LOCAL_URL);   // OpenAI-compatible client
@@ -46,7 +54,7 @@ fn set_provider_defaults(cfg: jc::Config&, p: const u8[:]) {
 
 // Ollama's OpenAI-compatible endpoint; provider "local" (alias "ollama") needs no API key.
 let LOCAL_URL = "http://localhost:11434/v1";
-fn is_provider(p: const u8[:]) -> bool { return p == "anthropic" || p == "openai" || p == "openrouter" || p == "local" || p == "ollama"; }
+fn is_provider(p: const u8[:]) -> bool { return oauth::supported(p) || p == "anthropic" || p == "claude" || p == "openai" || p == "openrouter" || p == "local" || p == "ollama"; }
 
 // Provider defaults + the provider's API key from the environment (none for local).
 fn use_provider(cfg: jc::Config&, p: const u8[:]) {
@@ -240,7 +248,7 @@ fn load(cfg: jc::Config&, args: Args&, err: u8[>..]&) -> bool {
 
 fn usage() {
     print("usage: jgoose [options] [prompt...]");
-    print("  --provider P   anthropic | openai | openrouter | local (Ollama, alias ollama)");
+    print("  --provider P   anthropic | claude | openai | openrouter | azure | oauth | local (Ollama, alias ollama)");
     print("  --model M      model name");
     print("  --resume ID    continue a saved session");
     print("  --sessions     list saved sessions");
@@ -277,6 +285,8 @@ fn usage() {
 
 // User-facing provider name: OpenRouter runs on the OpenAI-compatible client, so derive it from the URL.
 fn provider_label(cfg: const jc::Config&) -> const u8[:] {
+    if oauth::supported(cfg.provider) { return cfg.provider[..]; }
+    if cfg.provider == "claude" { return "claude"; }
     if cfg.provider == "local" { return "local"; }
     if find(cfg.base_url, "openrouter.ai") >= 0 { return "openrouter"; }
     if cfg.provider == "anthropic" { return "anthropic"; }

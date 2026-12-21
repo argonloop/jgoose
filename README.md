@@ -82,6 +82,10 @@ export OPENROUTER_API_KEY=sk-or-...     # or ANTHROPIC_API_KEY / OPENAI_API_KEY
 jgoose
 ```
 
+For Claude subscription OAuth, install [Claude Code](https://code.claude.com/docs/en/setup),
+start `jgoose`, and run `/login claude`. Already signed in? Use `/model sonnet@claude`.
+The CLI handles OAuth and inference; `/auth` checks status. [Details](docs/oauth.md#claude).
+
 ## Usage
 
 ```sh
@@ -100,7 +104,7 @@ git diff | jgoose -p - --model anthropic/claude-sonnet-5.5@openrouter
 
 | Flag | |
 |---|---|
-| `--provider P` | `openrouter`, `anthropic` or `openai` |
+| `--provider P` | `openrouter`, `anthropic`, `claude` (OAuth via CLI) or `openai` |
 | `--model M` | model id, or `id@provider` |
 | `-p PROMPT` | headless: print only the final answer (`-` reads stdin) |
 | `--json` | headless, JSON output |
@@ -166,7 +170,7 @@ Type `/help` for the full list, or `/help <command>` for details.
 | | |
 |---|---|
 | Session | `/clear` `/resume` `/sessions` `/rewind` `/save` `/rename` `/export` `/copy` `/compact` `/info` `/cost` `/usage` |
-| Model | `/model` `/fallback` `/effort` `/fast` `/auth` `/config` |
+| Model | `/model` `/fallback` `/effort` `/fast` `/auth` `/login` `/logout` `/config` |
 | Look | `/themes`, `/ui` |
 | Work | `/plan` `/plan-mode` `/review` `/commit` `/commit-push` `/fix` `/improve` `/refactor` `/orchestrate` `/btw` `/todos` `/git` |
 | Safety | `/undo` `/permissions` `/guard` `/rules` `/hooks` `/hooks trust` |

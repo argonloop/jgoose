@@ -61,14 +61,19 @@ Pin a version or pick the install directory:
 curl -fsSL https://raw.githubusercontent.com/argonloop/jgoose/master/install.sh | JGOOSE_VERSION=0.5.0 JGOOSE_INSTALL_DIR=/usr/local/bin sh
 ```
 
-From a checkout or a downloaded archive:
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:70d4631e5c206adf5378158d43a33965591416a6831407a2fa8f497757f3b808 -->
+
+To install an archive you built with `scripts/release.sh` or downloaded yourself, pass its path explicitly:
 
 ```sh
-./install.sh                                   # uses dist/ built by scripts/release.sh
-./install.sh jgoose-0.5.0-linux-x86_64.tar.gz
+./install.sh dist/jgoose-0.5.0-linux-x86_64.tar.gz
 ```
 
-The installer picks the right archive for your OS and CPU and requires a matching entry in `SHA256SUMS` before unpacking. For a local archive, keep the trusted `SHA256SUMS` from the same release or build beside it. It installs to `~/.local/bin/jgoose`. Set `JGOOSE_INSTALL_DIR` to install somewhere else, `JGOOSE_REPO` to download from a different `owner/repo`, and `JGOOSE_VERSION` to pin a release.
+With no archive argument, the installer downloads the release archive for your OS and CPU. Set `JGOOSE_REPO` to download from a different `owner/repo` and `JGOOSE_VERSION` to pin the download. The installer requires a matching entry in `SHA256SUMS` before extraction. For local installs, keep `SHA256SUMS` beside the archive. It installs to `~/.local/bin/jgoose` by default; set `JGOOSE_INSTALL_DIR` to change the destination.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 Then set a key and run it:
 
@@ -236,7 +241,7 @@ Shell commands run by the bash tool can be sandboxed. It is on by default with `
 - `--sandbox` / `--no-sandbox`, or `JGOOSE_SANDBOX=on|off|net` (`net` = sandbox with network allowed). Flag beats env beats the default.
 - `/sandbox on|off|net|status` changes the mode for the session and shows the backend.
 - When on, commands may write only under the project dir and the temp dirs, never the jgoose home (`~/.jgoose`), and IP networking is blocked. Reads are allowed everywhere.
-- Backends: macOS `sandbox-exec` (generated SBPL profile), Linux `bwrap` (read-only `/`, writable binds, `--unshare-net`), else `unshare -rn` (network only), else a warning and no sandbox.
+- Backends: macOS `sandbox-exec` (generated SBPL profile), Linux `bwrap` (read-only `/`, writable binds, `--unshare-net`), or `unshare -rn` (network only, mode `on`). Backends must be installed in a protected system directory (`/usr/bin` or Linux `/bin`) outside the writable paths. If no trusted backend can enforce the mode, shell commands are blocked until you change the mode or explicitly disable the sandbox.
 - Subagents inherit the mode through `JGOOSE_SANDBOX`. `/try` approaches run without asking, so they are sandboxed unless you chose a mode yourself. A blocked command's output ends with a `[sandbox]` note saying how to allow it.
 
 Not covered: reads (secrets in `~/.ssh` etc. are readable), MCP servers, hooks and subagent processes themselves (only bash-tool style `jc_run` commands are wrapped), the built-in write/edit tools (they run in-process), unix-socket access (e.g. a Docker socket), and data sent through allowed writable dirs. With the `unshare` fallback file writes are not restricted.
@@ -290,7 +295,7 @@ Once keys exist (or with `JGOOSE_ENCRYPT=1`, which creates them), every saved se
 
 Every tool call is appended to `~/.jgoose/audit/<session>.jsonl` as `{ts, tool, input_sha256, output_sha256, is_error, prev, hash}` with `hash = SHA-256(prev || line)`. `/audit` shows the last entries, and `/audit verify` reports the first modified, removed or reordered record. With keys, the chain head is signed with ML-DSA, which also catches records cut off the end.
 
-Caveats. The private keys live on the same disk, unencrypted, under the same account. The encryption therefore protects session files that are copied, synced or backed up without `~/.jgoose/keys`; it does not protect against anyone who can read your account's files. The same holds for signatures and the audit log: they detect accidental or third-party edits, but someone with your account can re-sign. Only file contents are encrypted, not names, sizes or timestamps. `/keys init --force` replaces keys and leaves older sealed sessions unreadable. These features need OpenSSL 3.5 or newer; a build against an older libcrypto reports them as unavailable and keeps plain sessions.
+Caveats. The private keys live on the same disk, unencrypted, under the same account. The encryption therefore protects session files that are copied, synced or backed up without `~/.jgoose/keys`; it does not protect against anyone who can read your account's files. The same holds for signatures and the audit log: they detect accidental or third-party edits, but someone with your account can re-sign. Only file contents are encrypted, not names, sizes or timestamps. `/keys init --force` replaces keys and leaves older sealed sessions unreadable. These features need OpenSSL 3.5 or newer; a build against an older libcrypto reports them as unavailable. If keys exist or `JGOOSE_ENCRYPT=1` is set, the save fails when encryption cannot be completed. Without either, sessions are saved as plain JSON.
 
 ## Building from source
 

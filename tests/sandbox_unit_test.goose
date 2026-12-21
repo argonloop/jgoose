@@ -27,9 +27,9 @@ fn main() {
     var pn: u8[>..] = []; sandbox::profile("/w\n", true, pn);
     check(!has(pn, "network"), "net mode allows network");
 
-    var b: u8[>..] = []; sandbox::bwrap_spec("/w\n", false, b);
-    check(has(b, "bwrap\x00--ro-bind\x00/\x00/\x00") && has(b, "--bind\x00/w\x00/w\x00") && has(b, "--unshare-net\x00"), "bwrap spec");
-    var bn: u8[>..] = []; sandbox::bwrap_spec("/w\n", true, bn);
+    var b: u8[>..] = []; sandbox::bwrap_spec("/usr/bin/bwrap", "/w\n", false, b);
+    check(has(b, "/usr/bin/bwrap\x00--ro-bind\x00/\x00/\x00") && has(b, "--bind\x00/w\x00/w\x00") && has(b, "--unshare-net\x00"), "bwrap spec");
+    var bn: u8[>..] = []; sandbox::bwrap_spec("/usr/bin/bwrap", "/w\n", true, bn);
     check(!has(bn, "--unshare-net"), "bwrap net mode");
 
     // real enforcement through sys::run
@@ -39,13 +39,33 @@ fn main() {
     ::make_dir(str(cwd, "/build")); ::make_dir(dir);
     cfg.cwd.clear(); cfg.cwd.append(dir);
     var jh: u8[>..] = []; ::env("JGOOSE_HOME", jh); cfg.home.clear(); cfg.home.append(jh);
+    // A backend prefix must never search PATH, even for an ordinary system command.
+    var bare: u8[>..] = []; sandbox::arg(bare, "true");
+    sys::sandbox_set(bare, "");
+    var refused: u8[>..] = [];
+    check(sys::run(":", dir, 5000, refused) == 127 && has(refused, "cannot start"), "bare sandbox executable refused");
+    sys::sandbox_set("", "");
+
+    var path: u8[>..] = []; ::env("PATH", path);
+    sys::setenv("PATH", dir);
     let be = sandbox::backend();
-    print("backend: ", be);
-    if jh.len > 0 {
-        var cf:   u8[>..] = [];
-        var plat: u8[>..] = [];
-        if sys::is_macos() != 0 { plat.append("macos"); } else { plat.append("linux"); }
-        check(::read_file(str(jh, "/sandbox_backend"), cf) && has(cf, be) && has(cf, plat), "backend cached under JGOOSE_HOME");
+    sys::setenv("PATH", path);
+    print("backend with project-only PATH: ", be);
+    if be == "none" {
+        var w: u8[>..] = []; var o: u8[>..] = [];
+        check(!sandbox::apply(cfg, sandbox::ON, w) && sys::run(":", dir, 5000, o) == 127
+              && has(o, "shell commands are blocked"), "missing backend blocks shell");
+        sandbox::apply(cfg, sandbox::OFF, w);
+    } else {
+        var tmp: u8[>..] = []; ::env("TMPDIR", tmp);
+        sys::setenv("TMPDIR", "/usr");
+        var w: u8[>..] = []; var o: u8[>..] = [];
+        // Linux can also use /bin on non-merged systems.
+        if starts_with(sandbox::backend_path, "/bin/") { sys::setenv("TMPDIR", "/bin"); }
+        check(!sandbox::apply(cfg, sandbox::ON, w) && sys::run(":", dir, 5000, o) == 127
+              && has(o, "shell commands are blocked"), "writable backend ancestor blocks shell");
+        sys::setenv("TMPDIR", tmp);
+        sandbox::apply(cfg, sandbox::OFF, w);
     }
     if be == "sandbox-exec" || be == "bwrap" {
         var w: u8[>..] = [];
@@ -53,7 +73,9 @@ fn main() {
         var e: u8[>..] = []; ::env("JGOOSE_SANDBOX", e);
         check(e == "on", "env exported for children");
         var o: u8[>..] = [];
-        check(sys::run("touch inside.txt && echo made", dir, 10000, o) == 0 && has(o, "made"), "write inside cwd allowed");
+        sys::setenv("PATH", dir);
+        check(sys::run("/usr/bin/touch inside.txt && echo made", dir, 10000, o) == 0 && has(o, "made"), "sandbox launch ignores project-only PATH");
+        sys::setenv("PATH", path);
         var o2: u8[>..] = [];
         var hd: u8[>..] = []; ::env("HOME", hd);
         let rc = sys::run(str("touch '", hd, "/jgoose_sandbox_outside.txt'"), dir, 10000, o2);

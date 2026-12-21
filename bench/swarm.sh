@@ -30,8 +30,8 @@ subjectAltName = IP:127.0.0.1
 EOF
 (umask 077; openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
     -subj '/CN=jgoose swarm fixture' -config "$work/tls.cnf" -keyout "$work/key.pem" -out "$work/cert.pem") || exit 1
-FAKE_TLS_CERT="$work/cert.pem" FAKE_TLS_KEY="$work/key.pem" FAKE_TLS_GROUPS= FAKE_PROVIDER_READY_FILE="$work/port" \
-    python3 tests/fixtures/fake_provider.py 0 "$work/req.log" & srv=$!
+FAKE_TLS_CERT="$work/cert.pem" FAKE_TLS_KEY="$work/key.pem" FAKE_TLS_GROUPS= \
+    python3 tests/fixtures/fake_provider.py 0 "$work/req.log" "$work/port" & srv=$!
 provider_failed() { echo "Swarm fixture provider $1" >&2; exit 1; }
 port=
 # Allow up to 20s for cold Python/TLS startup on hosted runners.

@@ -3,6 +3,7 @@ namespace clicmd;
 import std;
 import os;
 import src.sys;
+import src.mcp_rpc;
 
 let HOOK_MARK = "# jgoose-hook: pre-commit";
 let DEFAULT_HOOK_TASK = "Review this staged git diff (in <stdin>) for bugs, leaked secrets and broken code. Reply BLOCK on the first line followed by the reasons if this commit must not go in; otherwise reply OK on the first line with a one-line summary.";
@@ -11,11 +12,7 @@ let INSTALL_URL = "https://raw.githubusercontent.com/argonloop/jgoose/master/ins
 fn err(msg: const u8[:]) { ::write_stderr(str("jgoose: ", msg, "\n")); }
 
 // Shell single-quote: abc -> 'abc', it's -> 'it'\''s'.
-fn sq(out: u8[>..]&, s: const u8[:]) {
-    out.push('\'');
-    for c in s { if c == '\'' { out.append("'\\''"); } else { out.push(c); } }
-    out.push('\'');
-}
+fn sq(out: u8[>..]&, s: const u8[:]) { mcprpc::shell_quote(out, s); }
 
 // Runs a command line through /bin/sh with the terminal inherited (stdin/stdout/stderr). Returns exit code.
 fn shell(cmd: const u8[:]) -> i32 { return sys::system(cmd); }
@@ -187,7 +184,7 @@ fn ensure_remote(host: const u8[:]) -> bool {
     let pre = str("ssh -o BatchMode=yes ", qh, " ");
     var ru: u8[>..] = [];
     guard capture(str(pre, "uname -sm"), ru) == 0 else { err(str("cannot reach ", host, " non-interactively: ", trim(ru))); return false; }
-    var lu: u8[>..] = []; capture("uname -sm", lu);
+    var lu: u8[>..] = []; sys::uname_sm(lu);
     if same_platform(lu, ru) {
         var exe: u8[>..] = []; self_path(exe);
         var qe:  u8[>..] = []; sq(qe, exe);

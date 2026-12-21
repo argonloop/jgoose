@@ -1,0 +1,1 @@
+fizz.sh N should print 1 to N, with Fizz for multiples of 3, Buzz for multiples of 5 and FizzBuzz for both. It only prints the numbers. Fix it.

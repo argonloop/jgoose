@@ -29,10 +29,13 @@ case "$(uname -s)" in
     *) die "unsupported OS: $(uname -s) (macOS and Linux only)" ;;
 esac
 
-sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
+sha256() {
+    if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi
+}
 
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
+ARCHIVE="$TMP/archive.tar.gz"
 
 # 1. Find the archive: argument, local dist/, or a download.
 TARBALL=""
@@ -55,26 +58,41 @@ if [ -z "$TARBALL" ]; then
     NAME="jgoose-${TAG#v}-$PLAT.tar.gz"
     BASE="https://github.com/$REPO/releases/download/$TAG"
     say "Downloading $NAME ..."
-    curl -fSL --progress-bar "$BASE/$NAME" -o "$TMP/$NAME" || die "download failed: $BASE/$NAME"
-    if curl -fsSL "$BASE/SHA256SUMS" -o "$TMP/SHA256SUMS" 2>/dev/null; then
-        want=$(grep " $NAME\$" "$TMP/SHA256SUMS" | cut -d' ' -f1)
-        [ -z "$want" ] || [ "$want" = "$(sha256 "$TMP/$NAME")" ] || die "checksum mismatch for $NAME"
-    fi
-    TARBALL="$TMP/$NAME"
+    curl -fSL --progress-bar "$BASE/$NAME" -o "$ARCHIVE" || die "download failed: $BASE/$NAME"
+    SUMS="$TMP/SHA256SUMS"
+    curl -fsSL "$BASE/SHA256SUMS" -o "$SUMS" || die "download failed: $BASE/SHA256SUMS"
 else
-    # Verify and extract the same private copy of the local archive.
-    LOCAL_COPY="$TMP/local.tar.gz"
-    cat < "$TARBALL" > "$LOCAL_COPY" || die "could not copy archive: $TARBALL"
-    SUMS="$(dirname "$TARBALL")/SHA256SUMS"
-    if [ -f "$SUMS" ]; then
-        want=$(grep " $(basename "$TARBALL")\$" "$SUMS" | cut -d' ' -f1)
-        [ -z "$want" ] || [ "$want" = "$(sha256 "$LOCAL_COPY")" ] || die "checksum mismatch for $TARBALL"
-    fi
-    TARBALL="$LOCAL_COPY"
+    NAME=${TARBALL##*/}
+    case "$TARBALL" in
+        */*) SUMS="${TARBALL%/*}/SHA256SUMS" ;;
+        *) SUMS=./SHA256SUMS ;;
+    esac
+    # Verify and extract the same private copy, even if the source path changes.
+    cat < "$TARBALL" > "$ARCHIVE" || die "could not copy archive: $TARBALL"
 fi
+[ -f "$SUMS" ] && [ -r "$SUMS" ] || die "checksum manifest missing or unreadable: $SUMS"
+
+# sha256sum and shasum write a digest, a space, a mode marker, and the filename.
+want=$(LC_ALL=C ARCHIVE_NAME="$NAME" awk '
+    {
+        sep = index($0, " ")
+        marker = substr($0, sep + 1, 1)
+        if (sep && (marker == " " || marker == "*") &&
+            substr($0, sep + 2) == ENVIRON["ARCHIVE_NAME"]) {
+            count++
+            digest = substr($0, 1, sep - 1)
+        }
+    }
+    END {
+        if (count != 1 || length(digest) != 64 || digest ~ /[^0-9A-Fa-f]/) exit 1
+        print tolower(digest)
+    }
+' < "$SUMS") || die "expected exactly one valid SHA-256 entry for $NAME in $SUMS"
+got=$(sha256 < "$ARCHIVE") || die "could not compute SHA-256 for $NAME"
+[ "$want" = "${got%% *}" ] || die "checksum mismatch for $NAME"
 
 # 2. Unpack and install.
-tar -xzf "$TARBALL" -C "$TMP"
+tar -xzf "$ARCHIVE" -C "$TMP"
 BIN=$(find "$TMP" -type f -name jgoose | head -1)
 [ -n "$BIN" ] || die "archive has no jgoose binary"
 mkdir -p "$DEST"

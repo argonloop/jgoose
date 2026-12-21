@@ -20,7 +20,8 @@ Every agent gets the same prompt in an empty directory, on Claude Haiku 4.5. See
 One `subagent` tool call with 50 tasks, offline against `tests/fixtures/fake_provider.py`. Each child jgoose
 makes one bash tool call (`sleep 1; exit 0`) and then answers, so a task takes about 1.3 s. Peak RSS is the
 sum over the harness and every jgoose child it spawned, sampled every 100 ms with `ps` (other jgoose
-processes on the machine are not counted).
+processes on the machine are not counted). The benchmark uses Python 3 and the `openssl` CLI to serve and
+authenticate a temporary HTTPS fixture on loopback.
 
 ```
 goose build jgoose.goose && bench/swarm.sh 50 12    # args: n_tasks, JGOOSE_MAX_PARALLEL

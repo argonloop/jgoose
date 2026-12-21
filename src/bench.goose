@@ -318,9 +318,14 @@ fn compare(a: const u8[:], b: const u8[:], report: u8[>..]&) -> i32 {
         col(report, g.task, 28); let before: u8[>..] = if g.ra > 0 { str(g.pa, "/", g.ra) } else { "-" }; col(report, before, 8);
         let after: u8[>..] = if g.rb > 0 { str(g.pb, "/", g.rb) } else { "-" }; report.append(after); report.append("\n");
     }
-    let ma = median(ca); let mb = median(cb);
+    // a side with no readable result has an unknown cost: do not let that read as cheaper
+    var ma = median(ca); var mb = median(cb);
+    if ca.len == 0 && cb.len > 0 { ma = mb; }
+    if cb.len == 0 && ca.len > 0 { mb = ma; }
     report.append(str("\ntasks passed: ", pass_a, " -> ", pass_b, "\nmedian cost per run: "));
-    money(report, ma); report.append(" -> "); money(report, mb); report.append("\n");
+    money(report, ma); report.append(" -> ");
+    if cb.len == 0 && ca.len > 0 { report.append("unknown"); } else { money(report, mb); }
+    report.append("\n");
     if nnew > 0 { report.append(str("newly failing: ", newly, "\n")); }
     let v = verdict(pass_a, pass_b, nnew, ma, mb);
     report.append(str("verdict: ", VERDICTS[v as i64], "\n"));

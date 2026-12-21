@@ -91,8 +91,12 @@ fn subagent_preview(output: const u8[:], out: u8[>..]&) {
     };
 }
 
-// A short summary of a tool's JSON input: the most telling string field, else the raw JSON.
-fn summarize(out: u8[>..]&, input_json: const u8[:]) {
+// A short summary of a tool's JSON input: the most telling string field, else the raw JSON. Approval questions use it,
+// so it keeps the command exactly as written.
+fn summarize(out: u8[>..]&, input_json: const u8[:]) { summarize_as(out, input_json, false); }
+// The same for a tool row: paths are shown from the project folder, shortened before the cut so the file name stays.
+fn summarize_row(out: u8[>..]&, input_json: const u8[:]) { summarize_as(out, input_json, true); }
+fn summarize_as(out: u8[>..]&, input_json: const u8[:], short: bool) {
     let keys = ["command", "file_path", "path", "pattern", "query", "url"];
     for k in keys {
         let pat = str("\"", k, "\"");
@@ -107,7 +111,7 @@ fn summarize(out: u8[>..]&, input_json: const u8[:]) {
             if rest[i] == '\\' && i + 1 < rest.len { let c = rest[i + 1]; v.push(if c == 'n' || c == 't' || c == 'r' { ' ' } else { c }); i += 2; }
             else { v.push(rest[i]); i++; }
         }
-        var rv: u8[>..] = []; rel(v, rv);   // shorten before cutting, so a long path keeps its file name
+        var rv: u8[>..] = []; if short { rel(v, rv); } else { rv.append(v); }
         oneline(out, rv, 100);
         return;
     }
@@ -144,7 +148,7 @@ fn rel(s: const u8[:], out: u8[>..]&) {
 }
 fn tool_start(name: const u8[:], input_json: const u8[:]) {
     var l0: u8[>..] = [];
-    if !summarize_tool(l0, name, input_json) { summarize(l0, input_json); }
+    if !summarize_tool(l0, name, input_json) { summarize_row(l0, input_json); }
     var l: u8[>..] = []; l.append(l0);
     if tv::active {
         var about: u8[>..] = [];

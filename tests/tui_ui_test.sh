@@ -21,23 +21,26 @@ export JGOOSE_PROVIDER=openai OPENAI_API_KEY=sk-test JGOOSE_BASE_URL="http://127
 tmux -L "$sock" -f /dev/null new-session -d -s keep "sleep 300"
 W=100
 
-cap() { tmux -L "$sock" capture-pane -p -t "$1"; }
+t() { printf "=%s:" "$1"; }   # exact session name: "k" must never mean "keep" or "k2"
+cap() { tmux -L "$sock" capture-pane -p -t "$(t "$1")"; }
 wait_for() { # session text seconds
     for _ in $(seq $(($3 * 10))); do cap "$1" | grep -qF -- "$2" && return 0; sleep 0.1; done; return 1; }
 open_win() { # session home dir flags
     mkdir -p "$3"
     tmux -L "$sock" new-session -d -x $W -y 60 -s "$1" -c "$3" -e JGOOSE_HOME="$work/home-$2" "$bin $4"
     wait_for "$1" "normal" 30; }   # a wait ends as soon as the text appears; slow CI runners need the margin
-say() { tmux -L "$sock" send-keys -t "$1" -l "$2"; sleep 0.3; tmux -L "$sock" send-keys -t "$1" Enter; }
-key() { tmux -L "$sock" send-keys -t "$1" "$2"; sleep 0.4; }
+say() { # types the text, waits until it shows in the input box, then presses Enter; fails if it never shows
+    tmux -L "$sock" send-keys -t "$(t "$1")" -l "$2"; wait_for "$1" "$2" 10; local rc=$?
+    tmux -L "$sock" send-keys -t "$(t "$1")" Enter; return $rc; }
+key() { tmux -L "$sock" send-keys -t "$(t "$1")" "$2"; sleep 0.4; }
 # results go to a file per section, so the sections can run at once
 check() { if [ "$1" = 0 ]; then echo "ok   $2"; else echo "FAIL $2"; echo "$3" | sed 's/^/     /'; fi; }
-widest() { tmux -L "$sock" capture-pane -J -p -t "$1" |   # -J: a line tmux wrapped counts at its full width
+widest() { tmux -L "$sock" capture-pane -J -p -t "$(t "$1")" |   # -J: a line tmux wrapped counts at its full width
     LC_ALL=C tr -d '\200-\277' | LC_ALL=C awk '{ if (length($0) > m) m = length($0) } END { print m + 0 }'; }
 md() { # paste a message that the fake model echoes back as markdown
     printf 'Here it is:\n\n## Markdown basics\n\nSome text.\n\n- **bold** words\n\n```sh\necho hello\n```' > "$work/md.$1"
-    tmux -L "$sock" load-buffer -b "m$1" "$work/md.$1"; tmux -L "$sock" paste-buffer -p -b "m$1" -t "$1"; sleep 0.5
-    tmux -L "$sock" send-keys -t "$1" Enter; wait_for "$1" "echo hello" 20; }
+    tmux -L "$sock" load-buffer -b "m$1" "$work/md.$1"; tmux -L "$sock" paste-buffer -p -b "m$1" -t "$(t "$1")"; sleep 0.5
+    tmux -L "$sock" send-keys -t "$(t "$1")" Enter; wait_for "$1" "echo hello" 20; }
 conversation() { # session style
     say "$1" "/ui $2"; wait_for "$1" "layout: $2" 5
     say "$1" 'WRITE a small file'; wait_for "$1" 'done writing' 20
@@ -86,7 +89,8 @@ style_focus() {
 }
 picker() {
     open_win k k "$work/k/proj" --yes
-    say k 'WRITE a small file'; wait_for k 'done writing' 20; check $? "the first message gets its answer" "$(cap k)"
+    say k 'WRITE a small file'; check $? "the first message reaches the input box" "$(cap k)"
+    wait_for k 'done writing' 20; check $? "the first message gets its answer" "$(cap k)"
     say k '/ui'; wait_for k 'compact  ' 5; check $? "/ui lists the layouts" "$(cap k)"
     key k Down; wait_for k '┃ WRITE a small file' 10; check $? "the chat previews the highlighted layout" "$(cap k)"
     key k Escape; sleep 0.3; ! cap k | grep -qF '┃' && ! grep -qs '"ui"' "$work/home-k/config.json"

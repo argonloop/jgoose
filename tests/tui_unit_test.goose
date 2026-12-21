@@ -269,7 +269,11 @@ fn main() {
     {   // a long path loses the project folder before it is cut, and tool output is shown as it is
         var root: u8[>..] = []; root.append("/r"); for k in 110 { root.push('x'); }
         tv::active = true; tv::files_root.clear(); tv::files_root.append(root);
-        var sm: u8[>..] = []; ui::summarize(sm, str("{\"file_path\":\"", root, "/src/f.txt\"}"));
+        var sm: u8[>..] = []; ui::summarize_row(sm, str("{\"file_path\":\"", root, "/src/f.txt\"}"));
+        tv::files_root.clear(); tv::files_root.append("/a/b");
+        var ap: u8[>..] = []; ui::summarize(ap, "{\"command\":\"cd /tmp; rm /a/b/out.txt\"}");
+        var ar: u8[>..] = []; ui::summarize_row(ar, "{\"command\":\"cd /tmp; rm /a/b/out.txt\"}");
+        tv::files_root.clear(); tv::files_root.append(root);
         tv::clear_transcript();
         ui::tool_start("read", str("{\"file_path\":\"", root, "/c.ts\"}"));
         ui::tool_end("read", str("const root = \"", root, "/config\";"), false);
@@ -277,6 +281,8 @@ fn main() {
         ui::tool_end("write", str("created 3 bytes to ", root, "/x.txt"), false);
         tv::active = false; tv::files_root.clear();
         print("");   // the calls above drew the window: start the results on a new line
+        check(ap[..] == "cd /tmp; rm /a/b/out.txt", str("an approval question keeps the command as written: ", ap));
+        check(ar[..] == "cd /tmp; rm out.txt", str("a tool row shortens the same command: ", ar));
         check(sm[..] == "src/f.txt", str("a long project path keeps its file name: ", sm));
         check(find(tv::tr, "const root = \"/rxxxxxxxxx") >= 0 && find(tv::tr, "const root = \"config") < 0, "tool output is not rewritten");
         check(find(tv::tr, "created 3 bytes to x.txt") >= 0, "the write status line is shortened");

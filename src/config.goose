@@ -8,6 +8,7 @@ import src.sys;
 import src.sandbox;
 import src.router;
 import src.theme;
+import src.look;
 import src.inj;
 import src.proof;
 
@@ -173,6 +174,7 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
             else if key == "budget" { router::budget_usd = json::read_number(r); }
             else if key == "theme" { theme::color = max(theme::index_color(json::read_string(r, scratch)), 0); }
             else if key == "spinner" { theme::shape = max(theme::index_shape(json::read_string(r, scratch)), 0); }
+            else if key == "ui" { look::cur = max(look::index(json::read_string(r, scratch)), 0); }
             else { json::skip(r); }
         };
         if !json::finish(r) { err.append(str("config.json: ", json::message(r))); return false; }
@@ -308,7 +310,7 @@ fn keep_router_keys(text: const u8[:], out: u8[>..]&) {
     var r = json::reader(text);
     json::each_member(r) { key =>
         let keep = key == "budget" || key == "router" || key == "router_cheap" || key == "router_strong"
-            || key == "theme" || key == "spinner";
+            || key == "theme" || key == "spinner" || key == "ui";
         var k: u8[>..] = []; k.append(key);
         let a = r.pos;
         json::skip(r);
@@ -327,12 +329,13 @@ fn save_theme(cfg: const jc::Config&) -> bool {
             var k: u8[>..] = []; k.append(key);
             let a = r.pos;
             json::skip(r);
-            if k != "theme" && k != "spinner" && r.pos > a { json::format_key(out, k); out.append(trim(text[a..r.pos])); out.append(",\n  "); }
+            if k != "theme" && k != "spinner" && k != "ui" && r.pos > a { json::format_key(out, k); out.append(trim(text[a..r.pos])); out.append(",\n  "); }
         };
         if !json::finish(r) { return false; }
     }
     json::format_key(out, "theme"); json::format_string(out, theme::COLORS[theme::color]);
     out.append(",\n  "); json::format_key(out, "spinner"); json::format_string(out, theme::SHAPES[theme::shape]);
+    out.append(",\n  "); json::format_key(out, "ui"); json::format_string(out, look::NAMES[look::cur]);
     out.append("\n}\n");
     return ::write_file_atomic(path, out);
 }

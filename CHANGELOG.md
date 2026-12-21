@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- `/ui`: five chat layouts, `classic` (the default), `airy`, `compact`, `cards` and `focus`, with a live preview. The choice is saved in `config.json` as `ui`, and the `/themes` colors carry through.
+- Tool rows show how long the tool took, in every layout but `classic`.
+
+### Fixed
+- A long folder path no longer pushes the right edge of the start box out of line.
+- Tool rows and their output show paths inside the project from the project folder (`out.txt`, not the full path).
+
 ## [0.5.0] - 2026-12-20
 
 **After updating:** `--yes` no longer covers risky actions once a session has read a web page, search result, MCP output or a file outside the project. `-p` scripts that fetch pages and then commit or run unsandboxed commands stop part way; pass `--no-guard` for the old behavior. Web searches after such a read need `--allow websearch`, because `--allow webfetch` no longer covers them.

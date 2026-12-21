@@ -91,8 +91,12 @@ fn subagent_preview(output: const u8[:], out: u8[>..]&) {
     };
 }
 
-// A short summary of a tool's JSON input: the most telling string field, else the raw JSON.
-fn summarize(out: u8[>..]&, input_json: const u8[:]) {
+// A short summary of a tool's JSON input: the most telling string field, else the raw JSON. Approval questions use it,
+// so it keeps the command exactly as written.
+fn summarize(out: u8[>..]&, input_json: const u8[:]) { summarize_as(out, input_json, false); }
+// The same for a tool row: paths are shown from the project folder, shortened before the cut so the file name stays.
+fn summarize_row(out: u8[>..]&, input_json: const u8[:]) { summarize_as(out, input_json, true); }
+fn summarize_as(out: u8[>..]&, input_json: const u8[:], short: bool) {
     let keys = ["command", "file_path", "path", "pattern", "query", "url"];
     for k in keys {
         let pat = str("\"", k, "\"");
@@ -107,7 +111,8 @@ fn summarize(out: u8[>..]&, input_json: const u8[:]) {
             if rest[i] == '\\' && i + 1 < rest.len { let c = rest[i + 1]; v.push(if c == 'n' || c == 't' || c == 'r' { ' ' } else { c }); i += 2; }
             else { v.push(rest[i]); i++; }
         }
-        oneline(out, v, 100);
+        var rv: u8[>..] = []; if short { rel(v, rv); } else { rv.append(v); }
+        oneline(out, rv, 100);
         return;
     }
     oneline(out, input_json, 100);
@@ -125,9 +130,26 @@ fn stream_thinking(s: const u8[:]) {
     if !in_thinking { in_thinking = true; esc(DIM); ::write_stdout("thinking: "); esc(RESET); }
     esc(ITAL); ::write_stdout(s); esc(RESET); ::flush_stdout(); }
 
+// Paths inside the project folder shown from it: "out.txt" for "<cwd>/out.txt". Chat window only.
+fn path_char(c: u8) -> bool {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        || c == '/' || c == '.' || c == '_' || c == '-' || c == '~'
+        || c == '+' || c == '@' || c == '%' || c == ',' || c >= 0x80;   // = and : stay breaks, so x=<cwd>/f is still shortened
+}
+fn rel(s: const u8[:], out: u8[>..]&) {
+    guard tv::active && tv::files_root.len > 1 else { out.append(s); return; }
+    let root = str(tv::files_root, "/");
+    var i = 0;
+    while i < s.len {
+        let at_start = i == 0 || !path_char(s[i - 1]);   // only the folder at the start of a path, never inside one
+        if at_start && i + root.len <= s.len && s[i..i + root.len] == root[..] { i += root.len; continue; }
+        out.push(s[i]); i++;
+    }
+}
 fn tool_start(name: const u8[:], input_json: const u8[:]) {
-    var l: u8[>..] = [];
-    if !summarize_tool(l, name, input_json) { summarize(l, input_json); }
+    var l0: u8[>..] = [];
+    if !summarize_tool(l0, name, input_json) { summarize_row(l0, input_json); }
+    var l: u8[>..] = []; l.append(l0);
     if tv::active {
         var about: u8[>..] = [];
         var cv:    u8[>..] = [];
@@ -146,7 +168,10 @@ fn tool_end(name: const u8[:], output: const u8[:], is_error: bool) {
     var prev: u8[>..] = [];
     var lines = 0; var total = 0;
     let cap = if find(output, "\n@@ ") >= 0 { 16 } else { 3 };   // diffs from edit/write get a longer preview
-    each_split(output, '\n') { if lines < cap && it.len > 0 { prev.append("  "); oneline(prev, it, 120); prev.push('\n'); lines++; } total++; };
+    each_split(output, '\n') { if lines < cap && it.len > 0 { var r: u8[>..] = [];
+        // only the status line write and edit print about the file; other output is shown as it is
+        if lines == 0 && (name == "write" || name == "edit" || name == "multiedit") { rel(it, r); } else { r.append(it); }
+        prev.append("  "); oneline(prev, r, 120); prev.push('\n'); lines++; } total++; };
     if tv::active {
         tv::finish_tool(!is_error);
         tlane::tool_end(name, output, is_error, ::clock());

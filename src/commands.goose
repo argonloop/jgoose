@@ -25,6 +25,7 @@ import src.cmd_audit;
 import src.cmd_models;
 import src.router;
 import src.theme;
+import src.look;
 import src.cmd_branch;
 import src.cmd_trust;
 
@@ -47,7 +48,7 @@ let NAMES = ["help", "quit", "exit", "version", "id", "info", "context", "usage"
              "commit", "commit-push", "merge", "plan", "improve", "refactor", "orchestrate", "review", "fix", "triage", "btw", "compact",
              "effort", "fast", "init", "memory", "permissions", "plan-mode",
              "export", "copy", "undo", "cost", "fallback", "mcp", "hooks",
-             "sandbox", "audit", "keys", "budget", "router", "local", "branch", "try", "compare", "themes",
+             "sandbox", "audit", "keys", "budget", "router", "local", "branch", "try", "compare", "themes", "ui",
              "until", "guard", "rules", "receipt", "jobs"];
 let SHORT = ["Show commands, or /help <command>", "Exit jgoose", "Exit jgoose", "Show jgoose version", "Show session ID and version",
              "Show session metadata and token usage", "Show provider/model/cwd and context size", "Show session token usage",
@@ -69,6 +70,7 @@ let SHORT = ["Show commands, or /help <command>", "Exit jgoose", "Exit jgoose", 
              "Session spending cap (/budget <usd>|off)", "Pick cheap or strong model per turn (/router on|off)", "Use a local model (/local [model])",
              "Branch the session at a message (/branch [N])", "Try two approaches in parallel worktrees (/try a | b)", "Compare /try results",
              "Colors and moving shape of the status line (/themes [color] [shape])",
+             "Layout of the chat (/ui classic|airy|compact|cards|focus)",
              "A turn is done only when this command passes (/until <command>|off)", "Injection guard (/guard on|off|trust)",
              "Commands always allowed in this project (/rules remove <n>)", "Receipts of checked work (/receipt verify <file>)",
              "Background runs (/jobs show|log|stop|resume <id>)"];
@@ -132,6 +134,7 @@ fn long_help(name: const u8[:], out: u8[>..]&) -> bool {
     else if name == "memory" { out.append("/memory\nShow the instruction files loaded into the system prompt (AGENTS.md, CLAUDE.md, JGOOSE.md) and the global memory path.\n\n#<note>\nAppend a project note to ./JGOOSE.md."); }
     else if name == "permissions" { out.append("/permissions\nShow the permission mode, --yes state and the tools allowed for this session.\n\n/permissions reset\nClear the session allow-list."); }
     else if name == "plan-mode" { out.append("/plan-mode\nToggle plan mode: read-only research and planning, write/edit/bash are refused."); }
+    else if name == "ui" { out.append("/ui\nPick the layout of the chat, with a live preview (plain mode: prints the list).\n\n/ui <name>\nSet it by name: classic, airy, compact, cards or focus. /ui default goes back to classic.\n\nThe colors still come from /themes."); }
     else if name == "themes" || name == "theme" { out.append("/themes\nPick the colors and the moving shape of the status line, with a live preview (plain mode: prints the list).\n\n/themes <color> <shape>\nSet one or both by name, for example /themes lavender breathing.\n\n/themes default\nGo back to gold and square."); }
     else if name == "fast" { out.append("/fast\nToggle fast mode. Not supported by this provider yet."); }
     else if cmdsb::help(name, out) || cmdau::help(name, out) || cmdmd::help(name, out) || cmdbr::help(name, out) || cmdtr::help(name, out) {}
@@ -348,7 +351,7 @@ fn select_model(cfg: jc::Config&, spec: const u8[:]) { switch_model(cfg, spec); 
 // Saves the current /themes choice and says what it is.
 fn save_theme(cfg: const jc::Config&) {
     let saved = config::save_theme(cfg);
-    ui::info(str("theme: ", theme::COLORS[theme::color], " · ", theme::SHAPES[theme::shape], if saved { "  (saved)" } else { "  (this session only: cannot write config.json)" }));
+    ui::info(str("theme: ", theme::COLORS[theme::color], " · ", theme::SHAPES[theme::shape], " · layout: ", look::NAMES[look::cur], if saved { "  (saved)" } else { "  (this session only: cannot write config.json)" }));
 }
 
 fn switch_model(cfg: jc::Config&, arg: const u8[:]) {
@@ -672,6 +675,12 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
         var un: u8[>..] = []; mcp::untrusted_notice(cfg, un);
         if un.len > 0 { out.push('\n'); out.append(un); }
         ui::info(trim_end(out)); return NONE;
+    }
+    if cmd == "ui" {
+        if arg.len == 0 { var out: u8[>..] = []; look::show(out); ui::info(out); }
+        else if look::choose(arg) { save_theme(cfg); }
+        else { ui::error(str("unknown layout: ", arg, " (/ui lists them)")); }
+        return 0;
     }
     if cmd == "themes" || cmd == "theme" {
         if arg.len == 0 { var out: u8[>..] = []; theme::show(out); ui::info(out); }

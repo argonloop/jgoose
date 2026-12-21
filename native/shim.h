@@ -586,8 +586,8 @@ static int jc_input_cancel(void) {
 }
 
 /* Sandbox (O5): while jc_sb_argv is set, jc_run execs  <prefix...> /bin/sh -c cmd  instead of /bin/sh -c cmd.
-   spec = NUL-separated prefix args (empty disables); hint is appended to the output of a failed command
-   whose output looks like a sandbox denial. jc_proc_open is never wrapped. */
+   spec = NUL-separated prefix args. An empty spec with a message blocks commands; both empty disables.
+   With a prefix, hint is appended to output that looks like a sandbox denial. jc_proc_open is never wrapped. */
 static char **jc_sb_argv = NULL;
 static int jc_sb_argc = 0;
 static char *jc_sb_hint = NULL;
@@ -604,6 +604,23 @@ static void jc_sandbox_set(sl_u8 spec, sl_u8 hint) {
             if (i > st) { char *a = malloc((size_t)(i - st) + 1); memcpy(a, spec.data + st, (size_t)(i - st)); a[i - st] = 0; jc_sb_argv[jc_sb_argc++] = a; }
             st = i + 1;
         }
+    }
+}
+/* Backend paths come from the system allowlist in sandbox.goose. Require a regular
+   executable and a root-owned, non-writable chain, with no symlink components.
+   Check effective identity before using access(), which checks the real identity. */
+static int jc_sb_trusted(const char *path) {
+    char resolved[PATH_MAX];
+    if (path[0] != '/' || geteuid() != getuid() || getegid() != getgid() ||
+        !realpath(path, resolved) || strcmp(path, resolved) != 0 || access(path, X_OK) != 0) return 0;
+    for (int file = 1; ; file = 0) {
+        struct stat st;
+        if (lstat(resolved, &st) != 0 || st.st_uid != 0 || (st.st_mode & (S_IWGRP | S_IWOTH)) ||
+            !(file ? S_ISREG(st.st_mode) : S_ISDIR(st.st_mode)) || access(resolved, W_OK) == 0) return 0;
+        if (!strcmp(resolved, "/")) return 1;
+        char *slash = strrchr(resolved, '/');
+        if (slash == resolved) slash[1] = 0;
+        else *slash = 0;
     }
 }
 static int32_t jc_is_macos(void) {
@@ -659,9 +676,10 @@ static int32_t jc_run_start(sl_u8 cmd, sl_u8 cwd, int64_t timeout_ms, gs_rref ou
         if (jc_sb_argv) {
             jc_sb_argv[jc_sb_argc] = "/bin/sh"; jc_sb_argv[jc_sb_argc + 1] = "-c";
             jc_sb_argv[jc_sb_argc + 2] = c; jc_sb_argv[jc_sb_argc + 3] = NULL;
-            execvp(jc_sb_argv[0], jc_sb_argv);
+            if (jc_sb_trusted(jc_sb_argv[0])) execv(jc_sb_argv[0], jc_sb_argv);
             dprintf(2, "sandbox: cannot start %s\n", jc_sb_argv[0]);
-        } else execl("/bin/sh", "sh", "-c", c, (char *)NULL);
+        } else if (jc_sb_hint && jc_sb_hint[0]) dprintf(2, "%s\n", jc_sb_hint);
+        else execl("/bin/sh", "sh", "-c", c, (char *)NULL);
         _exit(127);
     }
     close(fds[1]);

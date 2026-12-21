@@ -37,7 +37,7 @@ extern fn proc_exit_code(h: i32) -> i32 = "jc_proc_exit_code";
 extern fn proc_kill(h: i32) = "jc_proc_kill";
 extern fn proc_term(h: i32) = "jc_proc_term";
 extern fn proc_close(h: i32) = "jc_proc_close";
-extern fn sandbox_set(spec: const u8[:], hint: const u8[:]) = "jc_sandbox_set"; // NUL-separated jc_run prefix argv, "" = off
+extern fn sandbox_set(spec: const u8[:], hint: const u8[:]) = "jc_sandbox_set"; // NUL-separated jc_run prefix argv; empty spec blocks with hint, or disables with empty hint
 extern fn is_macos() -> i32 = "jc_is_macos";
 extern fn setenv(name: const u8[:], val: const u8[:]) -> i32 = "jc_setenv";     // "" val unsets
 extern fn spawn_detached(cmd: const u8[:], cwd: const u8[:], log: const u8[:]) -> i32 = "jc_spawn_detached";  // own session, output appended to log; pid or -1

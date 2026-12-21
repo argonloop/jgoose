@@ -12,9 +12,10 @@ let OFF: i32 = 0;
 let ON:  i32 = 1;
 let NET: i32 = 2;
 
-var mode:          i32     = 0;
-var backend_name:  u8[>..] = [];  // "" = not probed yet
-var home_override: u8[>..] = [];   // cfg.home from init(), used for the backend cache
+var mode:         i32     = 0;
+var backend_name: u8[>..] = [];   // "" = not probed yet
+var backend_path: u8[>..] = [];   // exact system path used in the successful probe
+var blocked = false;    // requested mode cannot be started safely
 var enforced = false;   // a backend that restricts both writes and network is installed
 var strict = false;     // set by the injection guard: also protect .git, and cut local sockets and other apps
 var git_safe = false;   // strict mode can keep commands from planting something git runs later
@@ -64,8 +65,8 @@ fn profile(dirs: const u8[:], allow_net: bool, out: u8[>..]&) {
 fn arg(out: u8[>..]&, a: const u8[:]) { out.append(a); out.push(0); }
 
 // NUL-separated argv prefix for bwrap.
-fn bwrap_spec(dirs: const u8[:], allow_net: bool, out: u8[>..]&) {
-    arg(out, "bwrap"); arg(out, "--ro-bind"); arg(out, "/"); arg(out, "/");
+fn bwrap_spec(exe: const u8[:], dirs: const u8[:], allow_net: bool, out: u8[>..]&) {
+    arg(out, exe); arg(out, "--ro-bind"); arg(out, "/"); arg(out, "/");
     arg(out, "--dev"); arg(out, "/dev"); arg(out, "--proc"); arg(out, "/proc");
     each_split(dirs, '\n') { d =>
         if d.len > 0 { arg(out, "--bind"); arg(out, d); arg(out, d); }
@@ -159,77 +160,45 @@ fn writable_dirs(cfg: const jc::Config&, out: u8[>..]&) {
     if sys::is_macos() != 0 { add_dir(out, "/private/var/folders"); }
 }
 
-fn ok_run(cmd: const u8[:]) -> bool {
+// Probe through the same native path validation and exec used for real commands.
+fn try_backend(name: const u8[:], exe: const u8[:]) -> bool {
+    var spec: u8[>..] = [];
+    if name == "bwrap" { bwrap_spec(exe, "", false, spec); }
+    else {
+        arg(spec, exe);
+        if name == "sandbox-exec" { arg(spec, "-p"); arg(spec, "(version 1)(allow default)"); }
+        else { arg(spec, "-rn"); }
+    }
+    sys::sandbox_set(spec, "");
     var o: u8[>..] = [];
-    return sys::run(cmd, "", 5000, o) == 0;
-}
-
-// The jgoose home used for the backend cache: cfg.home from init(), else JGOOSE_HOME, else $HOME/.jgoose.
-fn set_home(cfg: const jc::Config&) {
-    home_override.clear();
-    if cfg.home.len > 0 { home_override.append(cfg.home); }
-}
-
-fn sandbox_home(out: u8[>..]&) {
-    if home_override.len > 0 { out.append(home_override); return; }
-    var h: u8[>..] = [];
-    if ::env("JGOOSE_HOME", h) && h.len > 0 { out.append(h); return; }
-    h.clear();
-    if ::env("HOME", h) && h.len > 0 { out.append(h); out.append("/.jgoose"); }
-}
-
-fn home_cache_path(out: u8[>..]&) {
-    var h: u8[>..] = [];
-    sandbox_home(h);
-    if h.len > 0 { out.append(h); out.append("/sandbox_backend"); }
-}
-
-fn plat_name() -> const u8[:] {
-    if sys::is_macos() != 0 { return "macos"; }
-    return "linux";
-}
-
-fn is_backend_name(w: const u8[:]) -> bool {
-    return w == "sandbox-exec" || w == "bwrap" || w == "unshare" || w == "none";
-}
-
-// Reads the cached backend ("<name>\n<platform>\n") if it matches this machine; anything else is a miss.
-fn cached_backend() -> bool {
-    var path: u8[>..] = []; home_cache_path(path);
-    guard path.len > 0 else { return false; }
-    var t: u8[>..] = [];
-    guard ::read_file(path, t) else { return false; }
-    let s = trim(t);
-    let k = find(s, "\n");
-    guard k > 0 else { return false; }
-    let w = trim(s[0..k]);
-    let p = trim(s[k + 1..]);
-    guard p == plat_name() && is_backend_name(w) else { return false; }
-    backend_name.append(w);
+    let rc = sys::run(":", "", 5000, o);
+    sys::sandbox_set("", "");
+    if rc != 0 { return false; }
+    backend_name.append(name);
+    backend_path.append(exe);
     return true;
 }
 
-fn save_backend(w: const u8[:]) {
-    var path: u8[>..] = []; home_cache_path(path);
-    guard path.len > 0 else { return; }
-    var h: u8[>..] = []; sandbox_home(h);
-    if h.len > 0 && !::is_dir(h) { ::make_dir(h); }
-    ::write_file_atomic(path, str(w, "\n", plat_name(), "\n"));   // best effort
-}
-
-// "sandbox-exec" | "bwrap" | "unshare" | "none". Probed once (while no prefix is installed), then cached on disk
-// under the jgoose home so later runs skip the probe.
+// Cache only in this process. Each new process probes its own system executables.
 fn backend() -> const u8[:] {
-    if backend_name.len == 0 && !cached_backend() {
-        sys::sandbox_set("", "");
+    if backend_name.len == 0 {
         if sys::is_macos() != 0 {
-            if ok_run("sandbox-exec -p '(version 1)(allow default)' /usr/bin/true") { backend_name.append("sandbox-exec"); }
-        } else if ok_run("bwrap --ro-bind / / --dev /dev --unshare-net true") { backend_name.append("bwrap"); }
-        else if ok_run("unshare -rn true") { backend_name.append("unshare"); }
+            try_backend("sandbox-exec", "/usr/bin/sandbox-exec");
+        } else if !try_backend("bwrap", "/usr/bin/bwrap") && !try_backend("bwrap", "/bin/bwrap")
+            && !try_backend("unshare", "/usr/bin/unshare") {
+            try_backend("unshare", "/bin/unshare");
+        }
         if backend_name.len == 0 { backend_name.append("none"); }
-        save_backend(backend_name);
     }
     return backend_name;
+}
+
+fn backend_outside(dirs: const u8[:]) -> bool {
+    var safe = true;
+    each_split(dirs, '\n') { d =>
+        if d == "/" || (d.len > 0 && below(backend_path, d)) { safe = false; }
+    };
+    return safe;
 }
 
 fn hint(cfg: const jc::Config&, m: i32, out: u8[>..]&) {
@@ -245,7 +214,7 @@ fn hint(cfg: const jc::Config&, m: i32, out: u8[>..]&) {
 
 // Activates mode m for jc_run and exports it. Returns false (with a warning in warn) when no backend can enforce it.
 fn apply(cfg: const jc::Config&, m: i32, warn: u8[>..]&) -> bool {
-    mode = m; enforced = false; git_safe = false;
+    mode = m; blocked = false; enforced = false; git_safe = false;
     sys::setenv("JGOOSE_SANDBOX", mode_name(m));
     sys::sandbox_set("", "");
     guard m != OFF else { return true; }
@@ -253,23 +222,26 @@ fn apply(cfg: const jc::Config&, m: i32, warn: u8[>..]&) -> bool {
     var dirs: u8[>..] = []; writable_dirs(cfg, dirs);
     var prot: u8[>..] = []; protected_dirs(cfg, prot);
     var spec: u8[>..] = [];
+    if !backend_outside(dirs) || b == "none" || (b == "unshare" && m == NET) {
+        warn.append("sandbox: no trusted backend available for this mode and writable directories; shell commands are blocked (use /sandbox off to disable)");
+        blocked = true;
+        sys::sandbox_set("", warn);
+        return false;
+    }
     if b == "sandbox-exec" {
         var p: u8[>..] = []; profile(dirs, m == NET, p);
         profile_protect(prot, p);
         if strict { profile_strict(cfg, m == NET, p); }
         enforced = true; git_safe = true;
-        arg(spec, "sandbox-exec"); arg(spec, "-p"); arg(spec, p);
+        arg(spec, backend_path); arg(spec, "-p"); arg(spec, p);
     } else if b == "bwrap" {
-        bwrap_spec(dirs, m == NET, spec);
+        bwrap_spec(backend_path, dirs, m == NET, spec);
         bwrap_protect(prot, spec);
         if strict { bwrap_strict(cfg, dirs, prot, spec); }
         enforced = true; git_safe = bwrap_covers(cfg);
-    } else if b == "unshare" && m == ON {
-        arg(spec, "unshare"); arg(spec, "-rn");
-        warn.append("sandbox: bwrap not found, using `unshare -rn` (network only, file writes are not restricted)");
     } else {
-        warn.append("sandbox: no sandbox backend available (install bubblewrap); commands run unsandboxed");
-        return false;
+        arg(spec, backend_path); arg(spec, "-rn");
+        warn.append("sandbox: bwrap not found, using `unshare -rn` (network only, file writes are not restricted)");
     }
     var h: u8[>..] = []; hint(cfg, m, h);
     sys::sandbox_set(spec, h);
@@ -278,7 +250,6 @@ fn apply(cfg: const jc::Config&, m: i32, warn: u8[>..]&) -> bool {
 
 // Called by config::load: flag is the --sandbox/--no-sandbox choice (-1 none).
 fn init(cfg: const jc::Config&, flag: i32) {
-    set_home(cfg);
     var e:  u8[>..] = [];
     var em: i32     = -1;
     if ::env("JGOOSE_SANDBOX", e) && e.len > 0 { em = parse_mode(e); }
@@ -292,6 +263,8 @@ fn init(cfg: const jc::Config&, flag: i32) {
 fn status(out: u8[>..]&) {
     let b = backend();
     out.append(str("sandbox: ", mode_name(mode), " | backend: ", b));
+    if blocked { out.append(" | shell commands blocked"); return; }
+    if mode == ON && b == "unshare" { out.append(" | writes: unrestricted | network: blocked"); return; }
     if mode == ON { out.append(" | writes: project dir, temp | network: blocked"); }
     if mode == NET { out.append(" | writes: project dir, temp | network: allowed"); }
 }

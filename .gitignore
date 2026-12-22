@@ -7,6 +7,9 @@ upstream-ref/
 __pycache__/
 graft/
 docs/reddit-post.md
+docs/agent-how-it-works.excalidraw
+docs/theme-proposals.html
+docs/ui-proposals.html
 # Test binaries beside their sources (tests/<name>_test.goose -> tests/<name>_test).
 tests/*_test
 tests/swarm_bench

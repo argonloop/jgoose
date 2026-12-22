@@ -130,7 +130,7 @@ jgoose ssh --forward-keys devbox                    # also sends your API key en
 
 **Chat window.** Markdown with syntax-highlighted code, colored diffs for every edit, a live spinner with token count and cost, and an exact context-usage meter. It handles wide characters (CJK, emoji) and resizes live. Esc or Ctrl+C stops a turn, including a running shell command.
 
-**Models.** `/model` opens a searchable picker over every OpenRouter model (context size and price per model) plus direct Anthropic and OpenAI models. Your choice is saved. Failed requests retry with backoff, and `/fallback` names a second model to switch to when the first keeps failing.
+**Models.** `/model` opens a searchable picker over every OpenRouter model (context size and price per model) plus direct Anthropic and OpenAI models. Your choice is saved. Failed requests retry with backoff, and `/fallback` names a second model to switch to when the first keeps failing. `/effort low|medium|high` sets how hard the model thinks, and `/effort off` goes back to the model's default. It applies to models on OpenRouter and OpenAI, not to the Anthropic API or the Claude subscription, and is saved in `config.json`.
 
 **Workspace.** Type `/ui` to preview all three workspaces with ↑/↓. Enter saves the selection, Esc cancels, and `1`–`3` switch directly. Each preset pairs a layout, palette and activity indicator. In plain mode `/ui` lists the choices.
 
@@ -178,7 +178,7 @@ Type `/help` for the full list, or `/help <command>` for details.
 | | |
 |---|---|
 | Session | `/clear` `/resume` `/sessions` `/rewind` `/save` `/rename` `/export` `/copy` `/compact` `/info` `/cost` `/usage` |
-| Model | `/model` `/fallback` `/auth` `/login` `/logout` `/config` |
+| Model | `/model` `/effort` `/fallback` `/auth` `/login` `/logout` `/config` |
 | Workspace | `/ui` |
 | Work | `/plan` `/plan-mode` `/review` `/commit` `/commit-push` `/fix` `/improve` `/refactor` `/orchestrate` `/btw` `/todos` `/git` |
 | Safety | `/undo` `/permissions` `/guard` `/rules` `/hooks` `/hooks trust` |
@@ -260,7 +260,7 @@ Not covered: reads (secrets in `~/.ssh` etc. are readable), MCP servers, hooks a
 
 ## Configuration
 
-`~/.jgoose/config.json` (written by `/model`, `/fallback` and `/ui`):
+`~/.jgoose/config.json` (written by `/model`, `/effort`, `/fallback` and `/ui`):
 
 ```json
 {

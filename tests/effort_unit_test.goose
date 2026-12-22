@@ -6,6 +6,7 @@ import src.types;
 import src.config;
 import src.effort;
 import src.provider;
+import src.cmd_models;
 
 var fails = 0;
 fn check(ok: bool, name: const u8[:]) { if ok { print("ok   ", name); } else { print("FAIL ", name); fails++; } }
@@ -38,6 +39,8 @@ fn main() {
     check(effort::sent_to(router) && effort::sent_to(oai), "sent_to: OpenRouter and OpenAI");
     check(!effort::sent_to(anth) && !effort::sent_to(cli) && !effort::sent_to(local), "sent_to: not the Claude providers or a local server");
     body("claude", "", b); check(find(b, "output_config") < 0, "the Claude CLI prompt is unchanged");
+    var hlp: u8[>..] = [];
+    check(cmdmd::help("effort", hlp) && find(hlp, "Only OpenRouter and OpenAI get it") >= 0, "/help effort names the providers that get it");
 
     var home: u8[>..] = [];
     guard ::env("JGOOSE_HOME", home) && home.len > 0 else { print("FAIL JGOOSE_HOME is not set"); exit(1); }

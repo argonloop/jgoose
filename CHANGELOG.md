@@ -9,12 +9,31 @@ All notable changes to this project are documented here. The format follows [Kee
 - `/ui`: five chat layouts, `classic` (the default), `airy`, `compact`, `cards` and `focus`, with a live preview. The choice is saved in `config.json` as `ui`, and the `/themes` colors carry through.
 - OAuth sign-in: `/login claude` uses your Claude subscription through the installed Claude Code CLI, `/login azure` and `/login oauth` use the device flow with tokens in the macOS Keychain. `/logout`, and `/auth` shows the status. The Claude CLI ignores the project's `.claude` settings and does not expand `@path` text into files. See `docs/oauth.md`.
 - Tool rows show how long the tool took, in every layout but `classic`.
+- Enter during a turn queues the message and sends it when the turn completes. After a cancel, an error or a denied tool call the text goes back into the composer.
+- `/ui light` and `/ui dark` switch the colors of the three workspaces. The choice is saved in `config.json` as `appearance`; dark is the default.
+- Focus and Swarm show a short start block until the first message.
+
+### Changed
+- Approval boxes show the whole command, or the lines an edit removes and adds, and say how many rows are hidden when it does not fit. The choices state their scope ("allow ALL bash commands this session").
+- Enter on a partial name of a command that changes the conversation, files, git or sign-in only completes it; a second Enter runs it. `/c` + Enter no longer clears the conversation.
+- `/help` groups the commands. The slash popup lines up with the composer and shows its position and keys.
+- The footer shows accept-edits in amber and plan in blue, a context meter that warns at 50% and 80%, and the keys of the current workspace.
+- Swarm uses spare rows for more agents, shows the visible range and names failed agents. Minimal marks the selected file, shows the parent folder of files with the same name, and hides its panel until there is something to show.
+- Minimal and Swarm limit text to 96 columns, as Focus does. Long table cells wrap instead of being cut.
+- The workspaces paint their own background and take their status colors from one table.
 
 ### Fixed
 - The installer requires a matching SHA-256 checksum before unpacking local or downloaded archives.
 - Your jgoose folder and its session files are now private to you (folders `0700`, session files `0600`). Before, other users on the same machine could read your conversations. Existing folders and files are tightened the next time jgoose starts or saves them.
 - A long folder path no longer pushes the right edge of the start box out of line.
 - Tool rows and their output show paths inside the project from the project folder (`out.txt`, not the full path).
+- Shift+Tab during a turn applies from the next tool call on, also for hooks and new subagents. Before, leaving accept-edits only counted once the turn had ended.
+- Diff previews keep the indentation of unchanged lines.
+- Subagents you cancel are shown as stopped, not failed.
+- `/context` reports the input tokens of the last request, not the session total.
+- `/clear`, `/resume <id>`, `/rewind` and `/compact` show their result in the chat window. It was wiped when the transcript reloaded.
+- Symbols such as ✅ and ⭐ count as two columns, so table columns line up.
+- Plain mode respects `NO_COLOR`.
 
 ### Performance
 - Startup, turns and `grep` are much faster (macOS, measured with a local fake provider): `--version` 12.8 → 5.0 ms, one headless turn 113 → 21 ms, `grep` over a 394 MB tree 483 → 38 ms. libcurl is `dlopen`ed on the first HTTP request instead of being linked, the system prompt no longer spawns `git`/`date`/`uname` (the `.git` files are read directly), the sandbox backend probe is cached in the jgoose home, session and meta saves use a temp file + rename without `fsync`, and `grep` reads at most 4 MB per file and stops once its output is full. Static release builds and Linux still link libcurl directly.

@@ -64,7 +64,9 @@ let GATE_DENY:   i32 = 2;   // user said no: error result, turn ends
 // Permission check for one tool call. May ask the user via ui::choose. On refuse/deny, out holds the message.
 fn gate(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>..]&) -> i32 {
     guard mutating(name) else { return gate_reach(cfg, name, input, out); }
-    if cfg.mode == jc::MODE_PLAN {
+    // Shift+Tab during a turn counts from the next call on: cfg.mode is only updated when the turn ends.
+    let mode = if tv::active { tv::mode } else { cfg.mode };
+    if mode == jc::MODE_PLAN {
         out.append(str("refused: jgoose is in plan mode (read-only), so '", name, "' is not allowed. Research with read-only tools and present a plan instead; the user will switch modes to implement it."));
         return GATE_REFUSE;
     }
@@ -72,7 +74,7 @@ fn gate(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>
     if !held && (cfg.auto_approve || is_allowed(name)) { return GATE_RUN; }
     var cmd: u8[>..] = []; if name == "bash" { command_of(input, cmd); }
     if !held && rules::has(cfg, cmd) { return GATE_RUN; }
-    if cfg.mode == jc::MODE_AUTO_EDIT && is_edit(name) { return GATE_RUN; }
+    if mode == jc::MODE_AUTO_EDIT && is_edit(name) { return GATE_RUN; }
     if cfg.headless && held {
         out.append(str("refused: this session has read untrusted content (", inj::source, "), so '", name, "' needs a person's approval and this run is non-interactive. "));
         out.append(if name == "bash" || name == "subagent" { "With --sandbox it would run contained. --no-guard turns this check off." } else { "--no-guard turns this check off." });
@@ -83,14 +85,15 @@ fn gate(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>
         return GATE_REFUSE;
     }
     var s: u8[>..] = []; ui::summarize(s, input);
-    show_full(name, input, s);
+    var body: u8[>..] = []; approval_text(name, input, s, body);
+    show_full(name, body);
     if held { ui::info(str("guard: this session has read untrusted content (", inj::source, "). Check that this is something you asked for.")); }
     let earned = !held && cmd.len > 0 && rules::streak(cfg, cmd) >= rules::EARNED;
-    var opts: u8[>..] = []; opts.append("Yes\n");
-    if held { opts.append("Yes, and trust this session again\n"); } else { opts.append(str("Yes, and don't ask again for ", name, " this session\n")); }
+    var opts: u8[>..] = []; opts.append("Yes, once\n");
+    if held { opts.append("Yes, and trust this session again\n"); } else { opts.append(str("Yes, and allow ALL ", name, if name == "bash" { " commands" } else { " calls" }, " this session\n")); }
     if earned { opts.append("Yes, always allow exactly this command in this project\n"); }
-    opts.append("No, tell jgoose what to do differently");
-    let c = ui::choose(str("Allow ", name, ": ", s, "?"), opts);
+    opts.append("No, stop and tell jgoose what to change");
+    let c = ui::choose(str("Allow ", name, "?"), opts, body);
     let last: i64 = if earned { 3 } else { 2 };
     if c >= 0 && c < last {
         rules::note(cfg, cmd, true);
@@ -138,9 +141,9 @@ fn gate_reach(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out
     else { q.append(str(what, ": ", t, "?")); }
     // Grants travel to subagents as a comma-separated list, so a scope that would not survive that is never remembered.
     let keep = scope.len > 0 && find(scope, ",") < 0 && find(scope, "\n") < 0 && trim(scope) == scope;
-    var opts: u8[>..] = []; opts.append("Yes\n");
+    var opts: u8[>..] = []; opts.append("Yes, once\n");
     if keep { opts.append(str("Yes, and don't ask again for ", scope, " this session\n")); }
-    opts.append("No, tell jgoose what to do differently");
+    opts.append("No, stop and tell jgoose what to change");
     let c = ui::choose(q, opts);
     if c == 0 { return GATE_RUN; }
     if keep && c == 1 { if search { allow(name); return GATE_RUN; } allow(str(if site { "webfetch:" } else { "read:" }, scope)); return GATE_RUN; }
@@ -152,18 +155,56 @@ fn printable(s: const u8[:], t: u8[>..]&) {
     for ch in s { t.push(if (ch < 32 && ch != '\n' && ch != '\t') || ch == 127 { '?' } else { ch }); }
 }
 
-// The question shows about 100 bytes of a command. When there is more, print all of it first, so nobody approves
-// a part they could not see.
-fn show_full(name: const u8[:], input: const u8[:], shown: const u8[:]) {
-    guard name == "bash" || mcp::owns(name) else { return; }
+// One side of an edit, every line marked as in a diff. Nothing is left out: the user approves all of it.
+fn marked(out: u8[>..]&, mark: const u8[:], text: const u8[:]) {
+    guard text.len > 0 else { return; }
+    each_split(text, '\n') { out.push('\n'); out.append(mark); out.append(it); };
+}
+// What the user is asked to approve: the whole command or MCP input, the lines an edit removes and adds,
+// or the short summary for other tools.
+fn approval_text(name: const u8[:], input: const u8[:], short: const u8[:], out: u8[>..]&) {
     var doc: json::Node[>..] = []; var dec: u8[>..] = [];
     let root, _e = json::parse(input, doc, dec);
-    let c, ok = json::as_string(json::member(root, "command"));
-    let full = if name == "bash" && ok { c } else { input[..] };
-    guard full != shown else { return; }
     var t: u8[>..] = [];
-    printable(full, t);
-    ui::info(str(name, " wants to run (", full.len, " bytes):\n", t));
+    if name == "bash" {
+        let c, ok = json::as_string(json::member(root, "command"));
+        t.append(if ok { c } else { input[..] });
+    } else if mcp::owns(name) { t.append(input); }
+    else if is_edit(name) {
+        let path, has_path = json::as_string(json::member(root, "file_path"));
+        t.append(if has_path { path } else { short[..] });
+        let content, has_content = json::as_string(json::member(root, "content"));
+        if has_content { marked(t, "+ ", content); }
+        let all, _all = json::as_bool(json::member(root, "replace_all"));
+        if all { t.append("\n(replaces every occurrence)"); }
+        let old, has_old = json::as_string(json::member(root, "old_string"));
+        if has_old { marked(t, "- ", old); }
+        let new, has_new = json::as_string(json::member(root, "new_string"));
+        if has_new { marked(t, "+ ", new); }
+        let edits = json::member(root, "edits");
+        if edits {
+            json::each(edits) { e =>
+                let every, _every = json::as_bool(json::member(e, "replace_all"));
+                if every { t.append("\n(replaces every occurrence)"); }
+                let a, ha = json::as_string(json::member(e, "old_string"));
+                if ha { marked(t, "- ", a); }
+                let b, hb = json::as_string(json::member(e, "new_string"));
+                if hb { marked(t, "+ ", b); }
+            };
+        }
+    } else { t.append(short); }
+    printable(t, out);
+}
+
+// The approval box shows the whole command or edit when it fits. When it does not, print all of it first, so nobody
+// approves a part they could not see. Plain mode always prints it under the question.
+fn show_full(name: const u8[:], body: const u8[:]) {
+    guard tv::active && (name == "bash" || mcp::owns(name) || is_edit(name)) else { return; }
+    let sz = sys::term_size();
+    tv::pk_body.clear(); tv::pk_body.append(body);
+    var rows: u8[>..] = [];
+    guard tv::body_rows(sz % 65536, rows) > tv::body_cap(sz / 65536) else { return; }
+    ui::info(str(name, if is_edit(name) { " wants to change (" } else { " wants to run (" }, body.len, " bytes):\n", body));
 }
 
 // Tells the injection guard when a call brought in text from outside the project.

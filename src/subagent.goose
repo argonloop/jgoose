@@ -129,7 +129,8 @@ fn exec(cfg: const jc::Config&, input: const u8[:], out: u8[>..]&) -> bool {
     guard model.len <= 140 else { out.append("model id too long"); return false; }
     // Children get exactly the parent's permissions: mode, --yes, and the session's "don't ask again" grants.
     var perm: u8[>..] = [];
-    perm.append(if cfg.mode == jc::MODE_PLAN { " --mode plan" } else if cfg.mode == jc::MODE_AUTO_EDIT { " --mode auto-edit" } else { " --mode normal" });
+    let mode = if tv::active { tv::mode } else { cfg.mode };   // the live mode, as in agent::gate
+    perm.append(if mode == jc::MODE_PLAN { " --mode plan" } else if mode == jc::MODE_AUTO_EDIT { " --mode auto-edit" } else { " --mode normal" });
     if cfg.auto_approve { perm.append(" --yes"); }
     var csv: u8[>..] = [];
     each_split(grants, ',') { if it.len > 0 && it != "subagent" && csv.len + it.len < 512 { if csv.len > 0 { csv.push(','); } csv.append(it); } };

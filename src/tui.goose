@@ -123,6 +123,27 @@ fn hist_search() {
 
 // ---------- turns ----------
 
+// Takes the oldest message queued during a turn. False when there is none.
+fn next_queued(out: u8[>..]&) -> bool {
+    guard tv::queued.len > 0 else { return false; }
+    var i = 0;
+    while tv::queued[i] != 0 { i++; }   // every message ends with 0x00
+    out.append(tv::queued[..i]);
+    var rest: u8[>..] = []; rest.append(tv::queued[i + 1..]);
+    tv::queued.clear(); tv::queued.append(rest);
+    return true;
+}
+// Puts queued messages back into the composer, before what is being typed there.
+fn unqueue() {
+    guard tv::queued.len > 0;
+    var t: u8[>..] = [];
+    for c in tv::queued { t.push(if c == 0 { '\n' } else { c }); }
+    t.append(tv::inp);
+    tv::queued.clear();
+    tv::set_input(trim_end(t));
+    tv::note.clear(); tv::note.append("Queued text not sent");
+}
+
 // One agent turn on `msg`. keep=false (/btw) drops the exchange afterwards.
 fn turn(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, msg: const jc::Msg&, keep: bool) {
     let n0 = history.len;
@@ -140,12 +161,30 @@ fn turn(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, msg: const 
     tlane::turn_end((::clock() - tv::turn_t0) as i64, !finished);
     tv::lc_dirty = true;   // segments rendered as "live" (streaming reasoning) get their final form
     cfg.mode = tv::mode;   // Shift+Tab pressed during the turn
+    // Queued messages were written for a turn that completes. After a cancel, an error or a denied tool call (the
+    // history then ends with tool results, not with a reply) the user decides again.
+    var answered = false;
+    for m in history { answered = m.role != jc::USER; }
+    if !finished || !answered { unqueue(); }
     if keep { session::save(cfg, history); return; }
     var kept: jc::Msg[>..] = [];
     var i = 0;
     for m in history { if i < n0 { kept.push(copy(m)); } i++; }
     history.clear();
     for m in kept { history.push(copy(m)); }
+}
+
+// Sends one message that is not a slash command: !shell and #memory lines are handled here, the rest starts a turn.
+fn send(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, text: const u8[:]) {
+    var p: u8[>..] = [];
+    tv::draw();
+    if agent::preprocess(cfg, text, p) == 1 { return; }
+    var notes: u8[>..] = [];
+    let msg = att::build(cfg, p, notes);
+    if notes.len > 0 { ui::error(trim_end(notes)); }
+    var nimg = 0; for b in msg.blocks { if b.kind == jc::IMAGE { nimg++; } }
+    if nimg > 0 { ui::info(str("  attached ", nimg, " image", if nimg > 1 { "s" } else { "" })); }
+    turn(cfg, history, usage, msg, true);
 }
 
 // /model with no argument: searchable picker over every model (all of OpenRouter + direct APIs).
@@ -220,6 +259,14 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
     var last_size = 0;
     loop {
         update_status(cfg, history, usage);
+        var waiting: u8[>..] = [];
+        if next_queued(waiting) {   // the composer is left alone: it may hold the next message
+            hist_push(waiting);
+            tv::add(tv::K_USER, waiting);
+            var full: u8[>..] = []; tv::expand_pastes(waiting, full);
+            send(cfg, history, usage, full);
+            continue;
+        }
         tv::draw();
         last_size = sys::term_size();
         var k = tv::KEY_NONE;
@@ -262,7 +309,14 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
         }
         if k == 13 && !tv::pasting {
             if has_pop && tv::file_popup() { tv::accept_popup(); continue; }
-            if has_pop && tv::inp[..] != popup[..] { tv::set_input(popup); }
+            if has_pop && tv::inp[..] != popup[..] {
+                tv::set_input(popup);
+                if commands::completes_first(popup) {   // too costly to run on a slip: the next Enter runs it
+                    tv::pop_sel = 0;   // the completed name is the first match now
+                    tv::note.clear(); tv::note.append(str("Enter again to run ", popup));
+                    continue;
+                }
+            }
             var shown: u8[>..] = []; shown.append(trim(tv::inp));
             guard shown.len > 0 else { continue; }
             hist_push(shown);
@@ -277,25 +331,24 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
                 var p: u8[>..] = [];
                 tv::draw();
                 let before = tv::last_total;
+                let mark = tv::tr.len;   // rows from here on come from the command
                 let act = commands::dispatch(cfg, history, usage, text, p);
                 tv::mode = cfg.mode;
                 // The command list is longer than most windows: open it at its first line, not its last.
                 if trim(text) == "/help" || trim(text) == "/?" { tv::scroll = max(tv::last_total - tv::d_rows - before, 0); }
                 if act == commands::QUIT { break; }
                 if act == commands::CLEAR_VIEW { tv::clear_transcript(); }
-                if act == commands::RELOAD_VIEW { render_history(history); }
+                if act == commands::RELOAD_VIEW {
+                    // The reload clears the transcript, so the command's last message (what it did) is added again below it.
+                    var told: u8[>..] = [];   // one row as stored: 0x01, kind, text
+                    if tv::tr.len > mark { for c in tv::tr[mark..] { if c == 1 { told.clear(); } told.push(c); } }
+                    render_history(history);
+                    if told.len > 2 { tv::add(told[1], told[2..]); }
+                }
                 if act == commands::SEND { let um = user_msg(p); turn(cfg, history, usage, um, true); }
                 if act == commands::SIDE { let um = user_msg(p); turn(cfg, history, usage, um, false); }
             } else {
-                var p: u8[>..] = [];
-                tv::draw();
-                if agent::preprocess(cfg, text, p) == 1 { continue; }
-                var notes: u8[>..] = [];
-                let msg = att::build(cfg, p, notes);
-                if notes.len > 0 { ui::error(trim_end(notes)); }
-                var nimg = 0; for b in msg.blocks { if b.kind == jc::IMAGE { nimg++; } }
-                if nimg > 0 { ui::info(str("  attached ", nimg, " image", if nimg > 1 { "s" } else { "" })); }
-                turn(cfg, history, usage, msg, true);
+                send(cfg, history, usage, text);
             }
             continue;
         }

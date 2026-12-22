@@ -46,5 +46,6 @@ fn style() -> i64 { return if workspace == 0 { cur } else if workspace == MINIMA
 fn indent() -> i64 { return if style() == FOCUS { 4 } else if style() == CLASSIC { 0 } else { 2 }; }
 fn text_width(width: i64) -> i64 {
     if workspace == QUIET { return min(width - 2, 96); }
+    if workspace != 0 { return min(width, 96); }   // long lines are hard to read in a wide window
     return if style() == FOCUS { min(width, 92) } else { width };
 }

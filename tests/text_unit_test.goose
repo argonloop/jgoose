@@ -29,6 +29,8 @@ fn main() {
     { let n, w = md::char_at("é", 0); check(n == 2 && w == 1, "char_at 2-byte"); }
     { let n, w = md::char_at("日", 0); check(n == 3 && w == 2, "char_at CJK"); }
     { let n, w = md::char_at("🦆", 0); check(n == 4 && w == 2, "char_at emoji"); }
+    for m in ["✅", "❌", "⭐", "⚡"] { check(md::vis_width(m) == 2, str("emoji symbol is two columns wide: ", m)); }
+    for m in ["✓", "✗", "❯", "■", "⧗"] { check(md::vis_width(m) == 1, str("text symbol is one column wide: ", m)); }
     { let n, w = md::char_at("\xcc\x81", 0); check(n == 2 && w == 0, "char_at combining"); }
     { let n, w = md::char_at("\xe6\x97", 0); check(n == 2 && w == 1, "char_at truncated seq"); }
     { let n, w = md::char_at("\x80", 0); check(n == 1 && w == 1, "char_at stray continuation"); }
@@ -80,6 +82,13 @@ fn main() {
         let s = strip(o);
         check(nlines(s) == 3 && starts_with(s, "a   │ bb\n") && find(s, "ccc │ d") >= 0, "render_table layout"); }
     { var o: u8[>..] = []; md::render_table(["| aaaaaaaaaa | bbbbbbbbbb |", "|-|-|"], 12, o); check(maxw(o) <= 12, "render_table fits width"); }
+    { var o: u8[>..] = []; md::render_table(["| File | Reason |", "|---|---|", "| ui.goose | strips leading spaces |"], 20, o);
+        let s = strip(o);
+        check(nlines(s) == 5 && maxw(o) <= 20 && find(s, "…") < 0 && find(s, "ui.goose │ strips\n         │ leading\n         │ spaces\n") >= 0,
+              str("render_table wraps long cells:\n", s)); }
+    { var o: u8[>..] = []; md::render_table(["| S | N |", "|---|---|", "| ✅ | a |", "| x | b |"], 40, o);
+        let s = strip(o);
+        check(find(s, "✅ │ a\n") >= 0 && find(s, "x  │ b\n") >= 0, str("render_table aligns emoji cells:\n", s)); }
     // ---- md::render ----
     { var o: u8[>..] = []; md::render("# Hi", 20, o); check(strip(o)[..] == "Hi\n", "render heading"); }
     { var o: u8[>..] = []; md::render("a\n\n\n\nb", 20, o); check(strip(o)[..] == "a\n\nb\n", "render collapses blanks"); }

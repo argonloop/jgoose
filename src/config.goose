@@ -186,6 +186,7 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
             else if key == "router_strong" { router::strong.clear(); router::strong.append(json::read_string(r, scratch)); }
             else if key == "router" { router::on = json::read_bool(r); }
             else if key == "budget" { router::budget_usd = json::read_number(r); }
+            else if key == "appearance" { theme::light = json::read_string(r, scratch) == "light"; }
             else if key == "theme" { legacy = true; theme::color = max(theme::index_color(json::read_string(r, scratch)), 0); }
             else if key == "spinner" { legacy = true; theme::shape = max(theme::index_shape(json::read_string(r, scratch)), 0); }
             else if key == "tui" {
@@ -201,6 +202,7 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
 
     if legacy && !explicit_view { preset = 0; }
     if preset > 0 { look::apply(preset); } else { look::workspace = 0; }
+    if look::workspace == 0 { theme::light = false; }   // the older layouts do not paint their own background
 
     var prov:  u8[>..] = [];
     var env_p: u8[>..] = []; ::env("JGOOSE_PROVIDER", env_p);
@@ -333,7 +335,7 @@ fn keep_router_keys(text: const u8[:], out: u8[>..]&) {
     var r = json::reader(text);
     json::each_member(r) { key =>
         let keep = key == "budget" || key == "router" || key == "router_cheap" || key == "router_strong"
-            || key == "theme" || key == "spinner" || key == "ui" || key == "tui";
+            || key == "theme" || key == "spinner" || key == "ui" || key == "tui" || key == "appearance";
         var k: u8[>..] = []; k.append(key);
         let a = r.pos;
         json::skip(r);
@@ -352,10 +354,11 @@ fn save_theme(cfg: const jc::Config&) -> bool {
             var k: u8[>..] = []; k.append(key);
             let a = r.pos;
             json::skip(r);
-            if k != "theme" && k != "spinner" && k != "ui" && k != "tui" && r.pos > a { json::format_key(out, k); out.append(trim(text[a..r.pos])); out.append(",\n  "); }
+            if k != "appearance" && k != "theme" && k != "spinner" && k != "ui" && k != "tui" && r.pos > a { json::format_key(out, k); out.append(trim(text[a..r.pos])); out.append(",\n  "); }
         };
         if !json::finish(r) { return false; }
     }
+    if theme::light && look::workspace != 0 { json::format_key(out, "appearance"); json::format_string(out, "light"); out.append(",\n  "); }   // dark is the default
     if look::workspace == 0 {
         json::format_key(out, "theme"); json::format_string(out, theme::COLORS[theme::color]);
         out.append(",\n  "); json::format_key(out, "spinner"); json::format_string(out, theme::SHAPES[theme::shape]);

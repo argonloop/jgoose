@@ -73,19 +73,19 @@ fn record(name: const u8[:], label: const u8[:], preview: const u8[:], ok: bool,
 
 fn count_agents() -> i64 {
     let r, o, e, q = tlane::counts(agents);
-    return r + o + e + q;
+    return r + o + e + q + tlane::stopped(agents);
 }
 fn publish(text: const u8[:]) {
     if !batch { logs.clear(); agent = 0; }
     batch = text.len > 0;
     if batch { agents.clear(); agents.append(text); agent = min(agent, max(count_agents() - 1, 0)); }
     else {
-        // A batch can end early on cancellation. Do not leave stale running rows.
+        // A batch can end early on cancellation. Do not leave stale running rows, and do not call them failed.
         var last: u8[>..] = []; last.append(agents); agents.clear();
         each_split(last, '\n') {
             if it.len > 0 {
                 let state, rest, _f = split_once(it, '\t');
-                agents.append(if state == "run" || state == "wait" { "err" } else { state });
+                agents.append(if state == "run" || state == "wait" { "stop" } else { state });
                 agents.push('\t'); agents.append(rest); agents.push('\n');
             }
         };
@@ -100,7 +100,7 @@ fn publish(text: const u8[:]) {
             if logs[i].state[..] != state {
                 logs[i].state.clear();
                 for c in state[..min(state.len, 4)] { logs[i].state.push(c); }
-                let verb = if state == "wait" { "Queued" } else if state == "run" { "Running" } else if state == "ok" { "Completed" } else if batch { "Failed" } else { "Stopped" };
+                let verb = if state == "wait" { "Queued" } else if state == "run" { "Running" } else if state == "ok" { "Completed" } else if state == "stop" { "Stopped" } else { "Failed" };
                 for c in str(secs, "s  ", verb, "\n") { if logs[i].events.len < 160 { logs[i].events.push(c); } }
             }
             i++;

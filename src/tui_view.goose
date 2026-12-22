@@ -47,6 +47,7 @@ var cmds:       u8[>..];  // "name\tdesc\n" lines for autocomplete
 var pop_sel:    i64 = 0;
 var last_draw:  f64 = 0.0;
 var note:       u8[>..];  // one-shot hint override
+var queued:     u8[>..];  // messages sent with Enter during a turn, each followed by 0x00; tui::run sends them afterwards
 var vl:         u8[>..];  // rendered visual lines
 var vo:         i64[>..]; // start offset of each visual line in vl
 var vg:         i64[>..]; // gutter columns of each visual line (the prefix a copy leaves out)
@@ -93,6 +94,7 @@ var pk_filter: bool = false;
 var pk_q:      u8[>..];
 var pk_sel:    i64 = 0;
 var pk_preview = false;   // /ui live preview
+var pk_body:   u8[>..];   // approvals: the full text to approve, shown wrapped above the options
 var pk_text: bool = false;     // single-line prompt (ui::ask_line), not a list
 var pk_line: u8[>..];
 
@@ -150,7 +152,11 @@ fn strip_color(s: const u8[:], out: u8[>..]&) {
     }
 }
 fn put_frame(frame: const u8[:]) {
-    if !no_color { sys::term_write(frame); return; }
+    if !no_color {
+        if look::workspace == 0 { sys::term_write(frame); return; }
+        var b: u8[>..] = []; on_surface(frame, b);
+        sys::term_write(b); return;
+    }
     var plain: u8[>..] = []; strip_color(frame, plain);
     sys::term_write(plain);
 }
@@ -181,6 +187,60 @@ fn rep(out: u8[>..]&, s: const u8[:], n: i64) { var k = n; while k > 0 { out.app
 
 fn set_header(s: const u8[:]) { hdr.clear(); hdr.append(s); }
 fn set_cmds(s: const u8[:]) { cmds.clear(); cmds.append(s); }
+
+// Markdown and syntax colours are indexed shades picked for a dark background. This is the shade that takes the place of
+// one of them on the light background, or -1 when it stays.
+fn light_shade(c: i64) -> i64 {
+    return if c == 176 || c == 213 { 90 }          // keywords, first heading
+           else if c == 114 { 22 }                 // strings, done boxes
+           else if c == 215 || c == 222 { 94 }     // numbers, third heading
+           else if c == 180 { 58 }                 // types
+           else if c == 75 || c == 117 { 25 }      // functions, links, second heading, list marks
+           else if c == 216 { 88 }                 // inline code
+           else if c == 244 || c == 250 { 240 }    // comments, quotes
+           else { -1 };
+}
+// Appends an escape of the frame, with its indexed text colour replaced for the light background.
+fn shaded(q: const u8[:], out: u8[>..]&) {
+    let k = find(q, "38;5;");
+    if theme::light && k >= 0 {
+        let c, ok = parse_int(q[k + 5..q.len - 1]);
+        let s = if ok { light_shade(c) } else { -1 };
+        if s >= 0 { out.append(q[..k + 5]); out.append(str(s, "m")); return; }
+    }
+    out.append(q);
+}
+
+// The workspaces bring their own text and background colour, so they read the same on a dark and on a light terminal.
+// Every escape that would go back to the terminal's default colours goes back to the theme's instead; erased cells
+// take the background as well.
+fn on_surface(frame: const u8[:], out: u8[>..]&) {
+    var base: u8[>..] = []; surface(base); ink(base);
+    out.append(base);
+    var i = 0;
+    while i < frame.len {
+        if frame[i] != 27 { out.push(frame[i]); i++; continue; }
+        let e = md::esc_len(frame, i);
+        let q = frame[i..i + e];
+        if q == "\x1b[0m" || q == "\x1b[m" { out.append("\x1b[0m"); out.append(base); }
+        else if starts_with(q, "\x1b[0;") {
+            out.append("\x1b[0m"); out.append(base);
+            var rest: u8[>..] = []; rest.append("\x1b["); rest.append(q[4..]);
+            if !soft(rest, out) { shaded(rest, out); }
+        }
+        else if q == "\x1b[39m" { ink(out); }
+        else if q == "\x1b[49m" { surface(out); }
+        else if soft(q, out) {}   // raw ANSI colours become the status colours
+        else if q == "\x1b[1;33m" { out.append("\x1b[1m"); amber(out); }
+        else if theme::light && q == "\x1b[48;5;235m" { theme::token(theme::RAISED, out, true); }   // code block
+        else {
+            shaded(q, out);
+            if q == "\x1b[39;23m" || q == "\x1b[24;39m" { ink(out); }   // end of a highlighted token or a link
+        }
+        i += e;
+    }
+    out.append("\x1b[0m");
+}
 
 // ---------- transcript ----------
 
@@ -259,10 +319,10 @@ fn set_paint(kind: u8) {
 }
 // Soft replacements for the bright ANSI colours inside painted rows.
 fn soft(q: const u8[:], out: u8[>..]&) -> bool {
-    if q == "\x1b[32m" { tc(out, true, 166, 227, 161, 151); return true; }   // green
-    if q == "\x1b[31m" { tc(out, true, 243, 139, 168, 217); return true; }   // red
-    if q == "\x1b[33m" { tc(out, true, 249, 226, 175, 223); return true; }   // yellow
-    if q == "\x1b[36m" { tc(out, true, 137, 220, 235, 152); return true; }   // cyan
+    if q == "\x1b[32m" { green(out); return true; }   // green
+    if q == "\x1b[31m" { red(out); return true; }   // red
+    if q == "\x1b[33m" { amber(out); return true; }   // yellow
+    if q == "\x1b[36m" { blue(out); return true; }   // cyan
     return false;
 }
 // Copies line onto the current card background, padded to pw columns. Resets re-apply the
@@ -322,7 +382,8 @@ fn short_model() -> const u8[:] {
     let sl = rfind(m, "/"); if sl >= 0 { m = m[sl + 1..]; }
     return m;
 }
-fn accent(out: u8[>..]&) { theme::paint(theme::SPINNER, out); }
+// The workspaces have one accent each; the older layouts take theirs from the chosen palette.
+fn accent(out: u8[>..]&) { if look::workspace != 0 { mint(out); } else { theme::paint(theme::SPINNER, out); } }
 fn render_banner(text: const u8[:], width: i64) {
     let st = look::style();
     if st != look::CLASSIC {
@@ -445,7 +506,7 @@ fn preview_summary(text: const u8[:], out: u8[>..]&, delta_only: bool = false) {
     };
     if delta_only {
         if diff && find(text, " lines, ") < 0 {
-            green(out); out.append(str("+", plus)); tc(out, true, 255, 146, 154, 210); out.append(str(" −", minus));
+            green(out); out.append(str("+", plus)); red(out); out.append(str(" −", minus));
         }
         return;
     }
@@ -498,7 +559,7 @@ fn render_styled(kind: u8, text: const u8[:], width: i64, live: bool, prev: u8, 
         if look::workspace == look::QUIET {
             left.append(lead);
             if kind == K_OK { green(left); left.append("✓ "); }
-            else if kind == K_FAIL { tc(left, true, 255, 146, 154, 210); left.append("✗ "); }
+            else if kind == K_FAIL { red(left); left.append("✗ "); }
             else { mint(left); left.append("○ "); }
             ink(left);
             if name == "edit" || name == "write" || name == "multiedit" { blue(left); }
@@ -637,7 +698,7 @@ var lc_color: i64 = -1;
 fn gap(prev: u8, kind: u8) -> i64 {
     if prev == 0 { return 0; }
     if look::workspace != 0 && kind == K_USER { return 1; }
-    if look::workspace == look::MINIMAL && (prev == K_BANNER || kind == K_TEXT && is_tool(prev)) { return 1; }
+    if look::workspace == look::MINIMAL && (prev == K_BANNER || kind == K_TEXT && is_tool(prev) || prev == K_TEXT && is_tool(kind)) { return 1; }
     if look::workspace != 0 && is_tool(prev) && is_tool(kind) { return 0; }
     if kind == K_PREV && is_tool(prev) { return 0; }
     if kind == K_INFO && prev == K_INFO { return 0; }
@@ -946,8 +1007,10 @@ fn pk_visible(idx: i64[>..]&, offs: i64[>..]&, ends: i64[>..]&) {
 let SETTLE_MS: i32 = 350;
 // Runs a blocking picker in place of the composer. Returns the chosen item index, -1 on Esc.
 // numbered: 1-9 pick directly. filter: typed text narrows the list (substring match).
-fn pick(title: const u8[:], items: const u8[:], sep: u8, filter: bool, numbered: bool) -> i64 {
+// body: text shown in full above the options; it also gives the box the warning colour of an approval.
+fn pick(title: const u8[:], items: const u8[:], sep: u8, filter: bool, numbered: bool, body: const u8[:] = "") -> i64 {
     pk_on = true; pk_title.clear(); pk_title.append(title);
+    pk_body.clear(); pk_body.append(body);
     pk_items.clear(); pk_items.append(items); pk_sep = sep; pk_filter = filter; pk_q.clear();
     pk_sel = if pk_preview { max(look::workspace - 1, 0) } else { 0 };
     var result = -1;
@@ -1025,12 +1088,47 @@ fn mode_badge(out: u8[>..]&) {
     else { theme::paint(theme::SPINNER, out); out.append("●\x1b[0;2m normal\x1b[0m"); }
 }
 
-// Inner rows of the picker box (list rows plus the search row).
-fn pk_height(h: i64) -> i64 {
+// pk_body cut into rows by column, not by word, so that no character of a command goes missing.
+fn body_rows(w: i64, out: u8[>..]&) -> i64 {
+    guard pk_body.len > 0 else { return 0; }
+    let avail = max(w - 6, 10);
+    var n = 0;
+    each_split(pk_body, '\n') {
+        var raw: u8[>..] = [];
+        for c in it { if c == '\t' { raw.append("    "); } else { raw.push(c); } }
+        var l: u8[>..] = []; sanitize(raw, l);
+        var i = 0; var used = 0;
+        while i < l.len {
+            let k, cw = md::char_at(l, i);
+            if used > 0 && used + cw > avail { out.push('\n'); n++; used = 0; }
+            out.append(l[i..i + k]); used += cw; i += k;
+        }
+        out.push('\n'); n++;
+    };
+    return n;
+}
+// Rows the body may take in a window of h rows; the rest is for the options, the borders and the header.
+fn body_cap(h: i64) -> i64 { return max(h - 13, 2); }
+// Rows the body takes in the box, with the blank row below it.
+fn body_height(h: i64, w: i64) -> i64 {
+    var bl: u8[>..] = [];
+    let n = body_rows(w, bl);
+    return if n > 0 { min(n, body_cap(h)) + 1 } else { 0 };
+}
+fn body_row(f: u8[>..]&, row: i64, w: i64, edge: const u8[:], text: const u8[:], hidden: bool) {
+    goto(f, row, 1);
+    f.append(edge); f.append("│"); f.append(RESET); f.append("  ");
+    if hidden { amber(f); } else { theme::token(theme::CODE, f); }
+    f.append(text); f.append(RESET); spaces(f, w - 4 - cols(text));
+    f.append(edge); f.append("│"); f.append(RESET);
+}
+
+// Inner rows of the picker box (body, search row and list rows).
+fn pk_height(h: i64, w: i64) -> i64 {
     if pk_text { return 1; }
     var idx: i64[>..] = []; var o: i64[>..] = []; var e: i64[>..] = [];
     pk_visible(idx, o, e);
-    return max(min(idx.len, min(10, h / 2)), 1) + (if pk_filter { 1 } else { 0 });
+    return max(min(idx.len, min(10, h / 2)), 1) + (if pk_filter { 1 } else { 0 }) + body_height(h, w);
 }
 
 fn draw_picker(f: u8[>..]&, h: i64, w: i64) -> i64 {
@@ -1056,23 +1154,40 @@ fn draw_picker(f: u8[>..]&, h: i64, w: i64) -> i64 {
     let n = idx.len;
     pk_sel = clamp(pk_sel, 0, max(n - 1, 0));
     let extra = if pk_filter { 1 } else { 0 };
-    let rows = pk_height(h) - extra;
-    let top_row = h - 2 - rows - extra;
+    let body = body_height(h, w);
+    let rows = pk_height(h, w) - extra - body;
+    let top_row = h - 2 - rows - extra - body;
+    var edge: u8[>..] = [];
+    if body > 0 { amber(edge); } else { accent(edge); }
     goto(f, top_row, 1);
-    var t: u8[>..] = []; t.append("╭─ "); t.append("\x1b[1m"); trunc(t, pk_title, w - 8); t.append("\x1b[0;36m ");
-    let tl = min(4 + cols(pk_title), w - 4);
-    f.append("\x1b[36m"); f.append(t); rep(f, "─", w - tl - 1); f.append("╮\x1b[0m\x1b[K");
+    var name: u8[>..] = []; trunc_dots(name, pk_title, w - 8);
+    f.append(edge); f.append("╭─ \x1b[1m"); f.append(name); f.append(RESET); f.append(edge); f.append(" ");
+    rep(f, "─", w - cols(name) - 5); f.append("╮\x1b[0m\x1b[K");
     var r = top_row + 1;
+    if body > 0 {
+        var bl: u8[>..] = [];
+        let total = body_rows(w, bl);
+        let room = body - 1;
+        let fit = if total > room { room - 1 } else { room };   // the last row says how much is hidden
+        var bi = 0;
+        each_split(bl, '\n') { if bi < fit { body_row(f, r + bi, w, edge, it, false); } bi++; };
+        if total > room {
+            var more: u8[>..] = []; trunc_dots(more, str("… ", total - fit, " more rows not shown"), w - 6);
+            body_row(f, r + fit, w, edge, more, true);
+        }
+        body_row(f, r + room, w, edge, "", false);
+        r += body;
+    }
     if pk_filter {
         goto(f, r, 1);
         var q: u8[>..] = []; q.append("search: "); trunc(q, pk_q, w - 14); q.append("▏");
-        f.append("\x1b[36m│\x1b[0m "); f.append(q); spaces(f, w - 4 - cols(q)); f.append(" \x1b[36m│\x1b[0m");
+        f.append(edge); f.append("│\x1b[0m "); f.append(q); spaces(f, w - 4 - cols(q)); f.append(" "); f.append(edge); f.append("│\x1b[0m");
         r++;
     }
     let first = clamp(pk_sel - rows + 1, 0, max(n - rows, 0));
     for i in 0..rows {
         goto(f, r + i, 1);
-        f.append("\x1b[36m│\x1b[0m");
+        f.append(edge); f.append("│\x1b[0m");
         let vi = first + i;
         var line: u8[>..] = [];
         if vi < n {
@@ -1085,15 +1200,15 @@ fn draw_picker(f: u8[>..]&, h: i64, w: i64) -> i64 {
         } else if n == 0 { line.append("   (no matches)"); }
         var sl: u8[>..] = []; sanitize(line, sl);
         var lb: u8[>..] = []; trunc(lb, sl, w - 3);
-        if vi == pk_sel && pk_preview { accent(f); f.append("\x1b[1m"); } else if vi == pk_sel && vi < n { f.append("\x1b[1;36m"); } else { f.append("\x1b[0m"); }
-        f.append(lb); spaces(f, w - 2 - cols(lb)); f.append("\x1b[0;36m│\x1b[0m");
+        if vi == pk_sel && pk_preview { accent(f); f.append("\x1b[1m"); } else if vi == pk_sel && vi < n { accent(f); f.append("\x1b[1m"); } else { f.append("\x1b[0m"); }
+        f.append(lb); spaces(f, w - 2 - cols(lb)); f.append(RESET); f.append(edge); f.append("│\x1b[0m");
     }
     goto(f, r + rows, 1);
-    f.append("\x1b[36m╰"); rep(f, "─", w - 2); f.append("╯\x1b[0m\x1b[K");
+    f.append(edge); f.append("╰"); rep(f, "─", w - 2); f.append("╯\x1b[0m\x1b[K");
     goto(f, h, 1);
     f.append("\x1b[2m");
     if pk_preview { trunc(f, if w < 50 { "  1–3 pick · Esc cancel" } else { "  ↑↓ preview   Enter save   Esc cancel   1–3 pick" }, w - 1); }
-    else { trunc(f, if pk_filter { "  ↑↓ select · Enter confirm · Esc cancel" } else { "  ↑↓ select · Enter confirm · Esc cancel · 1-9 pick" }, w - 1); }
+    else { trunc(f, if pk_filter { "  ↑↓ select · Enter confirm · Esc cancel" } else if pk_body.len > 0 { "  ↑↓ select · Enter confirm · Esc deny and stop · 1-9 pick" } else { "  ↑↓ select · Enter confirm · Esc cancel · 1-9 pick" }, w - 1); }
     f.append("\x1b[0m\x1b[K");
     return top_row;
 }
@@ -1240,8 +1355,9 @@ var panel_count: i64 = 0;
 var panel_first: i64 = 0;
 var panel_head:  i64 = 0;   // rows of the status bar above the panel and the transcript
 
-fn panel_list(n: i64, at: i64, rows: i64, first: i64) {
-    panel_count = min(n, max(1, min(6, rows / 4)));
+// cap: the most rows the list may take, 0 for a quarter of the panel and at most 6.
+fn panel_list(n: i64, at: i64, rows: i64, first: i64, cap: i64 = 0) {
+    panel_count = if cap > 0 { min(n, cap) } else { min(n, max(1, min(6, rows / 4))) };
     panel_start = clamp(at - panel_count / 2, 0, n - panel_count);
     panel_first = first;
 }
@@ -1254,7 +1370,7 @@ fn panel_row(out: u8[>..]&, left: const u8[:], right: const u8[:], width: i64) {
     out.append(l); spaces(out, room - cols(l) + 1); out.append(right); out.append("\x1b[0m\n");
 }
 fn delta_text(out: u8[>..]&, plus: i64, minus: i64) {
-    green(out); out.append(str("+", plus)); tc(out, true, 255, 146, 154, 210); out.append(str(" −", minus));
+    green(out); out.append(str("+", plus)); red(out); out.append(str(" −", minus));
 }
 fn session_row(out: u8[>..]&, name: const u8[:], value: const u8[:], width: i64) {
     var l: u8[>..] = []; muted(l); l.append(name);
@@ -1266,6 +1382,28 @@ var session_t0: f64 = 0.0;   // when the window opened
 fn ctx_pct() -> i64 {
     let win = if ctx_win > 0 { ctx_win } else { 200000 };
     return if live.last_input_tokens > 0 && ctx_win > 0 { live.last_input_tokens * 100 / ctx_win } else { ctx_tokens * 100 / win };
+}
+// Nothing to show in the Minimal panel yet: the chat keeps the whole window.
+fn edits_empty() -> bool { return desk::edits.len == 0 && desk::tests.len == 0 && !(busy && tlane::testing); }
+// Where the last part of a path starts.
+fn base_of(p: const u8[:]) -> i64 {
+    var b: i64 = 0;
+    for k in 0..p.len { if p[k] == '/' && k + 1 < p.len { b = k + 1; } }
+    return b;
+}
+// The file name of edit i, with its parent folder when another changed file has the same name.
+fn edit_name(i: i64, out: u8[>..]&) {
+    var p: u8[>..] = []; p.append(desk::edits[i].label);
+    var b = base_of(p);
+    var clash = false;
+    for j in 0..desk::edits.len {
+        if j != i {
+            var q: u8[>..] = []; q.append(desk::edits[j].label);
+            if q[base_of(q)..] == p[b..] { clash = true; }
+        }
+    }
+    if clash && b > 0 { b = base_of(p[..b - 1]); }
+    out.append(p[b..]);
 }
 fn edits_panel(out: u8[>..]&, width: i64, rows: i64) {
     let n = desk::edits.len;
@@ -1285,13 +1423,12 @@ fn edits_panel(out: u8[>..]&, width: i64, rows: i64) {
     if n == 0 { out.append("\x1b[2mNo file edits yet\x1b[0m\n"); }
     for i in panel_start..panel_start + panel_count {
         let on = i == desk::selected;
-        var name: u8[>..] = []; name.append(desk::edits[i].label);
-        var base = 0;
-        for k in 0..name.len { if name[k] == '/' && k + 1 < name.len { base = k + 1; } }
-        var l: u8[>..] = []; if on { tint(l); }
-        tc(l, true, 239, 194, 124, 222); l.append("M ");
+        var name: u8[>..] = []; edit_name(i, name);
+        var l: u8[>..] = []; if on { tint(l); mint(l); }
+        l.append(if on { "❯ " } else { "  " });   // the tint alone is lost without colour
+        amber(l); l.append("M ");
         if on { mint(l); } else { ink(l); }
-        l.append(name[base..]);
+        l.append(name);
         var r: u8[>..] = []; delta_text(r, desk::edits[i].plus, desk::edits[i].minus);
         panel_row(out, l, r, width);
     }
@@ -1303,7 +1440,7 @@ fn edits_panel(out: u8[>..]&, width: i64, rows: i64) {
     } else if desk::tests.len == 0 { out.append("\x1b[2mNo test runs yet\x1b[0m\n"); }
     each_split(desk::tests, '\n') {
         if it.len > 3 {   // a three-byte mark, then the command
-            if starts_with(it, "✓") { green(out); } else { tc(out, true, 255, 146, 154, 210); }
+            if starts_with(it, "✓") { green(out); } else { red(out); }
             out.append(it[0..3]); ink(out); out.append(it[3..]); out.append("\x1b[0m\n");
         }
     };
@@ -1315,16 +1452,15 @@ fn edits_panel(out: u8[>..]&, width: i64, rows: i64) {
     session_row(out, "Tokens", kfmt(live.input_tokens + live.output_tokens), width);
     var cost: u8[>..] = []; cost.append("$"); format_flt(cost, live.cost_usd, 3);
     session_row(out, "Cost", cost, width);
-    let pct = ctx_pct(); let filled = clamp((pct + 5) / 10, 0, 10);
-    var meter: u8[>..] = []; mint(meter); rep(meter, "━", filled);
-    tc(meter, true, 44, 51, 61, 238); rep(meter, "━", 10 - filled); ink(meter); meter.append(str(" ", pct, "%"));
-    session_row(out, "Context", meter, width);
+    var gauge: u8[>..] = []; meter(gauge, ctx_pct());
+    session_row(out, "Context", gauge, width);
     if n > 0 {
         if airy { out.push('\n'); }
         section(out, str("DIFF · ", desk::selected + 1, "/", n));
         var lines: u8[>..] = [];
         each_split(desk::edits[desk::selected].preview, '\n') {
-            if it.len > 0 { lines.append(trim_start(it)); lines.push('\n'); }
+            // drop only the two-space prefix of ui::tool_end, not the indentation of the code
+            if it.len > 0 { lines.append(if starts_with(it, "  ") { it[2..] } else { it[..] }); lines.push('\n'); }
         };
         diff::colorize(lines, width, out);
     }
@@ -1353,8 +1489,9 @@ fn cell(out: u8[>..]&, s: const u8[:], w: i64) {
     var l: u8[>..] = []; trunc(l, s, max(w - 1, 0));
     out.append(l); spaces(out, w - cols(l));
 }
-fn red(f: u8[>..]&) { tc(f, true, 255, 146, 154, 210); }
-fn rule(f: u8[>..]&) { tc(f, true, 44, 51, 61, 238); }
+fn red(f: u8[>..]&) { theme::token(theme::ERROR, f); }
+fn amber(f: u8[>..]&) { theme::token(theme::WARNING, f); }
+fn rule(f: u8[>..]&) { theme::token(theme::BORDER, f); }
 fn box_edge(out: u8[>..]&, w: i64, top: bool) {
     rule(out); out.append(if top { "╭" } else { "╰" }); rep(out, "─", w - 2); out.append(if top { "╮" } else { "╯" }); out.append(RESET);
 }
@@ -1375,6 +1512,7 @@ fn agent_row(out: u8[>..]&, line: const u8[:], i: i64, width: i64, full: bool) {
     cell(out, label, width - (if full { 36 } else { 16 }));
     if st == "ok" { green(out); out.append("✓ Complete "); }
     else if st == "err" { red(out); out.append("✗ Failed   "); }
+    else if st == "stop" { muted(out); out.append("■ Stopped  "); }
     else if st == "run" { theme::spin(::clock(), out); out.append(" Running  "); }
     else { muted(out); out.append("○ Queued   "); }
     if full {
@@ -1390,20 +1528,8 @@ fn agent_row(out: u8[>..]&, line: const u8[:], i: i64, width: i64, full: bool) {
     }
     out.append("\x1b[0m\n");
 }
-// Body of the activity box: the selected agent's recent tool calls, or its state changes when it made none.
-// Without agents, what the main agent is doing.
-fn activity(out: u8[>..]&, n: i64, max_rows: i64) {
-    if n == 0 {
-        section(out, "MAIN AGENT · ACTIVITY"); ink(out);
-        if busy && tlane::verb.len > 0 { sanitize(str(tlane::verb, " ", tlane::what), out); }
-        else if busy { out.append(if tlane::answering { "Answering" } else { "Thinking" }); }
-        else if tlane::done.len > 0 { out.append(tlane::done); }
-        else { out.append("Ready"); }
-        out.push('\n');
-        return;
-    }
-    section(out, str("AGENT ", if desk::agent < 9 { "0" } else { "" }, desk::agent + 1, " · ACTIVITY"));
-    var acts: u8[>..] = [];
+// The selected agent's recent tool calls, one per line, or its state changes when it made none.
+fn selected_events(acts: u8[>..]&) {
     var i = 0;
     each_split(desk::agents, '\n') {
         if it.len > 0 {
@@ -1419,6 +1545,45 @@ fn activity(out: u8[>..]&, n: i64, max_rows: i64) {
         }
     };
     if acts.len == 0 && desk::agent < desk::logs.len { sanitize(desk::logs[desk::agent].events, acts); }
+}
+// The latest of them in one row, for windows without room for the activity box.
+fn agent_line(out: u8[>..]&, width: i64) {
+    var acts: u8[>..] = []; selected_events(acts);
+    var last: u8[>..] = [];
+    each_split(acts, '\n') { if it.len > 0 { last.clear(); last.append(it); } };
+    let _time, rest, _t = split_once(last, ' ');
+    let op, msg, _o = split_once(rest, ' ');
+    var l: u8[>..] = []; muted(l);
+    l.append(str("└ ", if desk::agent < 9 { "0" } else { "" }, desk::agent + 1, "  "));
+    if op.len > 0 { blue(l); cap_name(l, op); l.append("  "); }
+    ink(l); l.append(msg);
+    trunc_dots(out, l, width); out.append("\x1b[0m\n");
+}
+// Rows for the agents table, and whether the activity and checklist boxes fit below it. fixed: the rows above the table.
+// Without the boxes the table takes what is left, except for agent_line and a blank row. With them it grows past its
+// usual size only when the boxes have their full height.
+fn table_rows(n: i64, rows: i64, fixed: i64, width: i64) -> i64, bool {
+    let small = min(n, max(1, min(6, rows / 4)));
+    let wide = width >= 80;
+    let room = rows - fixed - small - 4;
+    let boxes = (if wide { room } else { (room - 2) / 2 }) >= 2;
+    if !boxes { return max(min(n, rows - fixed - 2), 1), false; }
+    return max(small, min(n, rows - fixed - 4 - (if wide { 9 } else { 20 }))), true;
+}
+// Body of the activity box: the selected agent's recent tool calls, or its state changes when it made none.
+// Without agents, what the main agent is doing.
+fn activity(out: u8[>..]&, n: i64, max_rows: i64) {
+    if n == 0 {
+        section(out, "MAIN AGENT · ACTIVITY"); ink(out);
+        if busy && tlane::verb.len > 0 { sanitize(str(tlane::verb, " ", tlane::what), out); }
+        else if busy { out.append(if tlane::answering { "Answering" } else { "Thinking" }); }
+        else if tlane::done.len > 0 { out.append(tlane::done); }
+        else { out.append("Ready"); }
+        out.push('\n');
+        return;
+    }
+    section(out, str("AGENT ", if desk::agent < 9 { "0" } else { "" }, desk::agent + 1, " · ACTIVITY"));
+    var acts: u8[>..] = []; selected_events(acts);
     let lines = diff::lines_of(acts);
     for k in max(lines.len - max_rows, 0)..lines.len {
         let time, rest, _t = split_once(lines[k], ' ');
@@ -1453,7 +1618,8 @@ fn checklist(out: u8[>..]&, total: i64, max_rows: i64) {
 // The dashboard from docs/tui-preview.html: task, steps, agents table, then activity and checklist side by side.
 fn swarm_panel(out: u8[>..]&, width: i64, rows: i64) {
     let run, ok, err, wait = tlane::counts(desk::agents);
-    let n = run + ok + err + wait;
+    let stopped = tlane::stopped(desk::agents);   // cancelled by the user, not failed
+    let n = run + ok + err + wait + stopped;
     var total = 0; var completed = 0;
     each_split(todo, '\n') { if it.len > 4 && it[0] == '[' { total++; if it[1] == 'x' { completed++; } } };
     let airy = rows >= 14;
@@ -1461,9 +1627,16 @@ fn swarm_panel(out: u8[>..]&, width: i64, rows: i64) {
     if busy { task_secs = (::clock() - turn_t0) as i64; }
     var l: u8[>..] = []; mint(l); l.append("\x1b[1mTASK\x1b[22m  ");
     var task: u8[>..] = []; task_text(task);
-    if task.len > 0 { ink(l); l.append(task); } else { muted(l); l.append("No task yet"); }
+    if task.len > 0 { ink(l); l.append(task); } else { muted(l); l.append("No subagents yet · ask for parallel work to start some"); }
     var r: u8[>..] = []; muted(r); if task.len > 0 { mmss(r, task_secs); }
     panel_row(out, l, r, width);
+
+    if n == 0 && total == 0 {   // nothing to count or list yet: no empty bar and table
+        panel_count = 0;
+        if task.len > 0 { muted(out); out.append("No subagents yet\x1b[0m\n"); }
+        out.push('\n');
+        return;
+    }
 
     // steps come from the todo list, or from the agents when there is none
     let steps = if total > 0 { total } else { n };
@@ -1476,11 +1649,26 @@ fn swarm_panel(out: u8[>..]&, width: i64, rows: i64) {
     if airy { out.push('\n'); }
 
     let first = if airy { 6 } else { 5 };
-    panel_list(n, desk::agent, rows, first);
+    let table, boxes = table_rows(n, rows, first - 1, width);
+    panel_list(n, desk::agent, rows, first, table);
     var title: u8[>..] = []; title.append("AGENTS");
+    if n > panel_count { title.append(str(" · ", panel_start + 1, "-", panel_start + panel_count, " of ", n)); }
     if run > 0 { title.append(str(" · ", run, " running")); }
-    if err > 0 { title.append(str(" · ", err, " failed")); }
-    if n > panel_count { title.append(str(" · ", n, " total")); }
+    if err > 0 {   // with their numbers: a failed agent may be outside the visible rows
+        title.append(str(" · ", err, " failed ("));
+        var k = 0; var named = 0;
+        each_split(desk::agents, '\n') {
+            if it.len > 0 {
+                k++;
+                if starts_with(it, "err\t") {
+                    if named < 3 { title.append(str(if named > 0 { ", " } else { "" }, if k < 10 { "0" } else { "" }, k)); }
+                    named++;
+                }
+            }
+        };
+        title.append(if named > 3 { ", …)" } else { ")" });
+    }
+    if stopped > 0 { title.append(str(" · ", stopped, " stopped")); }
     section(out, title);
     if n == 0 { out.append("\x1b[2mNo subagents yet\x1b[0m\n"); }
     else {
@@ -1496,6 +1684,7 @@ fn swarm_panel(out: u8[>..]&, width: i64, rows: i64) {
             }
         };
     }
+    if !boxes && n > 0 { agent_line(out, width); }
     out.push('\n');
 
     // what is left after the table, the blank rows around the boxes and their borders
@@ -1546,18 +1735,18 @@ fn draw_panel(f: u8[>..]&, left: i64, w: i64, rows: i64) {
 
 // Focus palette from docs/tui-preview.html, with indexed fallbacks for tmux.
 var branch: u8[>..];
-fn surface(f: u8[>..]&) { tc(f, false, 18, 22, 28, 233); }
-fn tint(f: u8[>..]&) { tc(f, false, 22, 51, 49, 23); }
-fn ink(f: u8[>..]&) { tc(f, true, 227, 232, 238, 254); }
-fn muted(f: u8[>..]&) { tc(f, true, 152, 164, 180, 146); }
+fn surface(f: u8[>..]&) { theme::token(theme::SURFACE, f, true); }
+fn tint(f: u8[>..]&) { theme::token(theme::SELECTION, f, true); }
+fn ink(f: u8[>..]&) { theme::token(theme::TEXT, f); }
+fn muted(f: u8[>..]&) { theme::token(theme::MUTED, f); }
 // The accent of the current view: mint in Focus, mist in Minimal, lavender in Swarm.
 fn mint(f: u8[>..]&) {
-    if look::workspace == look::MINIMAL { tc(f, true, 207, 211, 222, 252); }
-    else if look::workspace == look::SWARM { tc(f, true, 205, 184, 245, 183); }
-    else { tc(f, true, 98, 222, 209, 80); }
+    if look::workspace == look::MINIMAL { theme::token(theme::ACCENT_MINIMAL, f); }
+    else if look::workspace == look::SWARM { theme::token(theme::ACCENT_SWARM, f); }
+    else { theme::token(theme::ACCENT_FOCUS, f); }
 }
-fn green(f: u8[>..]&) { tc(f, true, 131, 219, 168, 115); }
-fn blue(f: u8[>..]&) { tc(f, true, 149, 188, 255, 111); }
+fn green(f: u8[>..]&) { theme::token(theme::SUCCESS, f); }
+fn blue(f: u8[>..]&) { theme::token(theme::INFO, f); }
 fn focus_header(f: u8[>..]&, w: i64) {
     var l: u8[>..] = []; var r: u8[>..] = [];
     mint(l); l.append("  \x1b[1mjgoose\x1b[22m"); muted(l); l.append("  /  "); ink(l);
@@ -1570,14 +1759,47 @@ fn focus_header(f: u8[>..]&, w: i64) {
     }
     green(r); r.append("● "); muted(r);
     r.append(if busy { "working" } else if live.input_tokens > 0 { "connected" } else { "ready" });
-    goto(f, 1, 1); tc(f, false, 29, 34, 43, 235);
+    goto(f, 1, 1); theme::token(theme::RAISED, f, true);
     let room = w - cols(r) - 2;
     var left: u8[>..] = []; trunc(left, l, room - 1);
     f.append(left); spaces(f, room - cols(left)); f.append(r); f.append("  "); f.append(RESET);
 }
+// The colour of the permission mode: amber when edits run without asking, blue for plan, else the accent of the view.
+fn mode_paint(f: u8[>..]&) {
+    if mode == 1 { amber(f); } else if mode == 2 { blue(f); } else { mint(f); }
+}
+// The colour of the context meter: amber from 50%, red from 80%.
+fn meter_paint(f: u8[>..]&, pct: i64) {
+    if pct >= 80 { red(f); } else if pct >= 50 { amber(f); } else { mint(f); }
+}
+// Ten cells and the percentage. Used and free cells differ in shape, so the meter also reads without colour.
+fn meter(f: u8[>..]&, pct: i64) {
+    let n = clamp((pct + 5) / 10, 0, 10);
+    meter_paint(f, pct); rep(f, "━", n);
+    rule(f); rep(f, "╌", 10 - n);
+    if pct >= 50 { meter_paint(f, pct); } else { muted(f); }
+    f.append(str(if pct >= 80 { " !" } else { " " }, pct, "%"));
+}
+// The keys that matter now in the current workspace. The panels need a window of 18 rows (see draw).
+fn footer_hint(r: u8[>..]&) {
+    let tall = sys::term_size() / 65536 >= 18;
+    if file_popup() { r.append("tab insert file"); return; }
+    if look::workspace == look::SWARM && panel_count > 0 {
+        r.append(if busy { "↑↓ agent · esc interrupt" } else { "↑↓ agent · ctrl+b hide" }); return;
+    }
+    if busy { r.append("esc interrupt"); return; }
+    if look::workspace == look::QUIET { r.append("ctrl+o details · / commands"); return; }
+    if !tall { r.append("/ commands"); return; }
+    if look::workspace == look::MINIMAL && desk::panel_visible() && edits_empty() { r.append("no edits yet · ctrl+b hide"); return; }
+    if desk::panel_visible() {
+        r.append(if look::workspace == look::MINIMAL && desk::edits.len > 0 { "ctrl+n/p file · ctrl+b hide" } else { "ctrl+b hide" }); return;
+    }
+    r.append(if look::workspace == look::MINIMAL { "ctrl+b edits" } else { "ctrl+b agents" });
+    r.append(" · / commands");
+}
 fn focus_footer(f: u8[>..]&, w: i64, pct: i64) {
     var l: u8[>..] = []; var r: u8[>..] = [];
-    surface(l); l.append("  "); tint(l); mint(l);
+    surface(l); l.append("  "); tint(l); mode_paint(l);
     l.append(if mode == 1 { " accept edits " } else if mode == 2 { " plan " } else { " normal " });
     var cost: u8[>..] = []; format_flt(cost, live.cost_usd, 3);
     surface(l); muted(l); l.append("  ");
@@ -1585,21 +1807,45 @@ fn focus_footer(f: u8[>..]&, w: i64, pct: i64) {
     trunc_dots(l, short_model(), max(6, min(fit, max(w / 3, 24))));
     // A note on the right needs its own room: the context meter gives way first, then the cost.
     let aside = if note.len > 0 { min(cols(note), w - 4) + 4 } else { 0 };
-    let cost_w = cols(cost) + 4;
-    if w - cols(l) >= max(42, 26 + cost_w + aside) {
-        l.append("   context "); let n = clamp((pct + 5) / 10, 0, 10);
-        mint(l); rep(l, "━", n); tc(l, true, 44, 51, 61, 238); rep(l, "━", 10 - n); muted(l); l.append(str(" ", pct, "%"));
+    let paid = live.cost_usd > 0.0;   // a zero cost says nothing
+    let cost_w = if paid { cols(cost) + 4 } else { 0 };
+    if w - cols(l) >= max(42, 27 + cost_w + aside) { l.append("   context "); meter(l, pct); }
+    else if w - cols(l) >= 14 + aside {   // narrow: the number alone
+        l.append("   "); if pct >= 50 { meter_paint(l, pct); }
+        l.append(str("ctx ", if pct >= 80 { "!" } else { "" }, pct, "%"));
     }
-    if aside == 0 || w - cols(l) >= cost_w + aside { l.append(str("   $", cost)); }
-    if note.len > 0 { tc(r, true, 239, 194, 124, 222); trunc(r, note, w - 4); }
-    else { muted(r); r.append(if busy { "esc interrupt" } else if file_popup() { "tab insert file" } else if look::workspace == look::SWARM && panel_count > 0 { "↑↓ select agent" } else { "/ commands" }); }
+    muted(l);
+    if paid && (aside == 0 || w - cols(l) >= cost_w + aside) { l.append(str("   $", cost)); }
+    if note.len > 0 { amber(r); trunc(r, note, w - 4); }
+    else {
+        muted(r); footer_hint(r);
+        if cols(l) + cols(r) + 6 > w { r.clear(); muted(r); r.append(if busy { "esc interrupt" } else { "/ commands" }); }   // the short hint
+    }
     if note.len == 0 && cols(l) + cols(r) + 6 > w { r.clear(); }
     let room = w - cols(r) - 2;
     var left: u8[>..] = []; trunc_dots(left, l, max(if r.len > 0 { room - 2 } else { room }, 1));
     f.append(left); spaces(f, room - cols(left)); f.append(r); f.append("  "); f.append(RESET);
 }
+// Shown above the composer until the first message: what the prompt understands besides plain text.
+fn start_key(l: u8[>..]&, key: const u8[:], about: const u8[:], width: i64) {
+    mint(l); l.append(key); muted(l); spaces(l, width - cols(key)); l.append(about);
+}
+let START_ROWS: i64 = 4;
+fn start_block(f: u8[>..]&, bottom: i64, w: i64) {
+    var l: u8[>..] = [];
+    ink(l); l.append("\x1b[1mWhat are we working on?\x1b[22m\n\n");
+    start_key(l, "@", "attach a file", 3); spaces(l, 8); start_key(l, "!", "run a shell command", 9); l.push('\n');
+    start_key(l, "#", "save a memory", 3); spaces(l, 8); start_key(l, "/resume", "past sessions", 9);
+    var row = bottom - START_ROWS + 1;
+    each_split(l, '\n') {
+        goto(f, row, 1);
+        if look::workspace == look::QUIET { surface(f); }
+        f.append("  "); trunc(f, it, w - 3); f.append(RESET);
+        row++;
+    };
+}
 fn focus_edge(f: u8[>..]&, w: i64, top: bool) {
-    surface(f); f.append("  "); mint(f); f.append(if top { "╭" } else { "╰" });
+    surface(f); f.append("  "); mode_paint(f); f.append(if top { "╭" } else { "╰" });
     rep(f, "─", w - 6); f.append(if top { "╮" } else { "╯" }); f.append("  "); f.append(RESET);
 }
 
@@ -1634,7 +1880,7 @@ fn draw() {
     let top = clamp(crow - shown + 1, 0, nrows - shown);
     // Open tasks of the running turn, between the box and the footer. Finished ones leave the list.
     var tl: u8[>..] = []; var ntodo = 0; var open = 0;
-    let panel = look::workspace >= look::MINIMAL && desk::panel_visible() && h >= 18;
+    let panel = look::workspace >= look::MINIMAL && desk::panel_visible() && h >= 18 && (look::workspace != look::MINIMAL || !edits_empty());
     if !panel { panel_count = 0; }
     let mission = panel && look::workspace == look::SWARM;
     if busy && !pk_on && !mission {
@@ -1651,11 +1897,12 @@ fn draw() {
     }
     let foot_gap = if h >= 20 && !pk_on { 1 } else { 0 };   // blank row above the footer; short windows keep the row for chat
     let box_bot = h - 1 - foot_gap - ntodo;
-    let box_top = box_bot - (if pk_on { pk_height(h) } else { shown }) - 1;
+    let box_top = box_bot - (if pk_on { pk_height(h, w) } else { shown }) - 1;
     // subagent dashboard rows sit above the box, under the status line
     var dl: u8[>..] = [];
-    let ndash = if !mission && lanes.len > 0 { min(tlane::dash(lanes, w, ::clock(), dl), max(h - 12, 0)) } else { 0 };
-    let dash_top = box_top - ndash;
+    let ndash = if !mission && lanes.len > 0 { min(tlane::dash(lanes, w, ::clock(), dl), max(min(box_top - 4, h - 12), 0)) } else { 0 };
+    let nqueue = if queued.len > 0 && !pk_on { 1 } else { 0 };   // row for queued messages, directly above the box
+    let dash_top = box_top - nqueue - ndash;
     let preview = pk_on && pk_preview;
     let nstatus = if busy && !pk_on && theme::shape == 0 { tlane::status_h(h, dash_top) } else { 1 };
     let status_row = dash_top - nstatus;
@@ -1694,6 +1941,9 @@ fn draw() {
         if !focus { f.append("\x1b[K"); }
     }
 
+    // Only the banner so far: nothing was said yet. Short windows keep the space.
+    if framed && !pk_on && last_kind == K_BANNER && t_rows >= START_ROWS + 4 { start_block(f, panel_top + t_rows, w); }
+
     if mission { draw_board(f, board, w, panel_top - panel_head); }
     else if panel { draw_panel(f, panel_left, w, (if panel_left == 0 { panel_top } else { available }) - panel_head); }
 
@@ -1719,6 +1969,18 @@ fn draw() {
     var di = 0;
     each_split(dl, '\n') { if di < ndash { goto(f, dash_top + di, 1); f.append(it); f.append("\x1b[K"); di++; } };
 
+    // queued messages: the first one, and how many there are
+    if nqueue > 0 {
+        let nmsg = count(queued) { c => c == 0 };
+        var q: u8[>..] = [];
+        if nmsg > 1 { q.append(str("⧗ ", nmsg, " queued: ")); } else { q.append("⧗ queued: "); }
+        for c in queued { if c == 0 { break; } q.push(if c == '\n' { ' ' } else { c }); }
+        goto(f, box_top - 1, 1);
+        if framed { surface(f); }
+        f.append("  "); amber(f); trunc_dots(f, q, w - 4);
+        f.append("\x1b[K"); f.append(RESET);
+    }
+
     // blank row between the input box (or the task rows) and the footer
     if foot_gap > 0 {
         goto(f, h - 1, 1);
@@ -1743,24 +2005,45 @@ fn draw() {
     let nm = matches(m);
     if nm > 0 {
         pop_sel = clamp(pop_sel, 0, nm - 1);
-        let ph = min(nm, min(8, t_rows));
+        let info = if t_rows >= 3 { 1 } else { 0 };   // last row: position and keys
+        let ph = min(nm, min(8, t_rows - info));
+        let inset = if framed { 3 } else { 1 };   // puts the names under the text typed in the composer
         let ptop = clamp(pop_sel - ph + 1, 0, nm - ph);
         var i = 0;
         let files_mode = file_popup();
         each_split(m, '\n') {
             if it.len > 0 && i >= ptop && i < ptop + ph {
                 let name, desc, _f = split_once(it, '\t');
-                goto(f, box_top - ph + (i - ptop), 1);
-                f.append(if i == pop_sel { "\x1b[1;36;48;5;238m" } else { "\x1b[48;5;235m" });
+                goto(f, box_top - info - ph + (i - ptop), 1);
+                if focus { surface(f); }
+                spaces(f, inset);
+                var bg: u8[>..] = []; theme::token(if i == pop_sel { theme::SELECTION } else { theme::RAISED }, bg, true);
+                f.append(bg);
+                if i == pop_sel { accent(f); f.append("\x1b[1m"); } else { ink(f); }
                 var row: u8[>..] = []; row.append(if i == pop_sel { " ❯ " } else { "   " });
                 if files_mode { row.append("@"); }
                 row.append(name);
-                if !files_mode { var p = 16 - cols(name); while p > 0 { row.push(' '); p--; } row.append("\x1b[0;2;48;5;235m  "); row.append(desc); }
-                var rb: u8[>..] = []; trunc(rb, row, w);
-                f.append(rb); spaces(f, w - vcols(rb)); f.append(RESET);
+                if !files_mode { var p = 16 - cols(name); while p > 0 { row.push(' '); p--; } row.append(RESET); row.append(bg); muted(row); row.append("  "); row.append(desc); }
+                var rb: u8[>..] = []; trunc(rb, row, w - 2 * inset);
+                f.append(rb); spaces(f, w - 2 * inset - vcols(rb)); f.append(RESET);
+                if focus { surface(f); }
+                spaces(f, inset); f.append(RESET);
             }
             i++;
         };
+        if info > 0 {
+            // During a turn the arrows and Tab do not reach the popup, so only the position is shown.
+            var keys: u8[>..] = []; keys.append(str("   ", pop_sel + 1, "/", nm));
+            if !busy { keys.append(if files_mode { " · ↑↓ select · Tab insert" } else { " · ↑↓ select · Tab complete · Enter run" }); }
+            goto(f, box_top - 1, 1);
+            if focus { surface(f); }
+            spaces(f, inset);
+            theme::token(theme::RAISED, f, true); muted(f);
+            var kb: u8[>..] = []; trunc(kb, keys, w - 2 * inset);
+            f.append(kb); spaces(f, w - 2 * inset - cols(kb)); f.append(RESET);
+            if focus { surface(f); }
+            spaces(f, inset); f.append(RESET);
+        }
     }
 
     // box
@@ -1776,22 +2059,22 @@ fn draw() {
         let ri = top + r;
         goto(f, box_top + 1 + r, 1);
         if framed {
-            surface(f); f.append("  "); mint(f); f.append("│"); tc(f, false, 22, 27, 34, 234);
+            surface(f); f.append("  "); mode_paint(f); f.append("│"); theme::token(theme::INPUT, f, true);
             f.append(if ri == 0 { " ❯ " } else { "   " });
             var content: u8[>..] = [];
-            if inp.len == 0 { muted(f); trunc(content, "Ask a question or type / for commands", cw); }
+            if inp.len == 0 { muted(f); trunc(content, if busy { "Enter queues a message for after this turn" } else { "Ask a question or type / for commands" }, cw); }
             else { ink(f); content.append(inp[rs[ri]..re[ri]]); }
             f.append(content); spaces(f, cw - cols(content)); muted(f); f.append(if ri == nrows - 1 { " ↵ " } else { "   " });
-            surface(f); mint(f); f.append("│  "); f.append(RESET); continue;
+            surface(f); mode_paint(f); f.append("│  "); f.append(RESET); continue;
         }
         if boxed { f.append(bc); f.append("│\x1b[0m "); } else { f.append("  "); }
         if ri == 0 {
             if boxed { f.append("\x1b[1m❯\x1b[0m "); }
             else if ls == look::FOCUS { f.append("\x1b[2m❯\x1b[0m "); }
-            else { accent(f); f.append(if ls == look::COMPACT && look::workspace == 0 { "›" } else { "❯" }); f.append("\x1b[0m "); }
+            else { if look::workspace != 0 { mode_paint(f); } else { accent(f); } f.append(if ls == look::COMPACT && look::workspace == 0 { "›" } else { "❯" }); f.append("\x1b[0m "); }
         } else { f.append("  "); }
         if inp.len == 0 {
-            var ph: u8[>..] = []; trunc(ph, PLACEHOLDER, cw);
+            var ph: u8[>..] = []; trunc(ph, if busy { "Enter queues a message for after this turn" } else { PLACEHOLDER }, cw);
             f.append("\x1b[2m"); f.append(ph); f.append(RESET); spaces(f, cw - cols(ph));
         } else {
             let seg = inp[rs[ri]..re[ri]];
@@ -1813,7 +2096,6 @@ fn draw() {
         var ft: u8[>..] = [];
         ft.append("  ");
         mode_badge(ft);
-        if look::workspace != 0 { accent(ft); ft.append(str(" · ", look::VIEWS[look::workspace], RESET)); }
         if model_label.len > 0 {   // the model in use, without the provider and vendor prefixes
             ft.append("\x1b[2m · \x1b[0m"); theme::paint(theme::FILE, ft); trunc_dots(ft, short_model(), max(w / 2 - 12, 12)); ft.append(RESET);
         }
@@ -1826,10 +2108,6 @@ fn draw() {
             if live.cost_usd > 0.0 { var c: u8[>..] = []; format_flt(c, live.cost_usd, 3); right.append(str("$", c, " · ")); }
             let hint = if busy { "esc interrupt" }
                        else if file_popup() { "tab insert file" }
-                       else if panel { "ctrl+n/p select · ctrl+b hide" }
-                       else if look::workspace == look::MINIMAL && h >= 18 { "ctrl+b edits" }
-                       else if look::workspace == look::SWARM && h >= 18 { "ctrl+b agents" }
-                       else if look::workspace != 0 { "ctrl+o tool previews" }
                        else { "? / for commands · ctrl+r history" };
             // narrow terminals drop the key hint first, keeping context use and cost; focus shows only the essentials
             if look::style() == look::FOCUS && !busy { right.append("/ commands"); }
@@ -1842,9 +2120,9 @@ fn draw() {
         f.append("\x1b[K");
     }
     goto(f, box_top + 1 + crow - top, (if framed { 7 } else { 5 }) + ccol);
-    // Show the cursor only when the user can type: hidden while a turn streams or a picker is open,
-    // so per-frame redraws do not make it flicker.
-    if !busy && !pk_on { f.append("\x1b[?25h"); }
+    // Hidden while a picker is open, and while a turn streams above an empty composer, so per-frame redraws
+    // do not make it flicker. Someone typing the next message during a turn needs to see it.
+    if (!busy || inp.len > 0) && !pk_on { f.append("\x1b[?25h"); }
     f.append("\x1b[?2026l");
     put_frame(f);
 }
@@ -1942,6 +2220,17 @@ fn read_key(timeout_ms: i32) -> i32 {
     return KEY_NONE;
 }
 
+// Enter during a turn: keeps the message until the turn ends. Slash commands stay in the composer, because they can
+// replace the conversation or the model.
+fn queue_input() {
+    let t = trim(inp);
+    guard t.len > 0;
+    note.clear();
+    if t[0] == '/' { note.append("Commands can't be queued"); return; }
+    queued.append(t); queued.push(0);
+    clear_input();
+}
+
 // Drains pending keys during a turn. True when the user asked to cancel.
 fn poll_cancel() -> bool {
     var cancel = false;
@@ -1951,6 +2240,10 @@ fn poll_cancel() -> bool {
         if (k == KEY_ESC || k == 3) && !pasting { cancel = true; break; }
         if k == KEY_EOF { break; }
         if k == KEY_SHIFT_TAB { cycle_mode(); continue; }
+        if k == 13 && !pasting && busy {
+            if file_popup() && accept_popup() { continue; }
+            queue_input(); continue;
+        }
         edit_key(k);
     }
     draw_soon();

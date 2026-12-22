@@ -14,6 +14,12 @@ fn counts(text: const u8[:]) -> i64, i64, i64, i64 {
     };
     return run, ok, err, wait;
 }
+// Lanes the user cancelled before they finished. Only desk::publish sets this state, when a batch ends early.
+fn stopped(text: const u8[:]) -> i64 {
+    var n = 0;
+    each_split(text, '\n') { if starts_with(it, "stop\t") { n++; } };
+    return n;
+}
 
 // Splits what follows the seconds of a lane: cost, tool calls, recent calls (0x1f between them).
 // The last two are empty when the lane does not carry them.

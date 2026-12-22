@@ -105,6 +105,8 @@ picker() {
     say k2 'WRITE a small file'; wait_for k2 'done writing' 20
     cap k2 | grep -qF '✓ write out.txt'; check $? "a new window starts in the saved layout" "$(cap k2)"
 }
+# true when the window shows the light background, in 24-bit or in 256 colours
+light_bg() { tmux -L "$sock" capture-pane -e -p -t "$(t "$1")" | grep -qE '48;(2;250;250;248|5;231)m'; }
 workspaces() {
     open_win w w "$work/w/proj" --yes
     say w '/ui focus'; wait_for w 'Workspace: Focus' 5 && cap w | grep -qF 'context ' && grep -qs '"tui":"focus"' "$work/home-w/config.json"
@@ -121,6 +123,14 @@ workspaces() {
     check $? "number key saves Swarm with its own panel state" "$(cap w)"
     open_win w2 w "$work/w/proj" --yes
     wait_for w2 'No subagents yet' 5; check $? "new windows restore the workspace" "$(cap w2)"
+    ! light_bg w2; check $? "dark is the default" "$(cap w2)"
+    say w2 '/ui light'; wait_for w2 'Appearance: light' 5 && light_bg w2 && grep -qs '"appearance":"light"' "$work/home-w/config.json"
+    check $? "/ui light switches the colours and saves the choice" "$(cap w2)"
+    open_win w3 w "$work/w/proj" --yes
+    wait_for w3 'No subagents yet' 5 && light_bg w3; check $? "new windows restore light mode and the workspace" "$(cap w3)"
+    say w3 '/ui dark'; wait_for w3 'Appearance: dark' 5 && ! light_bg w3 && ! grep -qs '"appearance"' "$work/home-w/config.json" \
+        && grep -qs '"tui":"swarm"' "$work/home-w/config.json"
+    check $? "/ui dark switches back and keeps the workspace" "$(cap w3)"
     tmux -L "$sock" resize-window -t "$(t w2)" -x 70 -y 24; sleep 0.5
     cap w2 | sed -n 2p | grep -q '^  TASK  ' && [ "$(widest w2)" -le 70 ]
     check $? "narrow windows keep the dashboard above the chat" "$(cap w2)"

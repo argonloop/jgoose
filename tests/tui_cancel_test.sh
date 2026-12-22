@@ -57,6 +57,59 @@ typeahead_case() {
     for _ in $(seq 100); do [ -e "$work/ahead/proj/started" ] && break; sleep 0.1; done
     sleep 0.3; tmux -L "$sock" send-keys -t ahead -l "next question"
     wait_for ahead "bash said: fin42" 8 && cap ahead | grep -qF "next question"; report ahead $? "text typed while a command runs stays in the composer"; }
+# Enter during a turn queues the message. It is sent when the turn completes, and a draft typed after it stays.
+queue_case() {
+    open_win queue ""
+    say queue "PAIDSLOW"; sleep 0.5; say queue "next question"
+    wait_for queue "queued: next question" 2 && tmux -L "$sock" send-keys -t queue -l "my draft" \
+        && wait_for queue "pong: next question" 12 && sleep 0.5 \
+        && ! cap queue | grep -qF "queued:" && cap queue | grep -qF "❯ my draft"; report queue $? "a message queued during a turn is sent after it, the draft stays"; }
+# After a stopped or denied turn the queued text is back in the composer and was not sent.
+unsent() { wait_for "$1" "Queued text not sent" 4 && sleep 1.5 && cap "$1" | grep -qF "❯ next question" \
+    && ! cap "$1" | grep -qF "queued:" && ! cap "$1" | grep -qF "pong: next question"; }
+queue_esc_case() {
+    open_win qesc ""
+    say qesc "PAIDSLOW"; sleep 0.5; say qesc "next question"
+    wait_for qesc "queued: next question" 2 && hex qesc 1b && unsent qesc; report qesc $? "Esc puts a queued message back into the composer"; }
+queue_deny_case() {
+    open_win qdeny ""
+    say qdeny "DELAY1 BASHCMD: touch ran"; say qdeny "next question"
+    wait_for qdeny "Allow bash" 5 && sleep 1 && hex qdeny 1b && unsent qdeny && [ ! -e "$work/qdeny/proj/ran" ]
+    report qdeny $? "denying a tool call puts a queued message back into the composer"; }
+queue_slash_case() {
+    open_win qslash ""
+    say qslash "PAIDSLOW"; sleep 0.5; say qslash "/cost"
+    wait_for qslash "Commands can't be queued" 2 && cap qslash | grep -qF "❯ /cost" && ! cap qslash | grep -qF "queued: /cost"
+    report qslash $? "a slash command is not queued during a turn"; }
+# Shift+Tab during a turn counts from the next tool call on: after leaving accept-edits, a write asks first.
+mode_case() {
+    open_win mode ""
+    hex mode 1b 5b 5a; wait_for mode "accept edits" 3
+    say mode 'DELAY1 SEQ: [["write",{"file_path":"m.txt","content":"x"}]]'; sleep 0.3
+    hex mode 1b 5b 5a; sleep 0.1; hex mode 1b 5b 5a   # accept edits -> plan -> normal
+    wait_for mode "Allow write" 5 && [ ! -e "$work/mode/proj/m.txt" ]; report mode $? "leaving accept-edits during a turn makes the next write ask"; }
+# An edit too long for the approval box is printed in full above it, and replace_all is named in the box.
+long_edit_case() { local rows='' i
+    for i in $(seq 60); do rows="${rows}row$i\\n"; done
+    open_win longed ""
+    # pasted, not typed: the window redraws on every key, so typing this much can outlast the wait below
+    printf '%s' 'SEQ: [["write",{"file_path":"long.txt","content":"'"$rows"'"}]]' > "$work/longed.msg"
+    tmux -L "$sock" load-buffer -b longed "$work/longed.msg"; tmux -L "$sock" paste-buffer -p -b longed -t longed; sleep 0.5
+    tmux -L "$sock" send-keys -t longed Enter
+    wait_for longed "Allow write" 5 && sleep 1 && cap longed | grep -qF "more rows not shown" && cap longed | grep -qF "+ row60" \
+        && hex longed 1b && wait_for longed "denied" 3 && [ ! -e "$work/longed/proj/long.txt" ]
+    report longed $? "a long edit is shown in full before the approval"
+    sleep 0.5   # the denied turn has to end first
+    say longed 'SEQ: [["edit",{"file_path":"a.txt","old_string":"x","new_string":"y","replace_all":true}]]'
+    wait_for longed "Allow edit" 5 && cap longed | grep -qF "(replaces every occurrence)"; report longed $? "the approval says when an edit replaces every occurrence"; }
+# Enter on a partial name only completes a command that changes the conversation. The second Enter runs it.
+clear_case() {
+    open_win clear ""
+    say clear "hello"; wait_for clear "pong: hello" 6; sleep 0.5
+    say clear "/c"
+    wait_for clear "Enter again to run /clear" 3 && cap clear | grep -qF "pong: hello" \
+        && tmux -L "$sock" send-keys -t clear Enter && wait_for clear "Return to the previous one with /resume" 3 \
+        && ! cap clear | grep -qF "pong: hello"; report clear $? "/c + Enter completes /clear, a second Enter runs it and says how to return"; }
 # Esc while a long session is being summarized stops the turn as well.
 compact_case() {
     mkdir -p "$work/comp/home"; echo "{\"fetched_at\":$(date +%s),\"models\":[[\"openai/fake-model\",100,0,0]]}" > "$work/comp/home/models_cache.json"
@@ -100,6 +153,13 @@ prompt_case() { local s=$1 keys=$2 label=$3
     paid_case &
     trycheck_case &
     typeahead_case &
+    queue_case &
+    queue_esc_case &
+    queue_deny_case &
+    queue_slash_case &
+    mode_case &
+    long_edit_case &
+    clear_case &
     tty_case &
     prompt_case yes1 "1" "typed '1' does not approve a command before the box is shown" &
     prompt_case no3  "3" "typed '3' does not deny a command before the box is shown" &

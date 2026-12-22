@@ -161,8 +161,15 @@ fn main() {
     tv::pk_items.clear(); tv::pk_items.append("alpha\nbeta\n\ngamma"); tv::pk_sep = '\n'; tv::pk_filter = true; tv::pk_q.clear(); tv::pk_q.append("A");
     { var idx: i64[>..] = []; var of: i64[>..] = []; var en: i64[>..] = []; tv::pk_visible(idx, of, en);
         check(idx.len == 3 && idx[0] == 0 && idx[1] == 1 && idx[2] == 3 && tv::pk_items[of[2]..en[2]] == "gamma", "pk_visible filter keeps indices"); }
-    check(tv::pk_height(40) == 4, "pk_height");
-    tv::pk_filter = false; check(tv::pk_height(4) == 2, "pk_height capped by h/2");
+    check(tv::pk_height(40, 80) == 4, "pk_height");
+    {   // an approval body wraps by column, keeps every character and adds its rows plus a blank one to the box
+        tv::pk_body.clear(); tv::pk_body.append("abcdefghijklmnop");
+        var bl: u8[>..] = [];
+        check(tv::body_rows(16, bl) == 2 && bl[..] == "abcdefghij\nklmnop\n", "approval body wraps without losing text");
+        check(tv::pk_height(40, 16) == 7, "pk_height with an approval body");
+        tv::pk_body.clear();
+    }
+    tv::pk_filter = false; check(tv::pk_height(4, 80) == 2, "pk_height capped by h/2");
     { var f: u8[>..] = []; tv::goto(f, 3, 7); check(f[..] == "\x1b[3;7H", "goto"); }
     check(tv::kfmt(999)[..] == "999" && tv::kfmt(1234)[..] == "1.2k" && tv::kfmt(20000)[..] == "20.0k", "kfmt");
     { var b: u8[>..] = []; tv::mode = 2; tv::mode_badge(b); check(find(b, "plan mode") >= 0, "mode_badge plan"); tv::mode = 0; }
@@ -280,6 +287,8 @@ fn main() {
         ui::tool_end("read", str("const root = \"", root, "/config\";"), false);
         ui::tool_start("write", "{}");
         ui::tool_end("write", str("created 3 bytes to ", root, "/x.txt"), false);
+        ui::tool_start("edit", "{}");
+        ui::tool_end("edit", "replaced 1 occurrence(s)\n@@ -1,3 +1,3 @@\n fn f() {\n-    old\n+    new\n     same\n", false);
         tv::active = false; tv::files_root.clear();
         print("");   // the calls above drew the window: start the results on a new line
         check(ap[..] == "cd /tmp; rm /a/b/out.txt", str("an approval question keeps the command as written: ", ap));
@@ -287,6 +296,7 @@ fn main() {
         check(sm[..] == "src/f.txt", str("a long project path keeps its file name: ", sm));
         check(find(tv::tr, "const root = \"/rxxxxxxxxx") >= 0 && find(tv::tr, "const root = \"config") < 0, "tool output is not rewritten");
         check(find(tv::tr, "created 3 bytes to x.txt") >= 0, "the write status line is shortened");
+        check(find(tv::tr, "\n fn f() {\n-    old\n+    new\n     same") >= 0, "diff context keeps its indentation");
         tv::clear_transcript();
     }
     {   // a long language name above plain code stays inside the width
@@ -323,17 +333,55 @@ fn main() {
         desk::record("bash", "go test", "", false, true);
         var panel: u8[>..] = []; tv::edits_panel(panel, 40, 25);
         check(find(panel, "✗") >= 0 && find(panel, " go test") >= 0 && find(panel, "\x1b[32m+new") >= 0, "Minimal test and diff previews");
+        desk::record("edit", "indented", "  @@ -1,2 +1,2 @@\n       keep\n  -    a\n  +    b\n", true, false);
+        panel.clear(); tv::edits_panel(panel, 40, 25);
+        check(find(panel, "\n     keep\n") >= 0, "the sidebar diff keeps its indentation");
+        desk::record("edit", "src/tool/mod.goose", "", true, false); desk::record("edit", "src/provider/mod.goose", "", true, false);
+        panel.clear(); tv::edits_panel(panel, 40, 25);
+        check(find(panel, "tool/mod.goose") >= 0 && find(panel, "provider/mod.goose") >= 0 && find(panel, "src/") < 0,
+              "changed files with the same name show their parent folder");
+        check(find(panel, "❯ ") >= 0, "the selected file has a marker");
+        check(!tv::edits_empty(), "the Minimal panel has something to show");
         look::workspace = look::SWARM;
         desk::publish("run\tfirst\t0\t0\nwait\tsecond\t0\t0\n"); tv::edit_key(14);
         desk::publish("ok\tfirst\t2\t0.01\nrun\tsecond\t1\t0\n"); desk::publish("");
         panel.clear(); tv::swarm_panel(panel, 40, 25);
         check(find(panel, "AGENT 02") >= 0 && find(panel, "Queued") >= 0 && find(panel, "Stopped") >= 0, "mission retains selected agent transitions after cancellation");
+        check(find(panel, "■ Stopped") >= 0 && find(panel, "1 stopped") >= 0 && find(panel, "Failed") < 0 && find(panel, " failed") < 0,
+              "a cancelled agent is stopped, not failed");
         desk::publish("run\tfirst\t3\t0\t2\t23:08:11 read a.txt\x1f23:08:12 bash make\n");
         panel.clear(); tv::swarm_panel(panel, 40, 25);
         check(find(panel, "Read") >= 0 && find(panel, "a.txt") >= 0 && find(panel, "Bash") >= 0 && find(panel, "23:08:12") >= 0,
               "Swarm lists the selected agent's tool calls");
+        var many: u8[>..] = [];
+        for i in 12 { many.append(str(if i == 8 { "err" } else if i < 5 { "run" } else { "wait" }, "\tagent\t3\t0\t2\t23:08:11 read a.txt\n")); }
+        desk::publish(many);
+        panel.clear(); tv::swarm_panel(panel, 76, 11);   // what an 80x24 window leaves for the board
+        check(find(panel, "1-5 of 12") >= 0 && find(panel, " 05  ") >= 0 && find(panel, " 06  ") < 0, "a small board gives its spare rows to the agents");
+        check(find(panel, "1 failed (09)") >= 0, "a failed agent outside the visible rows is named");
+        check(find(panel, "└ 01  ") >= 0 && find(panel, "Read") >= 0 && find(panel, "a.txt") >= 0, "a small board shows the selected agent's latest call");
+        let small_rows = count(panel) { c => c == '\n' };
+        check(small_rows <= 11, str("a small board fits its rows: ", small_rows));
+        panel.clear(); tv::swarm_panel(panel, 100, 40);
+        check(find(panel, " 12  ") >= 0 && find(panel, " of 12") < 0 && find(panel, "AGENT 01 · ACTIVITY") >= 0, "a tall board shows all agents and the activity box");
+        let tall_rows = count(panel) { c => c == '\n' };
+        check(tall_rows <= 40, str("a tall board fits its rows: ", tall_rows));
         tv::clear_transcript(); tv::clear_input(); look::workspace = 0;
         check(desk::agents.len == 0 && desk::edits.len == 0 && desk::tests.len == 0, "workspace data cleared with transcript");
+        check(tv::edits_empty(), "the Minimal panel is empty without edits and test runs");
+    }
+    {   // workspace frames bring their own colours: a keyword, a code background and raw ANSI red, on light and on dark
+        let was = theme::truecolor; theme::truecolor = false; look::workspace = look::QUIET;
+        let frame = "\x1b[38;5;176mfn\x1b[39;23m \x1b[48;5;235mx\x1b[0m \x1b[31mbad";
+        theme::light = true;
+        var lf: u8[>..] = []; tv::on_surface(frame, lf);
+        theme::light = false;
+        var df: u8[>..] = []; tv::on_surface(frame, df);
+        theme::truecolor = was; look::workspace = 0;
+        check(starts_with(lf, "\x1b[48;5;231m\x1b[38;5;235m") && find(lf, "\x1b[38;5;90mfn\x1b[39;23m\x1b[38;5;235m") >= 0, "light frame: background, text and keyword");
+        check(find(lf, "\x1b[48;5;255mx\x1b[0m\x1b[48;5;231m") >= 0 && find(lf, "\x1b[38;5;124mbad") >= 0, "light frame: code background, reset and error");
+        check(starts_with(df, "\x1b[48;5;233m\x1b[38;5;254m") && find(df, "\x1b[38;5;176mfn") >= 0 && find(df, "\x1b[48;5;235mx") >= 0 && find(df, "\x1b[38;5;210mbad") >= 0,
+              "dark frame: markdown colours stay, raw red becomes the error colour");
     }
     var o9: u8[>..] = []; sys::run(str("rm -rf ", T), "/tmp", 10000, o9);
     if fails == 0 { print("ALL PASS"); } else { print(fails, " FAILED"); exit(1); }

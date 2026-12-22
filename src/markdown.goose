@@ -29,6 +29,19 @@ fn esc_len(s: const u8[:], i: i64) -> i64 {
     return min(j + 1, s.len) - i;
 }
 
+// Symbols below U+1F300 that terminals draw as emoji, two columns wide, without a variation selector.
+// Text symbols between them, such as the check mark U+2713, stay one column wide.
+fn wide_symbol(cp: i64) -> bool {
+    guard cp >= 0x231A && cp <= 0x2B55 else { return false; }
+    return cp <= 0x231B || (cp >= 0x23E9 && cp <= 0x23EC) || cp == 0x23F0 || cp == 0x23F3 || cp == 0x25FD || cp == 0x25FE ||
+           cp == 0x2614 || cp == 0x2615 || (cp >= 0x2648 && cp <= 0x2653) || cp == 0x267F || cp == 0x2693 || cp == 0x26A1 ||
+           cp == 0x26AA || cp == 0x26AB || cp == 0x26BD || cp == 0x26BE || cp == 0x26C4 || cp == 0x26C5 || cp == 0x26CE ||
+           cp == 0x26D4 || cp == 0x26EA || cp == 0x26F2 || cp == 0x26F3 || cp == 0x26F5 || cp == 0x26FA || cp == 0x26FD ||
+           cp == 0x2705 || cp == 0x270A || cp == 0x270B || cp == 0x2728 || cp == 0x274C || cp == 0x274E ||
+           (cp >= 0x2753 && cp <= 0x2755) || cp == 0x2757 || (cp >= 0x2795 && cp <= 0x2797) || cp == 0x27B0 || cp == 0x27BF ||
+           cp == 0x2B1B || cp == 0x2B1C || cp == 0x2B50 || cp == 0x2B55;
+}
+
 // Byte length and column width of the UTF-8 character at s[i].
 fn char_at(s: const u8[:], i: i64) -> i64, i64 {
     let c = s[i];
@@ -43,7 +56,7 @@ fn char_at(s: const u8[:], i: i64) -> i64, i64 {
     var w = 1;
     if (cp >= 0x1100 && cp <= 0x115F) || (cp >= 0x2E80 && cp <= 0xA4CF) || (cp >= 0xAC00 && cp <= 0xD7A3) ||
        (cp >= 0xF900 && cp <= 0xFAFF) || (cp >= 0xFF00 && cp <= 0xFF60) || (cp >= 0xFFE0 && cp <= 0xFFE6) ||
-       (cp >= 0x1F300 && cp <= 0x1FAFF) || (cp >= 0x20000 && cp <= 0x3FFFD) { w = 2; }
+       (cp >= 0x1F300 && cp <= 0x1FAFF) || (cp >= 0x20000 && cp <= 0x3FFFD) || wide_symbol(cp) { w = 2; }
     if (cp >= 0x0300 && cp <= 0x036F) || cp == 0x200B || cp == 0x200D || (cp >= 0xFE00 && cp <= 0xFE0F) { w = 0; }
     return n, w;
 }
@@ -281,22 +294,42 @@ fn render_table(rows: const u8[:][:], width: i64, out: u8[>..]&) {
         widths[wi]--;
     }
     for ri in nrows {
-        var line: u8[>..] = [];
+        let base = if ri == 0 { BOLD_ON } else { "" };
+        // Every cell wraps to its column. The lines of all cells of the row are in buf: line i is buf[starts[i]..ends[i]],
+        // and the lines of cell k are first[k]..first[k + 1].
+        var buf:    u8[>..]  = [];
+        var starts: i64[>..] = [];
+        var ends:   i64[>..] = [];
+        var first:  i64[>..] = [];
         for k in ncols {
-            if k > 0 { line.append(BAR); line.append(" │ "); line.append(RESET); }
             var tmp: u8[>..] = [];
-            let base = if ri == 0 { BOLD_ON } else { "" };
-            line.append(base);
+            tmp.append(base);
             inline(cells[ri * ncols + k], base, tmp);
-            var cut: u8[>..] = [];
-            truncate(tmp, widths[k], cut);
-            line.append(cut);
-            line.append(RESET);
-            if k + 1 < ncols { for p in widths[k] - vis_width(cut) { line.push(' '); } }
+            first.push(starts.len);
+            let at = buf.len;
+            wrap(tmp, widths[k], "", "", false, false, buf);
+            var s = at;
+            for j in at..buf.len { if buf[j] == '\n' { starts.push(s); ends.push(j); s = j + 1; } }
         }
-        var fit: u8[>..] = [];
-        truncate(line, width, fit);
-        out.append(fit); out.append(RESET); out.push('\n');
+        first.push(starts.len);
+        var height: i64 = 1;
+        for k in ncols { height = max(height, first[k + 1] - first[k]); }
+        for r in height {
+            var line: u8[>..] = [];
+            for k in ncols {
+                if k > 0 { line.append(BAR); line.append(" │ "); line.append(RESET); }
+                var part: u8[>..] = [];
+                let li = first[k] + r;
+                if li < first[k + 1] { part.append(buf[starts[li]..ends[li]]); }
+                line.append(part);
+                line.append(RESET);
+                if k + 1 < ncols { for p in widths[k] - vis_width(part) { line.push(' '); } }
+            }
+            // only a table with too many columns for the window is still cut here
+            var fit: u8[>..] = [];
+            truncate(line, width, fit);
+            out.append(fit); out.append(RESET); out.push('\n');
+        }
         if ri == 0 {
             out.append(BAR);
             var used = 0;

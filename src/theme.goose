@@ -64,11 +64,11 @@ let WARNING:        i64 = 12;
 let ERROR:          i64 = 13;
 let CODE:           i64 = 14;
 let TOKENS:         i64 = 15;
-let TOKEN_RGB = [0x12161c, 0x1d222b, 0x161b22, 0x163331, 0xe3e8ee, 0x98a4b4, 0x687486, 0x62ded1, 0xcfd3de, 0xcdb8f5,
+let TOKEN_RGB = [0x1f1d1a, 0x2b2824, 0x25231f, 0x3a3328, 0xd8d0c4, 0xaaa093, 0x7e7568, 0x62ded1, 0xcfd3de, 0xcdb8f5,
                  0x95bcff, 0x83dba8, 0xefc27c, 0xff929a, 0xffaf87,
                  0xfafaf8, 0xeef0f3, 0xf4f5f7, 0xd0ece8, 0x1f242c, 0x525b69, 0x76808c, 0x00625c, 0x3d4450, 0x6b3fa0,
                  0x1950aa, 0x0f622d, 0x7d4800, 0xaa1928, 0x873714];
-let TOKEN_256 = [233, 235, 234, 236, 254, 248, 243, 80, 252, 183,
+let TOKEN_256 = [234, 236, 235, 237, 252, 247, 243, 80, 252, 183,
                  111, 115, 222, 210, 216,
                  231, 255, 255, 254, 235, 240, 244, 23, 238, 55,
                  25, 22, 94, 124, 88];
@@ -97,8 +97,8 @@ fn paint(role: i64, out: u8[>..]&, bright: i64 = 100) {
     }
     let v = RGB[color * ROLES + role];
     let r = v / 65536; let g = v / 256 % 256; let b = v % 256;
-    let d = 100 - bright;
-    fg(out, (r * bright + 30 * d) / 100, (g * bright + 29 * d) / 100, (b * bright + 38 * d) / 100);
+    let s = TOKEN_RGB[SURFACE]; let d = 100 - bright;
+    fg(out, (r * bright + s / 65536 * d) / 100, (g * bright + s / 256 % 256 * d) / 100, (b * bright + s % 256 * d) / 100);
 }
 
 // The one-column spinner at time t, coloured. The square has no one-column form, so braille dots stand in for it.

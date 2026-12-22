@@ -27,6 +27,7 @@ extern fn isatty(fd: i32) -> i32 = "jc_isatty";
 extern fn term_raw(enable: i32) -> i32 = "jc_term_raw";        // 1 enter raw mode, 0 restore
 extern fn term_size() -> i32 = "jc_term_size";                 // rows * 65536 + cols
 extern fn read_byte(timeout_ms: i32) -> i32 = "jc_read_byte";  // byte, -1 timeout, -2 EOF
+extern fn paste_open(on: i32) = "jc_paste_open";               // 1 while a paste is partly read: its bytes are not keys
 extern fn term_write(s: const u8[:]) = "jc_term_write";        // unbuffered write to fd 1
 
 // Child processes with pipes (MCP stdio servers, parallel subagents).

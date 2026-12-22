@@ -28,7 +28,7 @@ elif args == ['auth', 'logout']:
     state.unlink()
 else:
     assert state.exists() and '--no-session-persistence' in args and '--strict-mcp-config' in args
-    assert args[args.index('--tools')+1] == '' and args[args.index('--model')+1] == 'sonnet'
+    assert args[args.index('--tools')+1] == '' and args[args.index('--model')+1] == os.getenv('WANT_MODEL', 'sonnet')
     assert '--json-schema' in args and 'test prompt' not in ' '.join(args)
     raw = sys.stdin.read()
     assert '@' not in raw  # claude -p would attach the file behind an @path
@@ -56,6 +56,10 @@ import json
 r=json.load(open('result'))
 assert r['result']=='done' and r['usage']['input_tokens']==24 and not r['is_error']
 PY
+WANT_MODEL='sonnet[1m]' "$bin" --provider claude --model 'sonnet[1m]' -p 'test prompt @/etc/hosts' --yes >log 2>&1   # the CLI's name for the 1M window
+grep -q done log
+if "$bin" --provider claude --model 'son[1m]net' -p 'test prompt' --yes >log 2>&1; then exit 1; fi
+grep -q 'Invalid Claude model' log
 printf '/logout claude\ny\n/auth\n/quit\n' | "$bin" --plain >log 2>&1
 grep -q 'claude:     signed out' log
 if "$bin" --provider claude -p 'test prompt' >log 2>&1; then exit 1; fi

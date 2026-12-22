@@ -28,6 +28,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 - Text typed while the bash tool runs a command shows at once, and Enter queues it (slash commands stay in the composer). Before, it only appeared when the command ended.
+- A paste that arrives slowly or never ends no longer freezes the window or delays the timeout of a running command.
 - The installer requires a matching SHA-256 checksum before unpacking local or downloaded archives.
 - Your jgoose folder and its session files are now private to you (folders `0700`, session files `0600`). Before, other users on the same machine could read your conversations. Existing folders and files are tightened the next time jgoose starts or saves them.
 - A long folder path no longer pushes the right edge of the start box out of line.
@@ -41,7 +42,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Symbols such as ✅ and ⭐ count as two columns, so table columns line up.
 - Plain mode respects `NO_COLOR`.
 - Files changed with `multiedit` are listed by name in the Minimal panel. Before, they shared one row called `multiedit`.
-- A model the OpenRouter catalog does not list yet uses the context window of the closest older version in its family, so automatic compaction and the context meter work for it. The Claude subscription's short names (`sonnet`, `opus`, `haiku`) use the window of the newest listed version, and names ending in `[1m]` use 1M tokens. Before, the window counted as unknown and automatic compaction never ran. The price of an unlisted model stays unknown.
+- A model the OpenRouter catalog does not list yet uses the context window of the closest older version in its family, so automatic compaction and the context meter work for it. The Claude subscription's short names (`sonnet`, `opus`, `haiku`) use the window of the newest listed version, and names ending in `[1m]`, which were rejected before, use 1M tokens. Before, the window counted as unknown and automatic compaction never ran. The price of an unlisted model stays unknown.
 - With the Claude subscription (`/login claude`), input tokens include the cached part of the prompt, so `/cost`, `/context`, the context meter and automatic compaction use the real prompt size. Before, only the few uncached tokens were counted.
 
 ### Performance

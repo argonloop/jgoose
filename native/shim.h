@@ -537,10 +537,17 @@ static int32_t jc_run_cancelled(void) { return jc_run_cancel; }
    only when nothing follows it for this long (same wait as tv::read_key). */
 #define JC_ESC_WAIT_MS 100
 static int64_t jc_now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
+static int jc_in_paste = 0;   /* the TUI has read the start of a paste but not its end */
+static void jc_paste_open(int32_t on) { jc_in_paste = on; }
 /* Looks for Ctrl+C or a lone Esc in n pending input bytes. Returns the offset just after it, 0 if there is none,
    or -1 if the input ends in an Esc that may still turn out to be the start of a sequence. */
 static int jc_find_cancel(const unsigned char *b, int n) {
     int i = 0;
+    if (jc_in_paste) {                            /* the rest of that paste comes first */
+        while (i + 6 <= n && memcmp(b + i, "\x1b[201~", 6)) i++;
+        if (i + 6 > n) return 0;
+        i += 6;
+    }
     while (i < n) {
         if (b[i] == 3) return i + 1;
         if (b[i] != 27) { i++; continue; }

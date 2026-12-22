@@ -739,7 +739,8 @@ fn claude_reply(raw: const u8[:], tools: const u8[:], history: jc::Msg[>..]&, us
     return true;
 }
 fn claude_turn(cfg: const jc::Config&, system: const u8[:], tools: const u8[:], history: jc::Msg[>..]&, usage: jc::Usage&, err: u8[>..]&) -> bool {
-    for c in cfg.model { guard tok_char(c) || c == ':' else { err.append("Invalid Claude model"); return false; } }
+    let base = if ends_with(cfg.model, "[1m]") { cfg.model[..cfg.model.len - 4] } else { cfg.model[..] };   // "sonnet[1m]" asks for the 1M window
+    for c in base { guard tok_char(c) || c == ':' else { err.append("Invalid Claude model"); return false; } }
     let auth = oclaude::status();
     guard auth == "signed in" else { format(err, "Claude: ", auth, "; use /login claude"); return false; }
     var cmd: u8[>..] = [];

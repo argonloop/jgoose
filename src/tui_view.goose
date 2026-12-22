@@ -118,6 +118,43 @@ fn trunc(out: u8[>..]&, s: const u8[:], n: i64) {
     }
 }
 
+// Like trunc, but a cut text ends in "…" so it cannot be mistaken for the whole one.
+fn trunc_dots(out: u8[>..]&, s: const u8[:], n: i64) {
+    if cols(s) <= n { out.append(s); return; }
+    trunc(out, s, n - 1); out.append("…");
+}
+
+// NO_COLOR (https://no-color.org): set and not empty means no colours. Bold, dim and reverse stay.
+var no_color: bool = false;
+fn strip_color(s: const u8[:], out: u8[>..]&) {
+    var i = 0;
+    while i < s.len {
+        if s[i] != 27 { out.push(s[i]); i++; continue; }
+        let e = max(md::esc_len(s, i), 1);
+        let q = s[i..i + e];
+        i += e;
+        if q.len < 4 || q[1] != '[' || q[q.len - 1] != 'm' { out.append(q); continue; }
+        var keep: u8[>..] = []; var skip = 0; var ext = false;
+        each_split(q[2..q.len - 1], ';') {
+            var n = 0;
+            for c in it { if c >= '0' && c <= '9' { n = n * 10 + (c - '0') as i64; } }
+            if ext { ext = false; skip = if n == 2 { 3 } else { 1 }; }   // 38;2;r;g;b or 38;5;n
+            else if skip > 0 { skip--; }
+            else if n == 38 || n == 48 { ext = true; }
+            else if n < 30 || (n > 49 && n < 90) || n > 107 {
+                if keep.len > 0 { keep.push(';'); }
+                keep.append(it);
+            }
+        };
+        if keep.len > 0 { out.append(str("\x1b[", keep, "m")); }
+    }
+}
+fn put_frame(frame: const u8[:]) {
+    if !no_color { sys::term_write(frame); return; }
+    var plain: u8[>..] = []; strip_color(frame, plain);
+    sys::term_write(plain);
+}
+
 // Copies untrusted text with terminal controls neutralized: ESC and other C0 bytes dropped
 // (keeps \n, \t, and 0x1f as the tool-row separator), DEL and C1 codepoints U+0080-U+009F
 // dropped, stray/invalid UTF-8 bytes replaced by U+FFFD so 8-bit C1 bytes never reach the tty.
@@ -1545,18 +1582,23 @@ fn focus_footer(f: u8[>..]&, w: i64, pct: i64) {
     var l: u8[>..] = []; var r: u8[>..] = [];
     surface(l); l.append("  "); tint(l); mint(l);
     l.append(if mode == 1 { " accept edits " } else if mode == 2 { " plan " } else { " normal " });
-    surface(l); muted(l); l.append("  "); trunc(l, short_model(), max(8, w / 3));
     var cost: u8[>..] = []; format_flt(cost, live.cost_usd, 3);
-    if w - cols(l) >= 42 {
+    surface(l); muted(l); l.append("  ");
+    let fit = w - cols(l) - cols(cost) - 6;   // what the cost and the margins leave for the model
+    trunc_dots(l, short_model(), max(6, min(fit, max(w / 3, 24))));
+    // A note on the right needs its own room: the context meter gives way first, then the cost.
+    let aside = if note.len > 0 { min(cols(note), w - 4) + 4 } else { 0 };
+    let cost_w = cols(cost) + 4;
+    if w - cols(l) >= max(42, 26 + cost_w + aside) {
         l.append("   context "); let n = clamp((pct + 5) / 10, 0, 10);
         mint(l); rep(l, "━", n); tc(l, true, 44, 51, 61, 238); rep(l, "━", 10 - n); muted(l); l.append(str(" ", pct, "%"));
     }
-    l.append(str("   $", cost));
+    if aside == 0 || w - cols(l) >= cost_w + aside { l.append(str("   $", cost)); }
     if note.len > 0 { tc(r, true, 239, 194, 124, 222); trunc(r, note, w - 4); }
     else { muted(r); r.append(if busy { "esc interrupt" } else if file_popup() { "tab insert file" } else if look::workspace == look::SWARM && panel_count > 0 { "↑↓ select agent" } else { "/ commands" }); }
     if note.len == 0 && cols(l) + cols(r) + 6 > w { r.clear(); }
     let room = w - cols(r) - 2;
-    var left: u8[>..] = []; trunc(left, l, room);
+    var left: u8[>..] = []; trunc_dots(left, l, max(if r.len > 0 { room - 2 } else { room }, 1));
     f.append(left); spaces(f, room - cols(left)); f.append(r); f.append("  "); f.append(RESET);
 }
 fn focus_edge(f: u8[>..]&, w: i64, top: bool) {
@@ -1610,7 +1652,8 @@ fn draw() {
         };
         if show < open { tl.append(str("\x1b[2m  + ", open - show, " more\x1b[0m\n")); ntodo++; }
     }
-    let box_bot = h - 1 - ntodo;
+    let foot_gap = if h >= 20 && !pk_on { 1 } else { 0 };   // blank row above the footer; short windows keep the row for chat
+    let box_bot = h - 1 - foot_gap - ntodo;
     let box_top = box_bot - (if pk_on { pk_height(h) } else { shown }) - 1;
     // subagent dashboard rows sit above the box, under the status line
     var dl: u8[>..] = [];
@@ -1679,6 +1722,12 @@ fn draw() {
     var di = 0;
     each_split(dl, '\n') { if di < ndash { goto(f, dash_top + di, 1); f.append(it); f.append("\x1b[K"); di++; } };
 
+    // blank row between the input box (or the task rows) and the footer
+    if foot_gap > 0 {
+        goto(f, h - 1, 1);
+        if framed { surface(f); spaces(f, w); f.append(RESET); } else { f.append("\x1b[K"); }
+    }
+
     // task rows
     var ti = 0;
     each_split(tl, '\n') { if ti < ntodo { goto(f, box_bot + 1 + ti, 1); f.append(it); f.append("\x1b[K"); ti++; } };
@@ -1688,7 +1737,7 @@ fn draw() {
         for r in box_top..h + 1 { goto(f, r, 1); f.append("\x1b[K"); }
         draw_picker(f, h, w);
         f.append("\x1b[?25l\x1b[?2026l");
-        sys::term_write(f);
+        put_frame(f);
         return;
     }
 
@@ -1769,7 +1818,7 @@ fn draw() {
         mode_badge(ft);
         if look::workspace != 0 { accent(ft); ft.append(str(" · ", look::VIEWS[look::workspace], RESET)); }
         if model_label.len > 0 {   // the model in use, without the provider and vendor prefixes
-            ft.append("\x1b[2m · \x1b[0m"); theme::paint(theme::FILE, ft); trunc(ft, short_model(), max(w / 2 - 12, 12)); ft.append(RESET);
+            ft.append("\x1b[2m · \x1b[0m"); theme::paint(theme::FILE, ft); trunc_dots(ft, short_model(), max(w / 2 - 12, 12)); ft.append(RESET);
         }
         else { ft.append("\x1b[2m (shift+tab to cycle)\x1b[0m"); }
         let pc = if pct >= 80 { "\x1b[31m" } else if pct >= 50 { "\x1b[33m" } else { "\x1b[2m" };
@@ -1800,7 +1849,7 @@ fn draw() {
     // so per-frame redraws do not make it flicker.
     if !busy && !pk_on { f.append("\x1b[?25h"); }
     f.append("\x1b[?2026l");
-    sys::term_write(f);
+    put_frame(f);
 }
 
 // Hint text (shortcuts) for /help.
@@ -1823,6 +1872,7 @@ fn enter() {
     var ct: u8[>..] = [];
     truecolor = ::env("COLORTERM", ct) && (ct == "truecolor" || ct == "24bit");
     theme::truecolor = truecolor;
+    var nc: u8[>..] = []; no_color = ::env("NO_COLOR", nc) && nc.len > 0;
     if session_t0 == 0.0 { session_t0 = ::clock(); }
     active = true; full_clear = true; last_total = 0;
 }

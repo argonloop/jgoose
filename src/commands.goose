@@ -44,37 +44,42 @@ var rewound: jc::Msg[>..] = [];
 var rewound_at: i64 = 0;
 
 // ---- command table: name, short description (for /help and autocomplete) ----
-let NAMES = ["help", "quit", "exit", "version", "id", "info", "context", "usage", "config", "model", "auth", "login", "logout",
-             "clear", "cls", "rewind", "resume", "sessions", "save", "unsave", "rename", "todos", "git",
-             "commit", "commit-push", "merge", "plan", "improve", "refactor", "orchestrate", "review", "fix", "triage", "btw", "compact",
-             "effort", "fast", "init", "memory", "permissions", "plan-mode",
-             "export", "copy", "undo", "cost", "fallback", "mcp", "hooks",
-             "sandbox", "audit", "keys", "budget", "router", "local", "branch", "try", "compare", "ui",
-             "until", "guard", "rules", "receipt", "jobs"];
-let SHORT = ["Show commands, or /help <command>", "Exit jgoose", "Exit jgoose", "Show jgoose version", "Show session ID and version",
+// Everyday commands first: autocomplete shows the first eight. SHORT is in the same order.
+let NAMES = ["help", "model", "resume", "clear", "compact", "undo", "cost", "ui",
+             "info", "context", "usage", "config", "auth", "login", "logout",
+             "cls", "rewind", "sessions", "save", "unsave", "rename", "todos", "git",
+             "commit", "commit-push", "merge", "plan", "improve", "refactor", "orchestrate", "review", "fix", "triage", "btw",
+             "init", "memory", "permissions", "plan-mode",
+             "export", "copy", "fallback", "mcp", "hooks",
+             "sandbox", "audit", "keys", "budget", "router", "local", "branch", "try", "compare",
+             "until", "guard", "rules", "receipt", "jobs", "version", "id", "quit", "exit"];
+let SHORT = ["Show commands, or /help <command>", "Pick a model (picker), or /model <id>[@provider]", "List or resume sessions (/resume <id>)",
+             "Clear conversation and start a fresh session", "Summarize history to free context",
+             "Restore files changed by the last turn (/undo list)", "Show session cost, tokens and context use",
+             "Preview or switch workspace (/ui focus|minimal|swarm)",
              "Show session metadata and token usage", "Show provider/model/cwd and context size", "Show session token usage",
-             "Show config, /config init, /config edit", "Pick a model (picker), or /model <id>[@provider]",
-             "Show API key and OAuth status", "Sign in (/login claude|azure|oauth)", "Sign out (/logout [provider])", "Clear conversation and start a fresh session", "Clear the rendered view only",
-             "Rewind conversation (/rewind N, /rewind undo)", "List or resume sessions (/resume <id>)", "List saved sessions",
+             "Show config, /config init, /config edit",
+             "Show API key and OAuth status", "Sign in (/login claude|azure|oauth)", "Sign out (/logout [provider])", "Clear the rendered view only",
+             "Rewind conversation (/rewind N, /rewind undo)", "List saved sessions",
              "Bookmark this session (/save [label])", "Remove this session's bookmark", "Name this session (/rename <name>)",
              "Show the todo list", "Show git status", "Make logical commits", "Commit then push", "Merge branch into main/master",
              "Draft a plan without implementing (/plan [goal])", "Autonomous improvement loop (/improve [focus])",
              "Refactor loop (/refactor [focus])", "Split a task across parallel subagents (/orchestrate <task>)", "Review current changes", "Recover when the model cannot continue",
-             "Triage GitHub issues (/triage [focus])", "Ask a side question (/btw <question>)", "Summarize history to free context",
-             "Show/set reasoning effort", "Toggle fast mode", "Analyse the repo and write JGOOSE.md",
+             "Triage GitHub issues (/triage [focus])", "Ask a side question (/btw <question>)",
+             "Analyse the repo and write JGOOSE.md",
              "Show loaded instruction files (AGENTS.md, CLAUDE.md, JGOOSE.md)", "Show permission mode and session allow-list",
              "Toggle plan mode (read-only research and planning)",
-             "Write the session as markdown (/export [path])", "Copy the last answer to the clipboard", "Restore files changed by the last turn (/undo list)",
-             "Show session cost, tokens and context use", "Show/set the fallback model (/fallback <model>|off)",
+             "Write the session as markdown (/export [path])", "Copy the last answer to the clipboard",
+             "Show/set the fallback model (/fallback <model>|off)",
              "Show MCP servers and tools", "Show configured tool hooks",
              "Sandbox for tools (/sandbox on|off|status)", "Tamper-evident activity log (/audit verify)", "Post-quantum keys (/keys init|show)",
              "Session spending cap (/budget <usd>|off)", "Pick cheap or strong model per turn (/router on|off)", "Use a local model (/local [model])",
              "Branch the session at a message (/branch [N])", "Try two approaches in parallel worktrees (/try a | b)", "Compare /try results",
-             "Preview or switch workspace (/ui focus|minimal|swarm)",
              "A turn is done only when this command passes (/until <command>|off)", "Injection guard (/guard on|off|trust)",
              "Commands always allowed in this project (/rules remove <n>)", "Receipts of checked work (/receipt verify <file>)",
-             "Background runs (/jobs show|log|stop|resume <id>)"];
-let UNAVAILABLE = ["mobile", "cloud", "local", "cache", "provider-test-coverage", "refresh-model-list", "agents", "swarm-prompt",
+             "Background runs (/jobs show|log|stop|resume <id>)",
+             "Show jgoose version", "Show session ID and version", "Exit jgoose", "Exit jgoose"];
+let UNAVAILABLE = ["effort", "fast", "mobile", "cloud", "local", "cache", "provider-test-coverage", "refresh-model-list", "agents", "swarm-prompt",
                    "subagent", "observe", "splitview", "merge-remote-release", "fast-release", "fast-macos-release", "remote-release",
                    "catchup", "back", "subagent-model", "autoreview", "autojudge", "judge", "log", "goals", "swarm", "loop",
                    "overnight", "jarvis", "voice", "dictate", "poke", "transfer", "reload", "restart", "rebuild", "selfdev", "fork",
@@ -126,7 +131,6 @@ fn long_help(name: const u8[:], out: u8[>..]&) -> bool {
     else if name == "triage" { out.append("/triage [focus]\nTriage open GitHub issues for the current repo, then autonomously fix the safe ones.\n\nOptional focus text narrows the triage, for example /triage only crash reports."); }
     else if name == "btw" { out.append("/btw <question>\nAsk a side question without derailing the current session. The question and answer are not kept in history."); }
     else if name == "compact" { out.append("/compact\nForce context compaction now: summarizes the conversation into one exchange."); }
-    else if name == "effort" { out.append("/effort\nShow/set reasoning effort. Not supported by this provider yet."); }
     else if name == "export" { out.append("/export\nWrite this session as markdown to ./jgoose-<session>.md: user and assistant text, tool calls as collapsed details with input and output (thinking omitted).\n\n/export <path>\nWrite to <path> instead."); }
     else if name == "undo" { out.append("/undo\nRestore the files changed in the most recent turn that changed files.\n\n/undo list\nList the checkpoints, newest first."); }
     else if name == "cost" { out.append("/cost\nShow the session cost in USD, input/output tokens, and the last request's context use against the model's context window."); }
@@ -138,7 +142,6 @@ fn long_help(name: const u8[:], out: u8[>..]&) -> bool {
     else if name == "permissions" { out.append("/permissions\nShow the permission mode, --yes state and the tools allowed for this session.\n\n/permissions reset\nClear the session allow-list."); }
     else if name == "plan-mode" { out.append("/plan-mode\nToggle plan mode: read-only research and planning, write/edit/bash are refused."); }
     else if name == "ui" { out.append("/ui [focus|minimal|swarm]\nPreview with ↑↓, Enter to save, Esc to cancel. Press 1–3 to switch directly.\nFocus: quiet chat with clickable tool previews. Minimal: compact chat with optional edits and tests. Swarm: agents and tasks.\nCtrl+O toggles tool output. In Minimal and Swarm, Ctrl+B toggles the panel and Ctrl+N/P selects a row."); }
-    else if name == "fast" { out.append("/fast\nToggle fast mode. Not supported by this provider yet."); }
     else if cmdsb::help(name, out) || cmdau::help(name, out) || cmdmd::help(name, out) || cmdbr::help(name, out) || cmdtr::help(name, out) {}
     else {
         for u in UNAVAILABLE { if u == name { out.append(str("/", name, "\nNot available in jgoose.")); return true; } }
@@ -779,7 +782,6 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
         }
         hooks::status(cfg, out); hooks::untrusted_notice(cfg, out); ui::info(trim_end(out)); return NONE;
     }
-    if cmd == "effort" || cmd == "fast" { ui::info(str("/", cmd, " is not supported by this provider yet")); return NONE; }
     block {
         var cd: u8[>..] = []; var cb: u8[>..] = [];
         guard cmdx::find_cmd(cfg, cmd, cd, cb) else { break; }

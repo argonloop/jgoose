@@ -282,8 +282,11 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
                 if trim(text) == "/model" { tv::add(tv::K_USER, shown); model_picker(cfg); update_status(cfg, history, usage); continue; }
                 var p: u8[>..] = [];
                 if !starts_with(trim(text), "/ui ") { tv::add(tv::K_USER, shown); tv::draw(); }
+                let before = tv::last_total;
                 let act = commands::dispatch(cfg, history, usage, text, p);
                 tv::mode = cfg.mode;
+                // The command list is longer than most windows: open it at its first line, not its last.
+                if trim(text) == "/help" || trim(text) == "/?" { tv::scroll = max(tv::last_total - tv::d_rows - before, 0); }
                 if act == commands::QUIT { break; }
                 if act == commands::CLEAR_VIEW { tv::clear_transcript(); }
                 if act == commands::RELOAD_VIEW { render_history(history); }

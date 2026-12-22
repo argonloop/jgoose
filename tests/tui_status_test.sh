@@ -39,7 +39,9 @@ status_part() {
     tmux -L "$sock" new-session -d -x 90 -y 18 -s small -c "$work/run/proj" -e JGOOSE_HOME="$work/small" "$bin --yes"; wait_for small normal 10
     say run 'BASHCMD: sleep 3'; say stop 'BASHCMD: sleep 30'; say small 'BASHCMD: sleep 3'
     wait_for run 'Running sleep 3' 5; check $? "names the running command" "$(cap run)"
-    a=$(dots run); sleep 0.4; b=$(dots run); sleep 0.9; s=$(cap run)
+    # several samples: two that are one spinner lap (0.52s) apart look the same
+    a=$(dots run); b=$a; for _ in 1 2 3 4 5 6; do sleep 0.15; b=$(dots run); [ "$a" != "$b" ] && break; done
+    sleep 1.1; s=$(cap run)
     [ -n "$a" ] && [ "$a" != "$b" ]; check $? "the loader moves while a command runs" "$a / $b"
     case "$s" in *"1s · "*|*"2s · "*) true;; *) false;; esac; check $? "the clock runs while a command runs" "$s"
     cap small | grep -F 'Running sleep 3' | grep -qF 'esc to stop'; check $? "one line in a small window" "$(cap small)"

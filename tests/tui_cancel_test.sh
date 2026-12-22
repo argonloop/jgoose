@@ -13,7 +13,7 @@ source "$root/tests/fixtures/start_fake_provider.sh"
 trap 'tmux -L "$sock" kill-server 2>/dev/null; stop_fake_provider; rm -rf "$work"' EXIT
 start_fake_provider "$work/requests.log" || exit 1
 unset ANTHROPIC_API_KEY OPENROUTER_API_KEY
-export JGOOSE_PROVIDER=openai OPENAI_API_KEY=sk-test JGOOSE_BASE_URL="http://127.0.0.1:$port/v1" JGOOSE_MODEL=fake-model JGOOSE_SANDBOX=off
+export JGOOSE_PROVIDER=openai OPENAI_API_KEY=sk-test JGOOSE_BASE_URL="http://127.0.0.1:$port/v1" JGOOSE_MODEL=fake-model JGOOSE_SANDBOX=off JGOOSE_MAX_PARALLEL=1
 tmux -L "$sock" -f /dev/null new-session -d -s keep "sleep 300"
 
 cap() { tmux -L "$sock" capture-pane -p -t "$1"; }
@@ -61,7 +61,7 @@ typeahead_case() {
 # Enter during a turn queues the message. It is sent when the turn completes, and a draft typed after it stays.
 queue_case() {
     open_win queue ""
-    say queue "PAIDSLOW"; sleep 0.5; say queue "next question"
+    say queue "DELAY4"; sleep 0.5; say queue "next question"
     wait_for queue "queued: next question" 2 && tmux -L "$sock" send-keys -t queue -l "my draft" \
         && wait_for queue "pong: next question" 12 && sleep 0.5 \
         && ! cap queue | grep -qF "queued:" && cap queue | grep -qF "❯ my draft"; report queue $? "a message queued during a turn is sent after it, the draft stays"; }
@@ -72,6 +72,10 @@ queue_esc_case() {
     open_win qesc ""
     say qesc "PAIDSLOW"; sleep 0.5; say qesc "next question"
     wait_for qesc "queued: next question" 2 && hex qesc 1b && unsent qesc; report qesc $? "Esc puts a queued message back into the composer"; }
+queue_empty_case() {
+    open_win qempty ""
+    say qempty "PAIDSLOW"; sleep 0.5; say qempty "next question"
+    wait_for qempty "queued: next question" 2 && wait_for qempty "empty reply" 6 && unsent qempty; report qempty $? "an empty reply puts a queued message back into the composer"; }
 queue_deny_case() {
     open_win qdeny ""
     say qdeny "DELAY1 BASHCMD: touch ran"; say qdeny "next question"
@@ -89,6 +93,27 @@ mode_case() {
     say mode 'DELAY1 SEQ: [["write",{"file_path":"m.txt","content":"x"}]]'; sleep 0.3
     hex mode 1b 5b 5a; sleep 0.1; hex mode 1b 5b 5a   # accept edits -> plan -> normal
     wait_for mode "Allow write" 5 && [ ! -e "$work/mode/proj/m.txt" ]; report mode $? "leaving accept-edits during a turn makes the next write ask"; }
+paste() { # session text: for long messages, typing them can outlast the waits
+    printf '%s' "$2" > "$work/$1.msg"
+    tmux -L "$sock" load-buffer -b "$1" "$work/$1.msg"; tmux -L "$sock" paste-buffer -p -b "$1" -t "$1"; sleep 0.5; tmux -L "$sock" send-keys -t "$1" Enter; }
+started() { for _ in $(seq 100); do [ -e "$work/$1/proj/started" ] && return 0; sleep 0.1; done; return 1; }
+# Plan mode switched on while a subagent waits for a free slot: it never starts.
+pending_case() { local one two
+    one='SEQ: [[\"bash\",{\"command\":\"touch started; sleep 4\"}]]'; two='SEQ: [[\"bash\",{\"command\":\"touch second\"}]]'
+    open_win pend "--allow bash,subagent"
+    paste pend 'SEQ: [["subagent",{"tasks":[{"description":"a","prompt":"'"$one"'"},{"description":"b","prompt":"'"$two"'"}]}]]'
+    started pend && hex pend 1b 5b 5a && sleep 0.1 && hex pend 1b 5b 5a   # normal -> accept edits -> plan
+    wait_for pend "not started: plan mode" 12 && [ ! -e "$work/pend/proj/second" ]; report pend $? "plan mode keeps waiting subagents from starting"; }
+# /until: the check runs after plan mode was left during the turn, and is reported as not run after it was switched on.
+until_case() {
+    open_win unt "--allow bash,write"
+    say unt "/until touch checked"; sleep 0.5
+    hex unt 1b 5b 5a; sleep 0.1; hex unt 1b 5b 5a; wait_for unt "plan mode on" 3
+    say unt 'DELAY1 SEQ: [["write",{"file_path":"m.txt","content":"x"}]]'; sleep 0.3; hex unt 1b 5b 5a
+    wait_for unt "check passed" 8 && [ -e "$work/unt/proj/checked" ]; report unt $? "/until runs its check after plan mode was left during the turn"
+    rm -f "$work/unt/proj/checked"; sleep 0.5
+    say unt 'SEQ: [["bash",{"command":"touch started; sleep 2"}]]'; started unt; hex unt 1b 5b 5a; sleep 0.1; hex unt 1b 5b 5a
+    wait_for unt "the check was not run" 8 && [ ! -e "$work/unt/proj/checked" ]; report unt $? "/until does not run its check in plan mode and says so"; }
 # An edit too long for the approval box is printed in full above it, and replace_all is named in the box.
 long_edit_case() { local rows='' i
     for i in $(seq 60); do rows="${rows}row$i\\n"; done
@@ -97,9 +122,11 @@ long_edit_case() { local rows='' i
     printf '%s' 'SEQ: [["write",{"file_path":"long.txt","content":"'"$rows"'"}]]' > "$work/longed.msg"
     tmux -L "$sock" load-buffer -b longed "$work/longed.msg"; tmux -L "$sock" paste-buffer -p -b longed -t longed; sleep 0.5
     tmux -L "$sock" send-keys -t longed Enter
-    wait_for longed "Allow write" 5 && sleep 1 && cap longed | grep -qF "more rows not shown" && cap longed | grep -qF "+ row60" \
+    wait_for longed "Allow write" 5 && sleep 1 && cap longed | grep -qF "… rows 1-" && cap longed | grep -qF "+ row60" \
+        && hex longed 1b 5b 36 7e && wait_for longed "… rows 2" 2 && hex longed 1b 5b 36 7e && hex longed 1b 5b 36 7e && wait_for longed "62 of 62" 2 \
+        && hex longed 1b 5b 35 7e && hex longed 1b 5b 35 7e && hex longed 1b 5b 35 7e && wait_for longed "… rows 1-" 2 \
         && hex longed 1b && wait_for longed "denied" 3 && [ ! -e "$work/longed/proj/long.txt" ]
-    report longed $? "a long edit is shown in full before the approval"
+    report longed $? "a long edit is shown in full and can be scrolled in the approval box"
     sleep 0.5   # the denied turn has to end first
     say longed 'SEQ: [["edit",{"file_path":"a.txt","old_string":"x","new_string":"y","replace_all":true}]]'
     wait_for longed "Allow edit" 5 && cap longed | grep -qF "(replaces every occurrence)"; report longed $? "the approval says when an edit replaces every occurrence"; }
@@ -157,6 +184,9 @@ prompt_case() { local s=$1 keys=$2 label=$3
     queue_case &
     queue_esc_case &
     queue_deny_case &
+    queue_empty_case &
+    pending_case &
+    until_case &
     queue_slash_case &
     mode_case &
     long_edit_case &

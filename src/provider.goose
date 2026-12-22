@@ -150,7 +150,6 @@ fn anthropic_body(cfg: const jc::Config&, system: const u8[:], tools_json: const
     out.push(','); json::format_key(out, "max_tokens"); json::format_int(out, out_limit(cfg));
     out.append(",\"stream\":true");
     if system.len > 0 { out.push(','); json::format_key(out, "system"); json::format_string(out, system); }
-    effort::anthropic(cfg, out);
     if trim(tools_json).len > 2 { out.append(",\"tools\":"); out.append(tools_json); }
     out.append(",\"messages\":[");
     var first_msg = true;

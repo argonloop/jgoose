@@ -9,14 +9,14 @@ All notable changes to this project are documented here. The format follows [Kee
 - `/ui`: five chat layouts, `classic` (the default), `airy`, `compact`, `cards` and `focus`, with a live preview. The choice is saved in `config.json` as `ui`, and the `/themes` colors carry through.
 - OAuth sign-in: `/login claude` uses your Claude subscription through the installed Claude Code CLI, `/login azure` and `/login oauth` use the device flow with tokens in the macOS Keychain. `/logout`, and `/auth` shows the status. The Claude CLI ignores the project's `.claude` settings and does not expand `@path` text into files. See `docs/oauth.md`.
 - Tool rows show how long the tool took, in every layout but `classic`.
-- Enter during a turn queues the message and sends it when the turn completes. After a cancel, an error or a denied tool call the text goes back into the composer.
+- Enter during a turn queues the message and sends it when the turn completes. After a cancel, an error, an empty reply or a denied tool call the text goes back into the composer.
 - `/ui light` and `/ui dark` switch the colors of the three workspaces. The choice is saved in `config.json` as `appearance`; dark is the default.
 - Focus and Swarm show a short start block until the first message.
-- `/effort low|medium|high|off` sets how hard the model thinks, for OpenRouter, OpenAI and Anthropic API models. The choice is saved in `config.json` as `effort`; without it the model's own default applies.
+- `/effort low|medium|high|off` sets how hard the model thinks, for models on OpenRouter and OpenAI. Other providers, the Anthropic API included, do not get it, and `/effort` says so. The choice is saved in `config.json` as `effort`; without it the model's own default applies.
 - The model is told to keep a task list for work with 3 or more steps, and is reminded once after 5 tool calls in a turn without one.
 
 ### Changed
-- Approval boxes show the whole command, or the lines an edit removes and adds, and say how many rows are hidden when it does not fit. The choices state their scope ("allow ALL bash commands this session"). In the chat window, the title of a shell command names the folder it runs in.
+- Approval boxes show the whole command, or the lines an edit removes and adds, and scroll with PgUp/PgDn or the mouse wheel when it does not fit. The choices state their scope ("allow ALL bash commands this session"). In the chat window, the title of a shell command names the folder it runs in.
 - Enter on a partial name of a command that changes the conversation, files, git or sign-in only completes it; a second Enter runs it. `/c` + Enter no longer clears the conversation.
 - `/help` groups the commands. The slash popup lines up with the composer and shows its position and keys.
 - The footer shows accept-edits in amber and plan in blue, a context meter that warns at 50% and 80%, and the keys of the current workspace.
@@ -31,7 +31,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Your jgoose folder and its session files are now private to you (folders `0700`, session files `0600`). Before, other users on the same machine could read your conversations. Existing folders and files are tightened the next time jgoose starts or saves them.
 - A long folder path no longer pushes the right edge of the start box out of line.
 - Tool rows and their output show paths inside the project from the project folder (`out.txt`, not the full path).
-- Shift+Tab during a turn applies from the next tool call on, also for hooks and new subagents. Before, leaving accept-edits only counted once the turn had ended.
+- Shift+Tab during a turn applies from the next tool call on. Before, leaving accept-edits only counted once the turn had ended. Subagents that still wait for a free slot follow it too: in plan mode they do not start.
+- `/until` runs its check when plan mode was left during the turn. When plan mode is on at the end of a turn that owes a check, jgoose says that the check was not run.
 - Diff previews keep the indentation of unchanged lines.
 - Subagents you cancel are shown as stopped, not failed.
 - `/context` reports the input tokens of the last request, not the session total.

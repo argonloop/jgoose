@@ -307,7 +307,7 @@ fn render_table(rows: const u8[:][:], width: i64, out: u8[>..]&) {
             inline(cells[ri * ncols + k], base, tmp);
             first.push(starts.len);
             let at = buf.len;
-            wrap(tmp, widths[k], "", "", false, false, buf);
+            wrap(tmp, widths[k], "", "", vis_width(tmp) <= widths[k], false, buf);   // a cell that fits keeps its spaces
             var s = at;
             for j in at..buf.len { if buf[j] == '\n' { starts.push(s); ends.push(j); s = j + 1; } }
         }

@@ -116,6 +116,8 @@ fn main() {
     tlane::tool_start("bash", "pytest"); tlane::tool_end("bash", "1 failed\n[exit code 1]", false, 30.0);
     check(tlane::has_event(30.5) && !tlane::event_ok && tlane::event == "pytest failed", "a failing command is mentioned");
     tlane::tool_start("read", "a.py"); check(tlane::verb == "Reading" && tlane::what == "a.py", "read step");
+    check(!tlane::tool_failed("bash", "\n[exit code 0]\n", false) && !tlane::tool_failed("bash", "log\n[exit code 1]\nall good\n", false), "an exit code that a command printed is not its result");
+    check(tlane::tool_failed("bash", "a\n[exit code 1]\nb\n[exit code 2]", false) && tlane::tool_failed("bash", "x\n[exit code 1]\n[PostToolUse hook] y", false), "the reported exit code counts, also before the text of a hook");
     tlane::tool_end("read", "no such file", true, 40.0); check(tlane::event == "read failed", "a failing tool is mentioned");
     tlane::tool_start("mcp_files_list", "x"); check(tlane::verb == "Using" && tlane::what == "mcp_files_list", "unknown tools show their name");
     tlane::turn_end(48, false); check(tlane::done == "Done in 48s" && tlane::event_ok, "done line");

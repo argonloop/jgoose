@@ -164,10 +164,10 @@ fn turn(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, msg: const 
     tv::lc_dirty = true;   // segments rendered as "live" (streaming reasoning) get their final form
     cfg.mode = tv::mode;   // Shift+Tab pressed during the turn
     // Queued messages were written for a turn that completes. After a cancel, an error or a denied tool call (the
-    // history then ends with tool results, not with a reply) the user decides again.
+    // history then ends with tool results, not with a reply) or an empty reply the user decides again.
     var answered = false;
     for m in history { answered = m.role != jc::USER; }
-    if !finished || !answered { unqueue(); }
+    if !finished || !answered || agent::last_is_empty(history) { unqueue(); }
     if keep { session::save(cfg, history); return; }
     var kept: jc::Msg[>..] = [];
     var i = 0;

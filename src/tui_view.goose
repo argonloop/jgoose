@@ -69,7 +69,9 @@ var d_first:   i64  = 0;  // transcript geometry of the last frame
 var d_rows:    i64  = 0;
 
 // status shown in the footer / spinner
-var mode:       u8  = 0;  // jc::MODE_* mirror (0 normal, 1 accept edits, 2 plan)
+var mode: u8 = 0;         // jc::MODE_* mirror (0 normal, 1 accept edits, 2 plan)
+// The mode that counts right now. Shift+Tab applies at once, cfg.mode only follows when the turn ends.
+fn live_mode(cfg: const jc::Config&) -> u8 { return if active { mode } else { cfg.mode }; }
 var ctx_tokens: i64 = 0;  // estimated context size
 var tok_in:     i64 = 0;  // usage at turn start
 var tok_out:    i64 = 0;  // session output tokens at turn start
@@ -96,6 +98,7 @@ var pk_q:      u8[>..];
 var pk_sel:    i64 = 0;
 var pk_preview = false;   // /ui live preview
 var pk_body: u8[>..];     // approvals: the full text to approve, shown wrapped above the options
+var pk_off:  i64  = 0;    // first body row shown, when they do not all fit
 var pk_text: bool = false;     // single-line prompt (ui::ask_line), not a list
 var pk_line: u8[>..];
 
@@ -1011,7 +1014,7 @@ let SETTLE_MS: i32 = 350;
 // body: text shown in full above the options; it also gives the box the warning colour of an approval.
 fn pick(title: const u8[:], items: const u8[:], sep: u8, filter: bool, numbered: bool, body: const u8[:] = "") -> i64 {
     pk_on = true; pk_title.clear(); pk_title.append(title);
-    pk_body.clear(); pk_body.append(body);
+    pk_body.clear(); pk_body.append(body); pk_off = 0;
     pk_items.clear(); pk_items.append(items); pk_sep = sep; pk_filter = filter; pk_q.clear();
     pk_sel = if pk_preview { max(look::workspace - 1, 0) } else { 0 };
     var result = -1;
@@ -1037,6 +1040,8 @@ fn pick(title: const u8[:], items: const u8[:], sep: u8, filter: bool, numbered:
         if k == KEY_EOF || k == KEY_ESC || k == 3 { break; }
         if k == KEY_UP || k == 16 || (k == 18 && filter) { pk_sel = max(pk_sel - 1, 0); continue; }
         if k == KEY_DOWN || k == 14 || k == 9 { pk_sel = min(pk_sel + 1, max(idx.len - 1, 0)); continue; }
+        if k == KEY_PGUP || k == KEY_WHEEL_UP { pk_off = max(pk_off - (if k == KEY_PGUP { body_page() } else { 3 }), 0); continue; }
+        if k == KEY_PGDN || k == KEY_WHEEL_DOWN { pk_off += if k == KEY_PGDN { body_page() } else { 3 }; continue; }   // draw() limits it
         if k == 13 || k == 10 { if idx.len > 0 { result = idx[clamp(pk_sel, 0, idx.len - 1)]; } break; }
         if numbered && !filter && k >= '1' && k <= '9' { let n = (k - '1') as i64; if n < idx.len { result = idx[n]; break; } continue; }
         if filter {
@@ -1110,6 +1115,8 @@ fn body_rows(w: i64, out: u8[>..]&) -> i64 {
 }
 // Rows the body may take in a window of h rows; the rest is for the options, the borders and the header.
 fn body_cap(h: i64) -> i64 { return max(h - 13, 2); }
+// Rows PgUp and PgDn move the body by: one less than are shown, so that one stays in view.
+fn body_page() -> i64 { return max(body_cap(sys::term_size() / 65536) - 2, 1); }
 // Rows the body takes in the box, with the blank row below it.
 fn body_height(h: i64, w: i64) -> i64 {
     var bl: u8[>..] = [];
@@ -1169,11 +1176,12 @@ fn draw_picker(f: u8[>..]&, h: i64, w: i64) -> i64 {
         var bl: u8[>..] = [];
         let total = body_rows(w, bl);
         let room = body - 1;
-        let fit = if total > room { room - 1 } else { room };   // the last row says how much is hidden
+        let fit = if total > room { room - 1 } else { room };   // the last row says which part this is
+        pk_off = clamp(pk_off, 0, max(total - fit, 0));
         var bi = 0;
-        each_split(bl, '\n') { if bi < fit { body_row(f, r + bi, w, edge, it, false); } bi++; };
+        each_split(bl, '\n') { if bi >= pk_off && bi < pk_off + fit { body_row(f, r + bi - pk_off, w, edge, it, false); } bi++; };
         if total > room {
-            var more: u8[>..] = []; trunc_dots(more, str("… ", total - fit, " more rows not shown"), w - 6);
+            var more: u8[>..] = []; trunc_dots(more, str("… rows ", pk_off + 1, "-", pk_off + fit, " of ", total, " · PgUp/PgDn shows the rest"), w - 6);
             body_row(f, r + fit, w, edge, more, true);
         }
         body_row(f, r + room, w, edge, "", false);

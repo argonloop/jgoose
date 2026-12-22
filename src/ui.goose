@@ -149,6 +149,7 @@ fn rel(s: const u8[:], out: u8[>..]&) {
         out.push(s[i]); i++;
     }
 }
+var edit_path: u8[>..] = [];   // the file of the running edit, from the project folder
 fn tool_start(name: const u8[:], input_json: const u8[:]) {
     var l0: u8[>..] = [];
     if !summarize_tool(l0, name, input_json) { summarize_row(l0, input_json); }
@@ -158,6 +159,8 @@ fn tool_start(name: const u8[:], input_json: const u8[:]) {
         var cv:    u8[>..] = [];
         if name == "bash" { field_values(input_json, "command", cv, " "); oneline(about, cv, 200); } else { about.append(l); }
         tlane::tool_start(name, about);
+        edit_path.clear();
+        if tools::is_edit(name) { var fp: u8[>..] = []; field_values(input_json, "file_path", fp, " "); rel(fp, edit_path); }
         if name == "bash" { tlane::testing = tlane::is_test_cmd(cv); }
         tv::add(tv::K_RUN, str(name, "\x1f", l)); tv::draw(); return;
     }
@@ -180,7 +183,7 @@ fn tool_end(name: const u8[:], output: const u8[:], is_error: bool) {
         var label:   u8[>..] = []; tv::sanitize(tlane::what, label);
         var preview: u8[>..] = []; tv::sanitize(prev, preview);
         let plus, minus = desk::delta(output);   // counted on the full output: the preview is cut
-        desk::record(name, label, preview, !failed, name == "bash" && tlane::testing, plus, minus);
+        desk::record(name, label, preview, !failed, name == "bash" && tlane::testing, plus, minus, edit_path);
         tv::finish_tool(!failed);
         tlane::tool_end(name, output, is_error, ::clock());
         if name == "todo" { tv::todo.clear(); tools::todo_lines(tv::todo); }

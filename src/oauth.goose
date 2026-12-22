@@ -5,7 +5,6 @@ import os;
 import json;
 import src.sys;
 import src.ui;
-import src.oauth_sha256;
 
 extern fn store(op: i32, account: const u8[:], value: u8[:]) -> i32 = "jc_oauth_store";
 fn supported(p: const u8[:]) -> bool { return p == "azure" || p == "oauth"; }

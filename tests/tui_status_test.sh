@@ -8,11 +8,9 @@ bin="${JGOOSE_BIN:-$root/jgoose}"
 command -v tmux >/dev/null || { echo "ok   skip: tmux unavailable"; exit 0; }
 work=$(mktemp -d)
 sock="jgoose-status-$$"
-port=$((20000 + RANDOM % 20000))
-python3 "$root/tests/fixtures/fake_provider.py" "$port" "$work/requests.log" 2>/dev/null &
-srv=$!
-trap 'tmux -L "$sock" kill-server 2>/dev/null; kill $srv 2>/dev/null; rm -rf "$work"' EXIT
-for _ in $(seq 50); do (echo > /dev/tcp/127.0.0.1/$port) 2>/dev/null && break; sleep 0.1; done
+source "$root/tests/fixtures/start_fake_provider.sh"
+trap 'tmux -L "$sock" kill-server 2>/dev/null; stop_fake_provider; rm -rf "$work"' EXIT
+start_fake_provider "$work/requests.log" || exit 1
 unset ANTHROPIC_API_KEY OPENROUTER_API_KEY
 export JGOOSE_PROVIDER=openai OPENAI_API_KEY=sk-test JGOOSE_BASE_URL="http://127.0.0.1:$port/v1" JGOOSE_MODEL=fake-model JGOOSE_SANDBOX=off
 tmux -L "$sock" -f /dev/null new-session -d -s keep "sleep 300"
@@ -35,8 +33,8 @@ dots() { cap "$1" | grep -B1 -A1 -F 'tokens' | cut -c1-12; }
 below() { awk '/╰/{s=""} {s=s $0 "\n"} END{printf "%s", s}'; }   # from the bottom edge of the input box down
 
 status_part() {
-    open_win run --yes; open_win stop --yes
-    tmux -L "$sock" new-session -d -x 90 -y 18 -s small -c "$work/run/proj" -e JGOOSE_HOME="$work/small" "$bin --yes"; wait_for small normal 10
+    open_win run "--allow bash"; open_win stop "--allow bash"
+    tmux -L "$sock" new-session -d -x 90 -y 18 -s small -c "$work/run/proj" -e JGOOSE_HOME="$work/small" "$bin --allow bash"; wait_for small normal 10
     say run 'BASHCMD: sleep 3'; say stop 'BASHCMD: sleep 30'; say small 'BASHCMD: sleep 3'
     wait_for run 'Running sleep 3' 5; check $? "names the running command" "$(cap run)"
     # several samples: two that are one spinner lap (0.52s) apart look the same
@@ -51,7 +49,7 @@ status_part() {
 }
 # the task list: under the input box, without the finished tasks, gone when the turn is over
 tasks_part() {
-    open_win todo --yes; say todo 'TODOSEQ'
+    open_win todo "--allow bash"; say todo 'TODOSEQ'
     need todo 'first task' 5; s=$(cap todo)
     b=$(echo "$s" | grep -n '╰' | tail -1 | cut -d: -f1); r=$(echo "$s" | grep -n 'first task' | tail -1 | cut -d: -f1); m=$(echo "$s" | grep -n 'fake-model' | tail -1 | cut -d: -f1)
     [ -n "$b" ] && [ "${r:-0}" -gt "$b" ] && [ "$r" -lt "$m" ]; check $? "tasks are listed between the input box and the bottom line" "$s"
@@ -61,7 +59,7 @@ tasks_part() {
 }
 # a stopped turn, and a later turn that only looks at the list
 later_part() {
-    open_win todo2 --yes; say todo2 'TODOSEQ'; need todo2 'Running sleep 2' 6; hex todo2 1b; need todo2 'Stopped after' 5
+    open_win todo2 "--allow bash"; say todo2 'TODOSEQ'; need todo2 'Running sleep 2' 6; hex todo2 1b; need todo2 'Stopped after' 5
     say todo2 'BASHCMD: sleep 2'; need todo2 'Running sleep 2' 5; s=$(cap todo2); ! echo "$s" | below | grep -q 'task' && ! echo "$s" | grep -q '/2\]'; check $? "tasks of a stopped turn do not come back in the next one" "$s"
     need todo2 'Done in' 6
     say todo2 'SEQ: [["todo",{"action":"list"}],["bash",{"command":"sleep 2.2"}]]'; need todo2 'Running sleep 2.2' 5; s=$(cap todo2); ! echo "$s" | below | grep -q 'task' && ! echo "$s" | grep -q '/2\]'; check $? "nor when the model only looks at the list" "$s"
@@ -70,10 +68,10 @@ later_part() {
 }
 long_part() {
     # long commands
-    tmux -L "$sock" new-session -d -x 80 -y 18 -s thin -c "$work/run/proj" -e JGOOSE_HOME="$work/thin" "$bin --yes"; wait_for thin normal 10
+    tmux -L "$sock" new-session -d -x 80 -y 18 -s thin -c "$work/run/proj" -e JGOOSE_HOME="$work/thin" "$bin --allow bash"; wait_for thin normal 10
     say thin 'BASHCMD: sleep 3; echo aaaaaaaaaabbbbbbbbbbccccccccccddddddddddeeeeeeeeeeffffffffffgggggggggghhhhhhhhhhiiiiiiiiii'
     need thin 'Running sleep 3' 5; s=$(cap thin); echo "$s" | grep -F 'Running sleep 3' | grep -qF 'esc to stop'; check $? "a long command leaves room for the clock and the stop hint" "$s"
-    open_win long --yes; pad=$(printf '%210s' ''); say long "SEQ: [[\"bash\",{\"command\":\":$pad; true npm test\"}],[\"bash\",{\"command\":\"sleep 2.4\"}]]"
+    open_win long "--allow bash"; pad=$(printf '%210s' ''); say long "SEQ: [[\"bash\",{\"command\":\":$pad; true npm test\"}],[\"bash\",{\"command\":\"sleep 2.4\"}]]"
     need long 'Running sleep 2.4' 5; cap long | grep -qF ' passed'; check $? "a test run at the end of a long command is mentioned" "$(cap long)"
 }
 

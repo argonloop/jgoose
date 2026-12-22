@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Fake provider server for offline end-to-end tests (tests/cli_test.sh). Usage: fake_provider.py PORT LOGFILE
+# Fake provider server for offline end-to-end tests (tests/cli_test.sh). Usage: fake_provider.py PORT LOGFILE [READYFILE]
 # OpenAI-compatible POST .../chat/completions (SSE), scripted by the last user message text:
 #   contains "WRITE"   -> tool call write(out.txt, "hello from tool"); after the tool result: text "done writing"
 #   contains "BASHCMD: <cmd>" -> tool call bash(<cmd>); after the tool result: text "bash said: <output>"
@@ -22,8 +22,9 @@
 # Every request is appended to LOGFILE as one JSON line {path, auth, x-api-key, body, tls_group}.
 # TLS (tests/pq_tls_test.sh): env FAKE_TLS_CERT + FAKE_TLS_KEY serve https; FAKE_TLS_GROUPS limits the
 # key-exchange groups (e.g. "X25519" for a classical-only server). tls_group is the negotiated group.
-import json, os, ssl, sys, time
+import json, os, signal, ssl, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import TCPServer
 
 PORT = int(sys.argv[1])
 LOG = sys.argv[2]
@@ -335,11 +336,67 @@ class H(BaseHTTPRequestHandler):
         ])
 
 
-srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)
+class FixtureServer(ThreadingHTTPServer):
+    # Do not permit another listener to share this socket's address.
+    allow_reuse_address = False
+    allow_reuse_port = False
+
+    def server_bind(self):
+        # HTTPServer reverse-resolves the bound host before returning. A slow
+        # resolver can exhaust the readiness timeout even on loopback.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
+srv = FixtureServer(("127.0.0.1", PORT), H)
 if os.environ.get("FAKE_TLS_CERT"):
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(os.environ["FAKE_TLS_CERT"], os.environ["FAKE_TLS_KEY"])
     if os.environ.get("FAKE_TLS_GROUPS"):
         ctx.set_groups(os.environ["FAKE_TLS_GROUPS"])
-    srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
-srv.serve_forever()
+else:
+    ctx = None
+
+if len(sys.argv) <= 3:
+    if ctx:
+        srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+    srv.serve_forever()
+else:
+    # A supervisor keeps the bound socket until launcher cleanup, including
+    # after an unexpected worker exit. The port cannot be claimed between requests.
+    ready = sys.argv[3]
+    previous_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+    worker = os.fork()
+    if worker == 0:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
+        if ctx:
+            srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+        with open(ready + ".tmp", "w") as f:
+            print(srv.server_port, file=f)
+        os.replace(ready + ".tmp", ready)
+        srv.serve_forever()
+        sys.exit(1)
+
+    def stop(_signum, _frame):
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, stop)
+    try:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
+        os.waitpid(worker, 0)
+        if not os.path.exists(ready):
+            sys.exit(1)
+        os.unlink(ready)
+        print("Fake provider worker stopped", file=sys.stderr, flush=True)
+        while True:
+            conn, _ = srv.socket.accept()
+            conn.close()
+    finally:
+        # If already reaped, do not signal a PID that could have been reused.
+        try:
+            if os.waitpid(worker, os.WNOHANG)[0] == 0:
+                os.kill(worker, signal.SIGTERM)
+                os.waitpid(worker, 0)
+        except (ChildProcessError, ProcessLookupError):
+            pass
+        srv.server_close()

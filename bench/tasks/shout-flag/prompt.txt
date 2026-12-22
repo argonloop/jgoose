@@ -1,0 +1,1 @@
+Add a --shout option to greet.sh: `sh greet.sh --shout Ana` prints HELLO ANA. Without it the output stays as it is.

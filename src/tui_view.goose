@@ -42,7 +42,7 @@ var last_total: i64  = 0; // visual line count at the previous draw (keeps a scr
 var mouse:      bool = true; // wheel scrolling via SGR mouse reports (JGOOSE_MOUSE=0 turns it off)
 var inp:        u8[>..];  // composer text
 var cur:        i64 = 0;  // byte cursor in inp
-var hdr:        u8[>..];  // header text (kept for callers; the banner replaces the old bar)
+var hdr:        u8[>..];  // header text of the old bar: the banner replaced it, and only a unit test still sets it
 var cmds:       u8[>..];  // "name\tdesc\n" lines for autocomplete
 var pop_sel:    i64 = 0;
 var last_draw:  f64 = 0.0;
@@ -612,13 +612,12 @@ fn render_body(kind: u8, text: const u8[:], width: i64, live: bool) {
         each_split(trim_end(o), '\n') { emit(if first { "\x1b[37m●\x1b[0m " } else { "  " }, "", it); first = false; };
         return;
     }
-    var p1 = "  "; var style = ""; var shaded = false;
-    if kind == K_USER { p1 = "\x1b[2m❯\x1b[0m "; shaded = true; }
-    else if kind == K_THINK { p1 = "\x1b[2m✻\x1b[0m "; style = "\x1b[2;3m"; }
+    var p1 = "  "; var style = "";
+    if kind == K_USER { p1 = "\x1b[2m❯\x1b[0m "; }
     else if kind == K_INFO { style = "\x1b[36m"; }
     else if kind == K_ERR { p1 = "\x1b[31m!\x1b[0m "; style = "\x1b[31m"; }
     var first = true;
-    each_split(text, '\n') { wrap_line(it, width, p1, "  ", style, first, shaded); first = false; };
+    each_split(text, '\n') { wrap_line(it, width, p1, "  ", style, first, false); first = false; };
 }
 
 // Render cache: every segment before the last one is final, so its visual lines are kept.
@@ -868,7 +867,7 @@ fn popup_query() -> bool {
 fn at_token() -> i64 {
     var j = cur;
     while j > 0 && inp[j - 1] != ' ' && inp[j - 1] != '\n' { j--; }
-    guard j < inp.len && j < cur + 1 && j < inp.len && inp[j] == '@' else { return -1; }
+    guard j < inp.len && inp[j] == '@' else { return -1; }
     // the token must end at the cursor
     guard cur >= inp.len || inp[cur] == ' ' || inp[cur] == '\n' else { return -1; }
     return j;
@@ -1227,9 +1226,7 @@ fn mouse_event() {
         }
         return;
     }
-    sel_on = true;
     var t: u8[>..] = []; sel_text(t);
-    sel_on = false;
     guard t.len > 0;
     note.clear();
     if clip::copy(t) { note.append(str("copied ", t.len, " characters")); } else { note.append("no clipboard available"); }
@@ -1789,7 +1786,7 @@ fn draw() {
         }
         if boxed { f.append(bc); f.append("│\x1b[0m "); } else { f.append("  "); }
         if ri == 0 {
-            if ls == look::CLASSIC || ls == look::CARDS { f.append("\x1b[1m❯\x1b[0m "); }
+            if boxed { f.append("\x1b[1m❯\x1b[0m "); }
             else if ls == look::FOCUS { f.append("\x1b[2m❯\x1b[0m "); }
             else { accent(f); f.append(if ls == look::COMPACT && look::workspace == 0 { "›" } else { "❯" }); f.append("\x1b[0m "); }
         } else { f.append("  "); }

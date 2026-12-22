@@ -5,6 +5,7 @@ import os;
 import src.types;
 import src.config;
 import src.session;
+import src.sys;
 import src.pqcrypto;
 import src.audit;
 
@@ -25,6 +26,16 @@ fn main() {
     cfg.home.append(home);
     cfg.session_id.append("20260101-000000-00aa");
     var h: jc::Msg[>..] = []; h.push(msg1(jc::USER, "secret prompt 42"));
+
+    // A blocked key directory must not turn an explicit encryption request into a plaintext save.
+    let p = str(home, "/sessions/20260101-000000-00aa.json");
+    let keys = str(home, "/keys");
+    check(::write_file(keys, "not a directory"), "block key initialization");
+    sys::setenv("JGOOSE_ENCRYPT", "1");
+    check(!session::save(cfg, h), "save fails when requested keys cannot be initialized");
+    check(!::file_exists(p) && !::file_exists(str(p, ".pqe")), "failed initialization writes no session");
+    sys::setenv("JGOOSE_ENCRYPT", "");
+    ::delete_file(keys);
 
     // plain JSON compatibility, no keys
     {
@@ -52,7 +63,6 @@ fn main() {
     }
 
     // sealed session roundtrip, plaintext removed, signature present
-    let p = str(home, "/sessions/20260101-000000-00aa.json");
     {
         check(session::save(cfg, h), "sealed save");
         check(::file_exists(str(p, ".pqe")) && !::file_exists(p), ".pqe written, plain removed");
@@ -116,6 +126,19 @@ fn main() {
         // truncate the last record: chain intact but the signed head no longer matches
         { let ls = split(text, '\n'); var bad: u8[>..] = []; bad.append(ls[0]); bad.push('\n'); bad.append(ls[1]); bad.push('\n');
             var r: u8[>..] = []; check(!audit::verify_text(cfg, bad, str(ap, ".head.sig"), r) && find(r, "head signature: BAD") >= 0, str("truncated log: ", r)); }
+    }
+    // An existing public key selects encryption even if the key cannot be used.
+    {
+        let pe = str(p, ".pqe"); let ps = str(pe, ".sig");
+        var before: u8[>..] = []; var sig_before: u8[>..] = [];
+        check(::read_file(pe, before) && ::read_file(ps, sig_before), "read existing sealed session and signature");
+        check(::write_file(str(keys, "/kem.pub"), "invalid public key"), "replace the public key with invalid data");
+        h.push(msg1(jc::USER, "new unsaved message"));
+        check(!session::save(cfg, h), "save fails if sealing fails");
+        check(!::file_exists(p) && !::file_exists(str(p, ".sig")), "failed sealing writes no plaintext or signature");
+        var after: u8[>..] = []; var sig_after: u8[>..] = [];
+        check(::read_file(pe, after) && after == before, "existing sealed session is unchanged");
+        check(::read_file(ps, sig_after) && sig_after == sig_before, "existing sealed signature is unchanged");
     }
     exit(fails);
 }

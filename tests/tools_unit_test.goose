@@ -88,6 +88,11 @@ fn main() {
     check(tools::glob_match("src/**/*.g", "src/x/y/a.g"), "glob ** many dirs");
     check(tools::glob_match("a?c", "abc") && !tools::glob_match("a?c", "a/c"), "glob ?");
     check(tools::glob_match("**", "a/b/c"), "glob ** alone");
+    check(tools::glob_match("foo**/bar", "foox/y/bar") && tools::glob_match("foo**/bar", "foobar")
+          && !tools::glob_match("foo**/bar", "fooxbar"), "glob **/ requires a slash when it consumes bytes");
+    check(!tools::glob_match("***/bar", "a/bbar") && tools::glob_match("***/bar", "a/b/bar"), "glob consecutive stars are paired from the left");
+    check(tools::glob_match("*/*", "/") && !tools::glob_match("*", "/"), "glob empty components and slash boundary");
+    check(tools::glob_match("*a*a*b", "aaab") && !tools::glob_match("*a*a*b", "aaac"), "glob multiple possible star lengths");
     check(!tools::glob_match("abc", "ab") && tools::glob_match("", ""), "glob literal/empty");
 
     // ---- basename / skip_dir / lower_eq ----

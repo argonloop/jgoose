@@ -171,7 +171,7 @@ fn tool_end(name: const u8[:], output: const u8[:], is_error: bool) {
     let cap = if find(output, "\n@@ ") >= 0 { 16 } else { 3 };   // diffs from edit/write get a longer preview
     each_split(output, '\n') { if lines < cap && it.len > 0 { var r: u8[>..] = [];
         // only the status line write and edit print about the file; other output is shown as it is
-        if lines == 0 && (name == "write" || name == "edit" || name == "multiedit") { rel(it, r); } else { r.append(it); }
+        if lines == 0 && tools::is_edit(name) { rel(it, r); } else { r.append(it); }
         prev.append("  "); oneline(prev, r, 120); prev.push('\n'); lines++; } total++; };
     if tv::active {
         let failed = tlane::tool_failed(name, output, is_error);
@@ -242,9 +242,14 @@ fn lanes_set(text: const u8[:]) { if tv::active { desk::publish(text); tv::lanes
 // Keeps the chat window moving during a long wait.
 fn tick() { if tv::active { tv::draw_soon(); } }
 
-// Cancel hook: the provider calls this between stream polls; the TUI makes it
-// return true after Esc / Ctrl+C. Plain mode never cancels.
-fn poll_cancel() -> bool { if tv::active { return tv::poll_cancel(); } return false; }
+// Cancel hook: the provider and long-running tools call this between polls; the TUI makes it
+// return true after Esc / Ctrl+C. Plain mode never cancels. A cancel also marks the running tool
+// cancelled, which ends the turn (the agent loop clears the mark before each tool and reads it after).
+fn poll_cancel() -> bool {
+    guard tv::active && tv::poll_cancel() else { return false; }
+    sys::tool_cancelled = true;
+    return true;
+}
 
 // Ask the user to pick one of `options` ("\n"-separated labels, e.g. "Yes\nYes, always this session\nNo").
 // Returns the chosen index, or -1 if cancelled (Esc). Plain mode: numbered prompt on stdin.

@@ -123,7 +123,7 @@ fn head_of(cwd: const u8[:], out: u8[>..]&) {
     if starts_with(head, "ref: ") { ref.append(trim(head[5..])); }
     else {
         guard head.len == 40 || head.len == 64 else { return; }
-        for c in head { if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) { return; } }
+        for c in head { if ascii::hex_value(c) < 0 { return; } }
         out.append(head);
         return;
     }

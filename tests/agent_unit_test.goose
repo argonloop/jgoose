@@ -39,8 +39,15 @@ fn ab(tr: u8[>..]&, role: u8, kind: u8, err: bool, name: const u8[:], text: cons
 }
 
 fn main() {
-    let D = "/tmp/jgoose-agentunit-test";
-    sh(str("rm -rf ", D, " && mkdir -p ", D, "/w/.jgoose ", D, "/home"));
+    // Global hooks can run on the first allowed tool call.
+    var tmp: u8[>..] = [];
+    if sys::run("mktemp -d /tmp/jgoose-agentunit-test.XXXXXXXX", "", 5000, tmp) != 0 {
+        print("FAIL could not create private agent test workspace: ", tmp); exit(1);
+    }
+    let D = trim(tmp);
+    if !::make_dir(str(D, "/w")) || !::make_dir(str(D, "/w/.jgoose")) || !::make_dir(str(D, "/home")) {
+        print("FAIL could not initialize agent test directories"); exit(1);
+    }
     var cfg = jc::Config { provider: "anthropic", model: "fake", api_key: "k", base_url: "http://127.0.0.1:18791", max_tokens: 100, cwd: [], home: [], session_id: "s1", auto_approve: false, mode: jc::MODE_NORMAL, verbose: false };
     cfg.cwd.append(str(D, "/w")); cfg.home.append(str(D, "/home"));
 

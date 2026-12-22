@@ -8,11 +8,9 @@ bin="${JGOOSE_BIN:-$root/jgoose}"
 command -v tmux >/dev/null || { echo "ok   skip: tmux unavailable"; exit 0; }
 work=$(mktemp -d)
 sock="jgoose-themes-$$"
-port=$((20000 + RANDOM % 20000))
-python3 "$root/tests/fixtures/fake_provider.py" "$port" "$work/requests.log" 2>/dev/null &
-srv=$!
-trap 'tmux -L "$sock" kill-server 2>/dev/null; kill $srv 2>/dev/null; rm -rf "$work"' EXIT
-for _ in $(seq 50); do (echo > /dev/tcp/127.0.0.1/$port) 2>/dev/null && break; sleep 0.1; done
+source "$root/tests/fixtures/start_fake_provider.sh"
+trap 'tmux -L "$sock" kill-server 2>/dev/null; stop_fake_provider; rm -rf "$work"' EXIT
+start_fake_provider "$work/requests.log" || exit 1
 unset ANTHROPIC_API_KEY OPENROUTER_API_KEY
 export JGOOSE_PROVIDER=openai OPENAI_API_KEY=sk-test JGOOSE_BASE_URL="http://127.0.0.1:$port/v1" JGOOSE_MODEL=fake-model JGOOSE_SANDBOX=off
 tmux -L "$sock" -f /dev/null new-session -d -s keep "sleep 300"
@@ -38,7 +36,7 @@ open_win() { # session home flags
 lavender='205;184;245'
 cfg="$work/a/config.json"
 
-open_win a a --yes
+open_win a a ""
 say a '/ui'; wait_for a '3. Swarm' 5; check $? "/ui opens the workspace picker" "$(cap a)"
 [ "$(cap a | grep -E '^[╭│╰].*[╮│╯]$' | LC_ALL=C tr -d '\200-\277' | LC_ALL=C awk '{print length($0)}' | LC_ALL=C sort -u | wc -l)" -eq 1 ]; check $? "the box is even" "$(cap a)"
 cap a | grep -F 'Focus' | grep -q '[◜◝◞◟]'; check $? "Focus previews the arc" "$(cap a)"
@@ -47,7 +45,7 @@ key a Down; ccap a | grep -F "$lavender" | grep -qF 'Swarm'; check $? "Swarm pre
 key a Escape; sleep 0.3; ! ccap a | grep -qF "$lavender" && ! grep -qs '"tui"' "$cfg"; check $? "Esc restores colors" "$(ccap a)"
 say a '/ui swarm'; wait_for a 'Workspace: Swarm' 5; check $? "direct selection" "$(cap a)"
 grep -qs '"tui":"swarm"' "$cfg" && ! grep -Eq '"(ui|theme|spinner)"' "$cfg"; check $? "one preference controls the whole workspace" "$(cat "$cfg" 2>&1)"
-open_win b a --yes
+open_win b a "--allow bash"
 ccap b | grep -F 'normal' | grep -qF "$lavender"; check $? "a new window starts with it" "$(ccap b)"
 say b 'BASHCMD: sleep 3'; wait_for b 'Running sleep 3' 5
 seen=$(for _ in 1 2 3 4 5 6 7 8; do cap b | grep -F 'Running sleep 3' | grep -F 'esc to stop' | grep -o '[⣾⣽⣻⢿⡿⣟⣯⣷]'; sleep 0.15; done | LC_ALL=C sort -u | wc -l)

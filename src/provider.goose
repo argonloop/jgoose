@@ -11,6 +11,12 @@ import src.pricing;
 import src.config;
 import src.router;
 
+// Appends the header lines that authenticate a request to cfg.provider. A local model without a key gets none.
+fn auth_headers(cfg: const jc::Config&, out: u8[>..]&) {
+    if cfg.provider == "anthropic" { format(out, "x-api-key: ", cfg.api_key, "\nanthropic-version: 2023-06-01\n"); }
+    else if cfg.api_key.len > 0 { format(out, "Authorization: Bearer ", cfg.api_key, "\n"); }
+}
+
 // Sends system + history + tools to cfg.provider, streams text via ui::stream_text,
 // and pushes exactly one ASSISTANT jc::Msg (text + tool_use blocks) onto history.
 // tools_json: the Anthropic-style tool array from tools::schema_json.
@@ -26,16 +32,14 @@ fn complete_once(cfg: const jc::Config&, system: const u8[:], tools_json: const 
     url.append(base);
     var headers: u8[>..] = [];
     headers.append("Content-Type: application/json\nAccept: text/event-stream\n");
+    if oauth::supported(cfg.provider) { guard oauth::authorize(cfg.provider, cfg.base_url, headers, err) else { return false; } }
+    else { auth_headers(cfg, headers); }
     var body: u8[>..] = [];
     if anthropic {
         url.append("/v1/messages");
-        format(headers, "x-api-key: ", cfg.api_key, "\nanthropic-version: 2023-06-01\n");
         anthropic_body(cfg, system, tools_json, history, body);
     } else {
         url.append("/chat/completions");
-        if oauth::supported(cfg.provider) {
-            guard oauth::authorize(cfg.provider, cfg.base_url, headers, err) else { return false; }
-        } else if cfg.api_key.len > 0 { format(headers, "Authorization: Bearer ", cfg.api_key, "\n"); }   // local models: no key
         var terr: u8[>..] = [];
         guard openai_body(cfg, system, tools_json, history, body, terr) else { err.append(terr); return false; }
     }
@@ -365,8 +369,7 @@ fn openai_tools(tools_json: const u8[:], out: u8[>..]&, err: u8[>..]&) -> bool {
 fn openai_event(data: const u8[:], p: Parser&, id: u8[>..]&, name: u8[>..]&, text: u8[>..]&, blocks: jc::Block[>..]&, perr: u8[>..]&) {
     var doc: json::Node[>..] = [];
     var dec: u8[>..]         = [];
-    var buf: u8[>..]         = []; buf.append(data);
-    let root, e = json::parse(buf, doc, dec);
+    let root, e = json::parse(data, doc, dec);
     guard root else { return; }
     let er = json::member(root, "error");
     if er { p.failed = true; perr.append(data); return; }
@@ -383,59 +386,47 @@ fn openai_event(data: const u8[:], p: Parser&, id: u8[>..]&, name: u8[>..]&, tex
     let fr, _ = json::as_string(json::member(choices.first, "finish_reason"));
     if fr == "length" { p.cut = true; }
     let d = json::member(choices.first, "delta");
-    {
-        var rs: u8[>..] = [];
-        let r1, _ = json::as_string(json::member(d, "reasoning_content")); rs.append(r1);
-        if rs.len == 0 { let r2, _ = json::as_string(json::member(d, "reasoning")); rs.append(r2); }
-        if rs.len > 0 {
-            if p.kind != jc::THINKING { begin(p, jc::THINKING, id, name, text, blocks); }
-            text.append(rs); ui::stream_thinking(rs);
-        }
-        var cs: u8[>..] = [];
-        let c, _ = json::as_string(json::member(d, "content")); cs.append(c);
-        if cs.len > 0 {
-            if p.kind != jc::TEXT { begin(p, jc::TEXT, id, name, text, blocks); }
-            text.append(cs); ui::stream_text(cs);
-        }
-        let tcs = json::member(d, "tool_calls");
-        if tcs {
-            var k: i64 = 0;
-            loop {
-                let tc = nth(tcs, k);
-                guard tc else { break; }
-                k++;
-                let idx, has_idx = json::as_i64(json::member(tc, "index"));
-                var tidb: u8[>..] = [];
-                let tid0, has_id = json::as_string(json::member(tc, "id")); tidb.append(tid0);
-                let tid = tidb[..];
-                let f = json::member(tc, "function");
-                let new_call = p.kind != jc::TOOL_USE || (has_idx && idx != p.index) || (!has_idx && has_id && tid.len > 0 && tid != id);
-                if new_call {
-                    begin(p, jc::TOOL_USE, id, name, text, blocks);
-                    p.index = if has_idx { idx } else { -1 };
-                }
-                if has_id && id.len == 0 { id.append(tid); }
-                let nm, has_nm = json::as_string(json::member(f, "name"));
-                let args, has_args = json::as_string(json::member(f, "arguments"));
-                if has_nm { name.append(nm); }
-                if has_args { text.append(args); }
+    var rs: u8[>..] = [];
+    let r1, _ = json::as_string(json::member(d, "reasoning_content")); rs.append(r1);
+    if rs.len == 0 { let r2, _ = json::as_string(json::member(d, "reasoning")); rs.append(r2); }
+    if rs.len > 0 {
+        if p.kind != jc::THINKING { begin(p, jc::THINKING, id, name, text, blocks); }
+        text.append(rs); ui::stream_thinking(rs);
+    }
+    var cs: u8[>..] = [];
+    let c, _ = json::as_string(json::member(d, "content")); cs.append(c);
+    if cs.len > 0 {
+        if p.kind != jc::TEXT { begin(p, jc::TEXT, id, name, text, blocks); }
+        text.append(cs); ui::stream_text(cs);
+    }
+    let tcs = json::member(d, "tool_calls");
+    if tcs {
+        var k: i64 = 0;
+        loop {
+            let tc = nth(tcs, k);
+            guard tc else { break; }
+            k++;
+            let idx, has_idx = json::as_i64(json::member(tc, "index"));
+            var tidb: u8[>..] = [];
+            let tid0, has_id = json::as_string(json::member(tc, "id")); tidb.append(tid0);
+            let tid = tidb[..];
+            let f = json::member(tc, "function");
+            let new_call = p.kind != jc::TOOL_USE || (has_idx && idx != p.index) || (!has_idx && has_id && tid.len > 0 && tid != id);
+            if new_call {
+                begin(p, jc::TOOL_USE, id, name, text, blocks);
+                p.index = if has_idx { idx } else { -1 };
             }
+            if has_id && id.len == 0 { id.append(tid); }
+            let nm, has_nm = json::as_string(json::member(f, "name"));
+            let args, has_args = json::as_string(json::member(f, "arguments"));
+            if has_nm { name.append(nm); }
+            if has_args { text.append(args); }
         }
     }
 }
 
 // The k-th child of an array or object node, or null.
-fn nth(n: json::Node?, k: i64) -> json::Node? {
-    guard n else { return null; }
-    var i: i64 = 0;
-    var c = n.first;
-    while c {
-        if i == k { return c; }
-        i++;
-        c .= c.next;
-    }
-    return null;
-}
+fn nth(n: json::Node?, k: i64) -> json::Node? { return pricing::nth(n, k); }
 
 // Readable error from a JSON error body: OpenRouter's metadata.raw, else error.message, else the body.
 fn short_error(raw: const u8[:], out: u8[>..]&) {

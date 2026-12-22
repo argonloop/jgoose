@@ -19,10 +19,14 @@ struct Args { resume: u8[..64], allow: u8[..512] = "", list_sessions: bool, help
 fn new_args() -> Args { return Args { resume: [], list_sessions: false, help: false, version: false, plain: false, prompt: [] }; }
 fn new_config() -> jc::Config { return jc::Config { provider: [], model: [], api_key: [], base_url: [], max_tokens: 8192, cwd: [], home: [], session_id: [], auto_approve: false, mode: 0, verbose: false }; }
 
+// The jgoose home directory, into an empty out: JGOOSE_HOME, else $HOME/.jgoose.
+fn home_dir(out: u8[>..]&) {
+    if !::env("JGOOSE_HOME", out) || out.len == 0 { out.clear(); var h: u8[>..] = []; ::env("HOME", h); out.append(h); out.append("/.jgoose"); }
+}
+
 // Only the jgoose home directory, for subcommands that need no provider.
 fn home_only(cfg: jc::Config&) {
-    var home: u8[>..] = [];
-    if !::env("JGOOSE_HOME", home) || home.len == 0 { home.clear(); var h: u8[>..] = []; ::env("HOME", h); home.append(h); home.append("/.jgoose"); }
+    var home: u8[>..] = []; home_dir(home);
     if home.len <= 1000 { cfg.home.clear(); cfg.home.append(home); }
     var cwd: u8[>..] = []; sys::getcwd(cwd);
     if cwd.len <= 1024 { cfg.cwd.clear(); cfg.cwd.append(cwd); }
@@ -79,11 +83,7 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
     var cwd: u8[>..] = []; sys::getcwd(cwd);
     guard fits(cwd, 1024, "working directory path", err) else { return false; }
     cfg.cwd.clear(); cfg.cwd.append(cwd);
-    // home
-    var home: u8[>..] = [];
-    if !::env("JGOOSE_HOME", home) || home.len == 0 {
-        home.clear(); var h: u8[>..] = []; ::env("HOME", h); home.append(h); home.append("/.jgoose");
-    }
+    var home: u8[>..] = []; home_dir(home);
     guard fits(home, 1000, "JGOOSE_HOME", err) else { return false; }
     cfg.home.clear(); cfg.home.append(home);
     // private to you: sessions hold whole conversations, and everything else in the home is jgoose's own state
@@ -310,7 +310,6 @@ fn save_default(cfg: const jc::Config&) -> bool {
     var text:    u8[>..] = [];
     if ::read_file(path, text) {
         var r = json::reader(text);
-        var scratch: u8[>..] = [];
         json::each_member(r) { key => if key == "max_tokens" { max_tok = json::read_int(r); } else { json::skip(r); } };
     }
     let label = provider_label(cfg);
@@ -384,15 +383,15 @@ fn save_fallback(cfg: const jc::Config&) -> bool {
             else { json::skip(r); }
         };
     }
+    var body: u8[>..] = [];   // every member as ",\n  key: value"; the leading comma is dropped below
+    if prov.len > 0 { body.append(",\n  "); json::format_key(body, "provider"); json::format_string(body, prov); }
+    if model.len > 0 { body.append(",\n  "); json::format_key(body, "model"); json::format_string(body, model); }
+    if url.len > 0 { body.append(",\n  "); json::format_key(body, "base_url"); json::format_string(body, url); }
+    if max_tok > 0 { body.append(",\n  "); json::format_key(body, "max_tokens"); json::format_int(body, max_tok); }
+    if cfg.fallback_model.len > 0 { body.append(",\n  "); json::format_key(body, "fallback_model"); json::format_string(body, cfg.fallback_model); }
+    keep_router_keys(text, body);
     var out: u8[>..] = []; out.push('{');
-    var first = true;
-    if prov.len > 0 { out.append("\n  "); json::format_key(out, "provider"); json::format_string(out, prov); first = false; }
-    if model.len > 0 { if !first { out.push(','); } out.append("\n  "); json::format_key(out, "model"); json::format_string(out, model); first = false; }
-    if url.len > 0 { if !first { out.push(','); } out.append("\n  "); json::format_key(out, "base_url"); json::format_string(out, url); first = false; }
-    if max_tok > 0 { if !first { out.push(','); } out.append("\n  "); json::format_key(out, "max_tokens"); json::format_int(out, max_tok); first = false; }
-    if cfg.fallback_model.len > 0 { if !first { out.push(','); } out.append("\n  "); json::format_key(out, "fallback_model"); json::format_string(out, cfg.fallback_model); first = false; }
-    var kept: u8[>..] = []; keep_router_keys(text, kept);
-    if kept.len > 0 { if first { out.append(kept[1..]); } else { out.append(kept); } }
+    if body.len > 0 { out.append(body[1..]); }
     out.append("\n}\n");
     return ::write_file_atomic(path, out);
 }

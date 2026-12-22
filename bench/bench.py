@@ -40,12 +40,14 @@ AGENTS = [
 ]
 
 def hyperfine(cmd, runs, warmup):
-    out = tempfile.mktemp(suffix=".json")
     shell = ["--shell", "sh"] if "'" in cmd else ["-N"]
-    subprocess.run(["hyperfine", *shell,
-                    "--warmup", str(warmup), "--runs", str(runs), "--export-json", out, "--style", "none", cmd],
-                   cwd=CWD, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
-    s = json.load(open(out))["results"][0]["summary"]["time_wall_clock"]
+    with tempfile.TemporaryDirectory() as export_dir:
+        out = os.path.join(export_dir, "results.json")
+        subprocess.run(["hyperfine", *shell,
+                        "--warmup", str(warmup), "--runs", str(runs), "--export-json", out, "--style", "none", cmd],
+                       cwd=CWD, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+        with open(out) as export:
+            s = json.load(export)["results"][0]["summary"]["time_wall_clock"]
     return {k: s[k] for k in ("mean", "median", "stddev", "min", "max")} | {"runs": s["count"]}
 
 def peak_rss_mb(cmd, n=3):

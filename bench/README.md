@@ -20,7 +20,8 @@ Every agent gets the same prompt in an empty directory, on Claude Haiku 4.5. See
 One `subagent` tool call with 50 tasks, offline against `tests/fixtures/fake_provider.py`. Each child jgoose
 makes one bash tool call (`sleep 1; exit 0`) and then answers, so a task takes about 1.3 s. Peak RSS is the
 sum over the harness and every jgoose child it spawned, sampled every 100 ms with `ps` (other jgoose
-processes on the machine are not counted).
+processes on the machine are not counted). The benchmark uses Python 3 and the `openssl` CLI to serve and
+authenticate a temporary HTTPS fixture on loopback.
 
 ```
 goose build jgoose.goose && bench/swarm.sh 50 12    # args: n_tasks, JGOOSE_MAX_PARALLEL
@@ -68,7 +69,7 @@ What changed:
 - `src/gitinfo.goose`: `.git/HEAD`, `packed-refs`, worktrees and `commondir` read directly instead of
   spawning `git rev-parse`.
 - `src/agent_memory.goose` / `src/meta.goose` / `src/proof.goose`: use the two above.
-- `src/sandbox.goose`: the backend probe is cached in `<home>/sandbox_backend` (name + platform).
+- `src/sandbox.goose`: the backend probe is cached for the lifetime of the process.
 - `src/tools.goose`: bounded read, buffer-wide substring scan, stop once `MAX_OUT` is reached.
 - `native/shim.h` `jc_write_swap` + `src/session.goose`/`src/meta.goose`: session and meta saves are temp-file +
   rename without `F_FULLFSYNC` (crash-safe; a power cut can lose the last write). Two atomic writes per step

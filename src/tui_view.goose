@@ -236,7 +236,8 @@ fn on_surface(frame: const u8[:], out: u8[>..]&) {
         else if q == "\x1b[49m" { surface(out); }
         else if soft(q, out) {}   // raw ANSI colours become the status colours
         else if q == "\x1b[1;33m" { out.append("\x1b[1m"); amber(out); }
-        else if q == "\x1b[48;5;235m" { theme::token(theme::RAISED, out, true); }   // code block
+        // code block; in 256-colour dark mode the composer has this same shade, so it stays
+        else if (theme::light || theme::truecolor) && q == "\x1b[48;5;235m" { theme::token(theme::RAISED, out, true); }
         else {
             shaded(q, out);
             if q == "\x1b[39;23m" || q == "\x1b[24;39m" { ink(out); }   // end of a highlighted token or a link

@@ -6,6 +6,7 @@ import os;
 import src.types;
 import src.config;
 import src.sys;
+import src.gitinfo;
 import src.ui;
 import src.agent;
 import src.tools;
@@ -143,6 +144,7 @@ fn turn(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, msg: const 
     let finished = agent::run_turn(cfg, history, tv::live);
     usage = tv::live;
     tv::busy = false;
+    refresh_location(cfg);
     tlane::turn_end((::clock() - tv::turn_t0) as i64, !finished);
     tv::lc_dirty = true;   // segments rendered as "live" (streaming reasoning) get their final form
     cfg.mode = tv::mode;   // Shift+Tab pressed during the turn
@@ -169,34 +171,18 @@ fn model_picker(cfg: jc::Config&) {
     tv::mode = cfg.mode;
 }
 
-// /themes with no argument: pick the colours, then the moving shape. The status line previews the highlighted one.
-// Esc on the colours changes nothing, Esc on the shapes keeps the old shape.
-fn theme_picker(cfg: jc::Config&) {
-    let c0 = theme::color; let s0 = theme::shape;
-    tv::turn_t0 = ::clock(); tlane::set_step("Running", "npm test");
-    var rows: u8[>..] = []; theme::color_rows(rows);
-    tv::pk_preview = 1;
-    let c = tv::pick("Colors", rows, '\n', false, true);
-    theme::color = if c >= 0 { c } else { c0 };
-    if c >= 0 {
-        rows.clear(); theme::shape_rows(rows);
-        tv::pk_preview = 2;
-        let s = tv::pick("Moving shape", rows, '\n', false, true);
-        theme::shape = if s >= 0 { s } else { s0 };
-    }
-    tv::pk_preview = 0; tlane::set_step("", "");
-    if c >= 0 { commands::save_theme(cfg); }
-}
-
-// /ui with no argument: pick the chat layout. The chat above the list redraws in the highlighted one; Esc keeps the old one.
+// Preview a complete workspace, including its palette and activity indicator.
 fn ui_picker(cfg: jc::Config&) {
-    let u0 = look::cur;
+    let old = look::workspace; let layout = look::cur;
+    let color = theme::color; let shape = theme::shape;
     var rows: u8[>..] = []; look::rows(rows);
-    tv::pk_preview = 3;
-    let u = tv::pick("Chat layout", rows, '\n', false, true);
-    tv::pk_preview = 0;
-    look::cur = if u >= 0 { u } else { u0 };
-    if u >= 0 { commands::save_theme(cfg); } else { tv::draw(); }
+    tv::pk_preview = true;
+    let n = tv::pick("Workspace", rows, '\n', false, true);
+    tv::pk_preview = false;
+    if n < 0 {
+        look::workspace = old; look::cur = layout; theme::color = color; theme::shape = shape;
+    } else { look::apply(n + 1); commands::save_theme(cfg); }
+    tv::draw();
 }
 
 // /resume with no argument: interactive session picker.
@@ -217,6 +203,11 @@ fn resume_picker(cfg: jc::Config&, history: jc::Msg[>..]&) {
     ui::info(str("resumed ", id, " (", history.len, " messages)"));
 }
 
+fn refresh_location(cfg: const jc::Config&) {
+    tv::bn_cwd.clear(); short_cwd(cfg, tv::bn_cwd);
+    tv::branch.clear(); gitinfo::branch_of(cfg.cwd, tv::branch);
+}
+
 // Runs the interactive window until the user quits. Saves the session after each turn.
 fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
     var cl: u8[>..] = []; commands::list(cl); commands::list_custom(cfg, cl); tv::set_cmds(cl);
@@ -224,6 +215,7 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
     hist_path.clear(); hist_path.append(cfg.home); hist_path.append("/history");
     hist.clear(); ::read_file(hist_path, hist);
     if hist.len > 0 && hist[hist.len - 1] != 0 { hist.push(0); }
+    refresh_location(cfg);
     tv::enter();
     render_history(history);
     if history.len == 0 { banner(cfg); }
@@ -271,6 +263,7 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
         if k == tv::KEY_UP || k == tv::KEY_DOWN {
             let dir = if k == tv::KEY_DOWN { 1 } else { -1 };
             if has_pop { tv::pop_sel += dir; continue; }
+            if tv::edit_key(k) { continue; }   // Swarm: selects an agent while the prompt is empty
             if tv::multiline() && hist_idx < 0 { if tv::move_vert(dir) { continue; } }
             hist_nav(dir);
             continue;
@@ -285,11 +278,10 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
             var text: u8[>..] = []; tv::expand_pastes(shown, text);
             if text[0] == '/' {
                 if trim(text) == "/resume" { tv::add(tv::K_USER, shown); resume_picker(cfg, history); continue; }
-                if trim(text) == "/ui" { tv::add(tv::K_USER, shown); ui_picker(cfg); continue; }
-                if trim(text) == "/themes" || trim(text) == "/theme" { tv::add(tv::K_USER, shown); theme_picker(cfg); continue; }
+                if trim(text) == "/ui" { ui_picker(cfg); continue; }
                 if trim(text) == "/model" { tv::add(tv::K_USER, shown); model_picker(cfg); update_status(cfg, history, usage); continue; }
                 var p: u8[>..] = [];
-                tv::add(tv::K_USER, shown); tv::draw();
+                if !starts_with(trim(text), "/ui ") { tv::add(tv::K_USER, shown); tv::draw(); }
                 let act = commands::dispatch(cfg, history, usage, text, p);
                 tv::mode = cfg.mode;
                 if act == commands::QUIT { break; }

@@ -12,6 +12,7 @@ import src.clipboard;
 import src.tui_lanes;
 import src.theme;
 import src.look;
+import src.tui_workspace;
 
 // Transcript segment kinds.
 let K_USER: u8 = 1; let K_TEXT: u8 = 2; let K_THINK: u8 = 3;
@@ -84,14 +85,16 @@ var pastes:   u8[>..];    // collapsed pastes, each followed by 0x00
 var npastes:  i64 = 0;
 
 // modal picker (ui::choose, /resume, Ctrl+R)
-var pk_on:      bool = false;
-var pk_title:   u8[>..];
-var pk_items:   u8[>..];
-var pk_sep:     u8   = '\n';
-var pk_filter:  bool = false;
-var pk_q:       u8[>..];
-var pk_sel:     i64 = 0;
-var pk_preview: i32 = 0;   // the list is /themes colours (1) or shapes (2): the status line shows the highlighted one; /ui layouts (3): the chat does
+var pk_on:     bool = false;
+var pk_title:  u8[>..];
+var pk_items:  u8[>..];
+var pk_sep:    u8   = '\n';
+var pk_filter: bool = false;
+var pk_q:      u8[>..];
+var pk_sel:    i64 = 0;
+var pk_preview = false;   // /ui live preview
+var pk_text: bool = false;     // single-line prompt (ui::ask_line), not a list
+var pk_line: u8[>..];
 
 fn is_cont(c: u8) -> bool { return (c & 0xC0) == 0x80; }
 // Display columns (CJK/emoji 2, combining 0), skipping ANSI escapes.
@@ -162,7 +165,7 @@ fn append(kind: u8, text: const u8[:]) {
     if busy { stream_bytes += text.len; }
     for c in text { clean_push(c); }
 }
-fn clear_transcript() { tr.clear(); run_t0.clear(); last_kind = 0; scroll = 0; full_clear = true; lc_dirty = true; }
+fn clear_transcript() { desk::clear(); toggled.clear(); tr.clear(); run_t0.clear(); last_kind = 0; scroll = 0; full_clear = true; lc_dirty = true; }
 
 // "0.4s", "12s", "2m 5s"
 fn fmt_dur(out: u8[>..]&, d: f64) {
@@ -284,7 +287,7 @@ fn short_model() -> const u8[:] {
 }
 fn accent(out: u8[>..]&) { theme::paint(theme::SPINNER, out); }
 fn render_banner(text: const u8[:], width: i64) {
-    let st = look::cur;
+    let st = look::style();
     if st != look::CLASSIC {
         let sess = if bn_session.len > 4 { bn_session[bn_session.len - 4..] } else { bn_session[..] };
         var l: u8[>..] = [];
@@ -303,7 +306,7 @@ fn render_banner(text: const u8[:], width: i64) {
         }
         if st == look::FOCUS { l.append(str("    \x1b[2mjgoose ", jc::VERSION, " · ", short_model(), RESET)); }
         else {
-            l.append(if st == look::AIRY { "  " } else { "" }); accent(l); l.append("jgoose "); l.append(RESET);
+            l.append(if st == look::AIRY || look::workspace == look::MINIMAL { "  " } else { "" }); accent(l); l.append("jgoose "); l.append(RESET);
             l.append(str("\x1b[1m", jc::VERSION, RESET));
             let dot = if st == look::AIRY { "\x1b[2m  ·  \x1b[0m" } else { "\x1b[2m · \x1b[0m" };
             l.append(str(dot, short_model(), dot, bn_cwd));
@@ -360,10 +363,15 @@ fn think_summary(text: const u8[:], live: bool, out: u8[>..]&) {
 let THINK_ROWS: i64 = 3;
 fn render_seg(kind: u8, text: const u8[:], width: i64, live: bool, prev: u8 = 0, next: u8 = 0) {
     pw = width;
-    let st = look::cur;
+    let st = look::style();
     if st == look::CLASSIC { set_paint(kind); render_body(kind, text, width, live); }
     else {
         pbg.clear(); pfg.clear();
+        if look::workspace == look::QUIET {
+            surface(pbg); ink(pfg);
+            if kind == K_USER { pbg.clear(); tint(pbg); }
+            if kind == K_PREV || kind == K_THINK { muted(pfg); }
+        }
         md::code_mode = if st == look::CARDS { 1 } else if st == look::COMPACT { 3 } else { 2 };
         md::head_rule = st == look::AIRY || st == look::FOCUS;
         render_styled(kind, text, width, live, prev, next);
@@ -386,7 +394,7 @@ fn cap_name(out: u8[>..]&, name: const u8[:]) {
     out.append(name[1..]);
 }
 // One line of tool output summed up: the first line, then how many more or the size of a diff.
-fn preview_summary(text: const u8[:], out: u8[>..]&) {
+fn preview_summary(text: const u8[:], out: u8[>..]&, delta_only: bool = false) {
     var n = 0; var plus = 0; var minus = 0; var diff = false;
     var firstl: u8[>..] = [];
     each_split(text, '\n') {
@@ -398,17 +406,23 @@ fn preview_summary(text: const u8[:], out: u8[>..]&) {
             else if starts_with(it, "-") && !starts_with(it, "---") { minus++; }
         }
     };
+    if delta_only {
+        if diff && find(text, " lines, ") < 0 {
+            green(out); out.append(str("+", plus)); tc(out, true, 255, 146, 154, 210); out.append(str(" −", minus));
+        }
+        return;
+    }
     out.append(firstl);
     if diff { out.append(str(" · +", plus, " -", minus)); }
     else if n > 1 { out.append(str(" · +", n - 1, " more line", if n == 2 { "" } else { "s" })); }
 }
 // The /ui layouts other than classic (see src/look.goose).
 fn render_styled(kind: u8, text: const u8[:], width: i64, live: bool, prev: u8, next: u8) {
-    let st = look::cur;
+    let st = look::style();
     let ind = look::indent();
     var lead: u8[>..] = []; spaces(lead, ind);
     let tw = look::text_width(width);
-    if kind == K_BANNER { render_banner(text, width); return; }
+    if kind == K_BANNER { if look::workspace != look::QUIET { render_banner(text, width); } return; }
     if kind == K_THINK {
         var s: u8[>..]  = []; think_summary(text, live, s);
         var a: i64[>..] = []; var b: i64[>..] = [];
@@ -424,8 +438,11 @@ fn render_styled(kind: u8, text: const u8[:], width: i64, live: bool, prev: u8, 
     }
     if kind == K_USER {
         var p1: u8[>..] = []; var p2: u8[>..] = [];
-        if st == look::AIRY { p1.append(lead); accent(p1); p1.append("┃"); p1.append(RESET); p1.append(" "); p2.append(p1); }
-        else if st == look::COMPACT { accent(p1); p1.append("›"); p1.append(RESET); p1.append(" "); p2.append("  "); }
+        if look::workspace == look::QUIET {
+            mint(p1); p1.append("▏ ❯ "); ink(p1); mint(p2); p2.append("▏   "); ink(p2);
+        }
+        else if st == look::AIRY { p1.append(lead); accent(p1); p1.append("┃"); p1.append(RESET); p1.append(" "); p2.append(p1); }
+        else if st == look::COMPACT { if look::workspace == look::MINIMAL { p1.append(lead); p2.append(lead); } accent(p1); p1.append(if look::workspace == look::MINIMAL { "❯" } else { "›" }); p1.append(RESET); p1.append(" "); p2.append("  "); }
         else if st == look::CARDS { p1.append(" "); accent(p1); p1.append("you"); p1.append(RESET); p1.append("   "); spaces(p2, 7); }
         else { p1.append(lead); p2.append(lead); }
         var first = true;
@@ -441,8 +458,21 @@ fn render_styled(kind: u8, text: const u8[:], width: i64, live: bool, prev: u8, 
         var right: u8[>..] = [];
         var tail:  u8[>..] = [];   // a duration that follows the summary (compact, focus): kept when the summary is cut
         if dur.len > 0 { right.append("\x1b[2m"); right.append(dur); right.append(RESET); }
-        if st == look::AIRY {
-            left.append(lead); left.append(mc); left.append(if kind == K_RUN { "○" } else { "●" }); left.append(RESET); left.append(" ");
+        if look::workspace == look::QUIET {
+            left.append(lead);
+            if kind == K_OK { green(left); left.append("✓ "); }
+            else if kind == K_FAIL { tc(left, true, 255, 146, 154, 210); left.append("✗ "); }
+            else { mint(left); left.append("○ "); }
+            ink(left);
+            if name == "edit" || name == "write" || name == "multiedit" { blue(left); }
+            else { cap_name(left, name); left.append("  "); }
+            left.append(summ);
+            right.clear(); muted(right);
+            if file_delta.len > 0 { right.append(file_delta); muted(right); } else { right.append(dur); }
+            if next == K_PREV && kind == K_OK { right.append(if detail_open { "  ▼" } else { "  ▶" }); }
+            right.push(' ');
+        } else if st == look::AIRY {
+            left.append(lead); left.append(mc); left.append(if kind == K_RUN { "○" } else if look::workspace == 0 { "●" } else if kind == K_OK { "✓" } else { "✗" }); left.append(RESET); left.append(" ");
             left.append("\x1b[1m"); cap_name(left, name); left.append(RESET); left.append("  "); left.append(summ);
         } else if st == look::COMPACT {
             left.append(lead); left.append(mc); left.append(if kind == K_OK { "✓" } else if kind == K_FAIL { "✗" } else { "○" }); left.append(RESET);
@@ -470,8 +500,8 @@ fn render_styled(kind: u8, text: const u8[:], width: i64, live: bool, prev: u8, 
         return;
     }
     if kind == K_PREV {
-        if st == look::FOCUS && prev != K_FAIL { return; }
-        if st == look::COMPACT {
+        if (st == look::FOCUS && prev != K_FAIL) || (prev == K_OK && look::workspace != 0 && !(if look::workspace == look::QUIET { detail_open } else { desk::expanded })) { return; }
+        if st == look::COMPACT && look::workspace == 0 {
             var sm: u8[>..] = []; preview_summary(text, sm);
             var p:  u8[>..] = []; p.append(lead); p.append("  ");
             var lt: u8[>..] = []; trunc(lt, sm, max(tw - cols(p) - 1, 10));
@@ -482,7 +512,8 @@ fn render_styled(kind: u8, text: const u8[:], width: i64, live: bool, prev: u8, 
         diff::colorize(text, max(tw - ind - 6, 10), o);
         var p: u8[>..] = [];
         let bc = if prev == K_FAIL { "\x1b[31m" } else if prev == K_RUN { "\x1b[33m" } else { "\x1b[2m" };
-        if st == look::CARDS { p.append(lead); p.append(bc); p.append("│"); p.append(RESET); p.append(" "); }
+        if look::workspace == look::QUIET { p.append("  │ "); }
+        else if st == look::CARDS { p.append(lead); p.append(bc); p.append("│"); p.append(RESET); p.append(" "); }
         else { p.append(lead); p.append("  "); }
         each_split(trim_end(o), '\n') { emit(p, if it.len > 0 && it[0] == 27 { "" } else { "\x1b[2m" }, it); };
         if st == look::CARDS { var e: u8[>..] = []; e.append(lead); e.append(bc); e.append("╰─"); e.append(RESET); emit("", "", e); }
@@ -569,16 +600,37 @@ var lc_color: i64 = -1;
 // Blank rows before a block.
 fn gap(prev: u8, kind: u8) -> i64 {
     if prev == 0 { return 0; }
+    if look::workspace != 0 && kind == K_USER { return 1; }
+    if look::workspace == look::MINIMAL && (prev == K_BANNER || kind == K_TEXT && is_tool(prev)) { return 1; }
+    if look::workspace != 0 && is_tool(prev) && is_tool(kind) { return 0; }
     if kind == K_PREV && is_tool(prev) { return 0; }
     if kind == K_INFO && prev == K_INFO { return 0; }
-    let st = look::cur;
+    let st = look::style();
     if st == look::COMPACT { return if kind == K_USER { 1 } else { 0 }; }
     if (st == look::AIRY || st == look::FOCUS) && kind == K_USER { return 2; }
     return 1;
 }
+// Focus hit targets use transcript offsets, not screen rows, across wraps and scrolling.
+struct Disclosure { row: i64, offset: i64 }
+var links:   Disclosure[>..];
+var toggled: i64[>..];
+var detail_open = false;
+var file_delta: u8[>..];
+fn is_open(offset: i64) -> bool {
+    for n in toggled { if n == offset { return !desk::expanded; } }
+    return desk::expanded;
+}
+fn toggle_detail(offset: i64) {
+    lc_dirty = true;
+    for i in 0..toggled.len {
+        if toggled[i] == offset { toggled[i] = toggled[toggled.len - 1]; toggled.pop(); return; }
+    }
+    toggled.push(offset);
+}
 fn layout(width: i64) {
     if lc_label[..] != model_label[..] { lc_dirty = true; lc_label.clear(); lc_label.append(model_label); }
-    if look::cur != lc_style || theme::color != lc_color { lc_dirty = true; lc_style = look::cur; lc_color = theme::color; }
+    let style = look::cur + look::workspace * look::NAMES.len;
+    if style != lc_style || theme::color != lc_color { lc_dirty = true; lc_style = style; lc_color = theme::color; }
     if width != lc_w { lc_dirty = true; }
     if !lc_dirty && tr.len == lc_trlen { return; }
     var prev: u8 = 0;
@@ -588,6 +640,7 @@ fn layout(width: i64) {
     } else {
         vl.resize(lc_vl); vo.resize(lc_vo); vg.resize(lc_vo); prev = lc_prev; i = lc_at;
     }
+    while links.len > 0 && links[links.len - 1].row >= vo.len { links.pop(); }
     lc_dirty = false; lc_w = width;
     var clean: u8[>..] = [];
     while i < tr.len {
@@ -601,12 +654,28 @@ fn layout(width: i64) {
         if kind == K_TEXT || kind == K_THINK { body = trim(body); }
         if body.len > 0 || kind == K_USER {
             var g = gap(prev, kind);
-            while g > 0 { pbg.clear(); emit("", "", ""); g--; }
+            while g > 0 {
+                pbg.clear();
+                if look::workspace == look::QUIET { surface(pbg); pw = width; }
+                emit("", "", ""); g--;
+            }
             var next: u8 = if j + 1 < tr.len { tr[j + 1] } else { 0 };
             if next == K_PREV {   // output of only blanks is not drawn, so it does not count
                 var k = j + 2; var vis = false;
                 while k < tr.len && tr[k] != 1 { let c = tr[k]; if c != ' ' && c != '\n' && c != '\t' && c != '\r' { vis = true; } k++; }
                 if !vis { next = 0; }
+            }
+            if look::workspace == look::QUIET {
+                file_delta.clear();
+                if kind == K_OK && next == K_PREV {
+                    links.push(Disclosure { row: vo.len, offset: j });
+                    let name, _rest, _found = split_once(body, 0x1f);
+                    if name == "edit" || name == "write" || name == "multiedit" {
+                        var end = j + 2; while end < tr.len && tr[end] != 1 { end++; }
+                        preview_summary(tr[j + 2..end], file_delta, true);
+                    }
+                }
+                if kind == K_OK || kind == K_PREV { detail_open = is_open(if kind == K_OK { j } else { i }); }
             }
             render_seg(kind, body, width, busy && j >= tr.len, prev, next);
             prev = kind;
@@ -656,6 +725,16 @@ fn cycle_mode() { mode = (mode + 1) % 3; }
 
 // Editing keys shared by the idle loop and the in-turn poll. True if handled.
 fn edit_key(k: i32) -> bool {
+    if !pasting && !pk_on && look::workspace != 0 {
+        if k == 15 { toggled.clear(); desk::expanded = !desk::expanded; lc_dirty = true; return true; }
+        if look::workspace >= look::MINIMAL {
+            if k == 2 { desk::set_panel(!desk::panel_visible()); return true; }
+            if k == 14 || k == 16 { desk::set_panel(true); desk::cycle(if k == 14 { 1 } else { -1 }); return true; }
+            if look::workspace == look::SWARM && panel_count > 0 && inp.len == 0 && (k == KEY_UP || k == KEY_DOWN) {
+                desk::cycle(if k == KEY_DOWN { 1 } else { -1 }); return true;
+            }
+        }
+    }
     if k == 13 && pasting { insert('\n'); return true; }
     if k == 10 || k == KEY_ALT_ENTER { insert('\n'); return true; }
     if k == 9 && pasting { insert_str("    "); return true; }
@@ -834,11 +913,11 @@ let SETTLE_MS: i32 = 350;
 fn pick(title: const u8[:], items: const u8[:], sep: u8, filter: bool, numbered: bool) -> i64 {
     pk_on = true; pk_title.clear(); pk_title.append(title);
     pk_items.clear(); pk_items.append(items); pk_sep = sep; pk_filter = filter; pk_q.clear();
-    pk_sel = if pk_preview == 1 { theme::color } else if pk_preview == 2 { theme::shape } else if pk_preview == 3 { look::cur } else { 0 };
+    pk_sel = if pk_preview { max(look::workspace - 1, 0) } else { 0 };
     var result = -1;
     // A question can open while the user is typing their next message. Keys already on their way must not answer it
     // (a typed '1' would approve a command), so they go to the composer until the keyboard is quiet for a moment.
-    if numbered && pk_preview == 0 {
+    if numbered && !pk_preview {
         draw();
         loop {
             let k = read_key(SETTLE_MS);
@@ -849,10 +928,10 @@ fn pick(title: const u8[:], items: const u8[:], sep: u8, filter: bool, numbered:
         }
     }
     loop {
-        if pk_preview == 1 { theme::color = pk_sel; } else if pk_preview == 2 { theme::shape = pk_sel; } else if pk_preview == 3 { look::cur = pk_sel; }
+        if pk_preview { look::apply(pk_sel + 1); }
         draw();
         var k = KEY_NONE;
-        while k == KEY_NONE { k = read_key(if pk_preview > 0 { 60 } else { 200 }); if k == KEY_NONE { draw(); } }
+        while k == KEY_NONE { k = read_key(if pk_preview { 60 } else { 200 }); if k == KEY_NONE { draw(); } }
         var idx: i64[>..] = []; var o: i64[>..] = []; var e: i64[>..] = [];
         pk_visible(idx, o, e);
         if k == KEY_EOF || k == KEY_ESC || k == 3 { break; }
@@ -866,8 +945,31 @@ fn pick(title: const u8[:], items: const u8[:], sep: u8, filter: bool, numbered:
         }
     }
     pk_on = false;
-    draw();
+    if !pk_preview { draw(); }
     return result;
+}
+
+// Single-line modal prompt in place of the composer (e.g. pasting an OAuth code).
+// Returns true with out filled on Enter; false on Esc/Ctrl+C/EOF.
+fn ask_line(title: const u8[:], out: u8[>..]&) -> bool {
+    pk_on = true; pk_text = true; pk_title.clear(); pk_title.append(title);
+    pk_line.clear(); pk_sel = 0;
+    var ok = false;
+    loop {
+        draw();
+        let k = read_key(200);
+        if k == KEY_NONE { continue; }
+        if k == KEY_EOF || k == KEY_ESC || k == 3 { break; }
+        if k == 13 || k == 10 { ok = true; break; }
+        if k == 127 || k == 8 { if pk_line.len > 0 { pk_line.pop(); } continue; }
+        if k == 21 { pk_line.clear(); continue; }
+        if k >= 32 && k < 256 && k != 127 { pk_line.push(k as u8); }
+    }
+    pk_on = false; pk_text = false;
+    if ok { out.append(pk_line); }
+    pk_line.clear();
+    draw();
+    return ok;
 }
 
 // ---------- drawing ----------
@@ -889,12 +991,30 @@ fn mode_badge(out: u8[>..]&) {
 
 // Inner rows of the picker box (list rows plus the search row).
 fn pk_height(h: i64) -> i64 {
+    if pk_text { return 1; }
     var idx: i64[>..] = []; var o: i64[>..] = []; var e: i64[>..] = [];
     pk_visible(idx, o, e);
     return max(min(idx.len, min(10, h / 2)), 1) + (if pk_filter { 1 } else { 0 });
 }
 
 fn draw_picker(f: u8[>..]&, h: i64, w: i64) -> i64 {
+    if pk_text {
+        let rows = 1;
+        let top_row = h - 2 - rows;
+        goto(f, top_row, 1);
+        var t: u8[>..] = []; t.append("╭─ "); t.append("\x1b[1m"); trunc(t, pk_title, w - 8); t.append("\x1b[0;36m ");
+        let tl = min(4 + cols(pk_title), w - 4);
+        f.append("\x1b[36m"); f.append(t); rep(f, "─", w - tl - 1); f.append("╮\x1b[0m\x1b[K");
+        goto(f, top_row + 1, 1);
+        f.append("\x1b[36m│\x1b[0m ");
+        var q: u8[>..] = []; trunc(q, pk_line, w - 8); q.append("▏");
+        f.append(q); spaces(f, w - 4 - cols(q)); f.append(" \x1b[36m│\x1b[0m");
+        goto(f, top_row + 2, 1);
+        f.append("\x1b[36m╰"); rep(f, "─", w - 2); f.append("╯\x1b[0m\x1b[K");
+        goto(f, h, 1);
+        f.append("\x1b[2m"); trunc(f, "  Enter confirm · Esc cancel", w - 1); f.append("\x1b[0m\x1b[K");
+        return top_row;
+    }
     var idx: i64[>..] = []; var o: i64[>..] = []; var e: i64[>..] = [];
     pk_visible(idx, o, e);
     let n = idx.len;
@@ -925,17 +1045,20 @@ fn draw_picker(f: u8[>..]&, h: i64, w: i64) -> i64 {
             if !pk_filter { line.append(str(vi + 1, ". ")); }
             let a, b, has = split_once(it, '\t');
             for c in a { if c == '\n' { line.append("⏎ "); } else { line.push(c); } }
-            if has { line.append("  "); for c in b { line.push(if c == '\n' { ' ' } else { c }); } }
+            if has { if pk_preview { spaces(line, 8 - cols(a)); } line.append("  "); for c in b { line.push(if c == '\n' { ' ' } else { c }); } }
         } else if n == 0 { line.append("   (no matches)"); }
         var sl: u8[>..] = []; sanitize(line, sl);
         var lb: u8[>..] = []; trunc(lb, sl, w - 3);
-        if vi == pk_sel && vi < n { f.append("\x1b[1;36m"); } else { f.append("\x1b[0m"); }
+        if vi == pk_sel && pk_preview { accent(f); f.append("\x1b[1m"); } else if vi == pk_sel && vi < n { f.append("\x1b[1;36m"); } else { f.append("\x1b[0m"); }
         f.append(lb); spaces(f, w - 2 - cols(lb)); f.append("\x1b[0;36m│\x1b[0m");
     }
     goto(f, r + rows, 1);
     f.append("\x1b[36m╰"); rep(f, "─", w - 2); f.append("╯\x1b[0m\x1b[K");
     goto(f, h, 1);
-    f.append("\x1b[2m  ↑↓ select · Enter confirm · Esc cancel"); if !pk_filter { f.append(" · 1-9 pick"); } f.append("\x1b[0m\x1b[K");
+    f.append("\x1b[2m");
+    if pk_preview { trunc(f, if w < 50 { "  1–3 pick · Esc cancel" } else { "  ↑↓ preview   Enter save   Esc cancel   1–3 pick" }, w - 1); }
+    else { trunc(f, if pk_filter { "  ↑↓ select · Enter confirm · Esc cancel" } else { "  ↑↓ select · Enter confirm · Esc cancel · 1-9 pick" }, w - 1); }
+    f.append("\x1b[0m\x1b[K");
     return top_row;
 }
 
@@ -944,16 +1067,16 @@ fn draw_picker(f: u8[>..]&, h: i64, w: i64) -> i64 {
 fn draw_step(f: u8[>..]&, row: i64, n: i64, w: i64) {
     let t = ::clock();
     var step: u8[>..] = [];
-    theme::paint(theme::STEP, step); step.append("\x1b[1m"); tlane::progress(todo, step);
-    step.append(if tlane::verb.len > 0 { tlane::verb[..] } else if tlane::answering { "Answering" } else { "Thinking" }); step.append(RESET);
-    if tlane::what.len > 0 {
+    theme::paint(theme::STEP, step); step.append("\x1b[1m"); if !pk_preview { tlane::progress(todo, step); }
+    step.append(if pk_preview { look::LABELS[pk_sel] } else if tlane::verb.len > 0 { tlane::verb[..] } else if tlane::answering { "Answering" } else { "Thinking" }); step.append(RESET);
+    if !pk_preview && tlane::what.len > 0 {
         step.append(" "); if theme::color > 0 { theme::paint(theme::FILE, step); }
         sanitize(tlane::what, step); step.append(RESET);
     }
     let nums = str((t - turn_t0) as i64, "s · ↑ ", kfmt(if live.last_input_tokens > 0 { live.last_input_tokens } else { tok_in }),
                    " ↓ ", kfmt(max(live.output_tokens - tok_out, stream_bytes / 4)), " tokens");
     var last: u8[>..] = [];
-    if pk_preview > 0 {
+    if pk_preview {
         theme::paint(theme::DONE, last); last.append("✓ done  "); theme::paint(theme::FAILED, last); last.append("✗ failed  ");
         theme::paint(theme::ASKS, last); last.append("? asks"); last.append(RESET);
     } else if tlane::has_event(t) {
@@ -962,7 +1085,7 @@ fn draw_step(f: u8[>..]&, row: i64, n: i64, w: i64) {
     } else { last.append("\x1b[2mesc to stop\x1b[0m"); }
     if n == 1 || theme::shape > 0 {
         var tail: u8[>..] = []; tail.append("\x1b[2m · ");
-        if pk_preview > 0 || tlane::has_event(t) { tail.append(RESET); tail.append(last); } else { tail.append(nums); tail.append(" · esc to stop\x1b[0m"); }
+        if pk_preview || tlane::has_event(t) { tail.append(RESET); tail.append(last); } else { tail.append(nums); tail.append(" · esc to stop\x1b[0m"); }
         for r in 0..n { goto(f, row + r, 1); f.append("\x1b[K"); }
         goto(f, row + n / 2, 1); f.append("  "); theme::spin(t, f); f.append("\x1b[0m ");
         let sw = min(vcols(step), max(w - 5 - vcols(tail), 10));
@@ -1037,7 +1160,15 @@ fn mouse_event() {
         if (b & 3) == 0 { scroll += 3; } else if (b & 3) == 1 { scroll = max(scroll - 3, 0); }
         return;
     }
-    let row = mouse_y - 1; let col = max(mouse_x - 1, 0);
+    if !sel_on && (mouse_y <= panel_top || (panel_left > 0 && mouse_x > panel_left && mouse_y <= d_rows + panel_top)) {
+        let slot = mouse_y - panel_head - panel_first;
+        if !mouse_up && b == 0 && slot >= 0 && slot < panel_count {
+            if look::workspace == look::MINIMAL { desk::selected = panel_start + slot; }
+            else { desk::agent = panel_start + slot; }
+        }
+        return;
+    }
+    let row = mouse_y - 1 - panel_top; let col = max(mouse_x - 1, 0);
     let li = d_first + clamp(row, 0, max(d_rows - 1, 0));
     if (b & 32) != 0 {   // drag: extend; at the top or bottom edge, scroll along
         guard sel_on;
@@ -1053,13 +1184,384 @@ fn mouse_event() {
     guard sel_on;
     sel_bl = li; sel_bc = col;
     sel_on = false;
-    guard sel_al != sel_bl || sel_ac != sel_bc;   // a plain click copies nothing
+    if sel_al == sel_bl && sel_ac == sel_bc {
+        if look::workspace == look::QUIET && row >= 0 && row < d_rows {
+            for link in links { if link.row == li { toggle_detail(link.offset); break; } }
+        }
+        return;
+    }
     sel_on = true;
     var t: u8[>..] = []; sel_text(t);
     sel_on = false;
     guard t.len > 0;
     note.clear();
     if clip::copy(t) { note.append(str("copied ", t.len, " characters")); } else { note.append("no clipboard available"); }
+}
+
+// Panels are composed separately from transcript lines, so they never enter copied text.
+var panel_top:   i64 = 0;
+var panel_left:  i64 = 0;
+var panel_start: i64 = 0;
+var panel_count: i64 = 0;
+var panel_first: i64 = 0;
+var panel_head:  i64 = 0;   // rows of the status bar above the panel and the transcript
+
+fn panel_list(n: i64, at: i64, rows: i64, first: i64) {
+    panel_count = min(n, max(1, min(6, rows / 4)));
+    panel_start = clamp(at - panel_count / 2, 0, n - panel_count);
+    panel_first = first;
+}
+// Section heading of the Minimal sidebar and the Swarm dashboard.
+fn section(out: u8[>..]&, text: const u8[:]) { muted(out); out.append(text); out.append("\x1b[0m\n"); }
+// One panel row: left is cut to fit, right stays on the right edge.
+fn panel_row(out: u8[>..]&, left: const u8[:], right: const u8[:], width: i64) {
+    let room = max(width - cols(right) - 1, 1);
+    var l: u8[>..] = []; trunc(l, left, room);
+    out.append(l); spaces(out, room - cols(l) + 1); out.append(right); out.append("\x1b[0m\n");
+}
+fn delta_text(out: u8[>..]&, plus: i64, minus: i64) {
+    green(out); out.append(str("+", plus)); tc(out, true, 255, 146, 154, 210); out.append(str(" −", minus));
+}
+fn session_row(out: u8[>..]&, name: const u8[:], value: const u8[:], width: i64) {
+    var l: u8[>..] = []; muted(l); l.append(name);
+    var r: u8[>..] = []; ink(r); r.append(value);
+    panel_row(out, l, r, width);
+}
+var session_t0: f64 = 0.0;   // when the window opened
+// Context use in percent of the model's window.
+fn ctx_pct() -> i64 {
+    let win = if ctx_win > 0 { ctx_win } else { 200000 };
+    return if live.last_input_tokens > 0 && ctx_win > 0 { live.last_input_tokens * 100 / ctx_win } else { ctx_tokens * 100 / win };
+}
+fn edits_panel(out: u8[>..]&, width: i64, rows: i64) {
+    let n = desk::edits.len;
+    let short = rows < 12;    // stacked above the chat: changed files only
+    let airy = rows >= 18;    // room for blank rows between the sections
+    if !short {
+        section(out, "WORKSPACE");
+        let plus, minus = desk::totals();
+        var l: u8[>..] = []; ink(l); l.append(str(n, if n == 1 { " file changed" } else { " files changed" }));
+        var r: u8[>..] = []; if n > 0 { delta_text(r, plus, minus); }
+        panel_row(out, l, r, width);
+        if airy { out.push('\n'); }
+    }
+    section(out, "CHANGES");
+    // the short panel is a heading, the files and a blank row, so every other row can hold a file
+    panel_list(n, desk::selected, if short { (rows - 2) * 4 } else { rows }, if short { 2 } else if airy { 5 } else { 4 });
+    if n == 0 { out.append("\x1b[2mNo file edits yet\x1b[0m\n"); }
+    for i in panel_start..panel_start + panel_count {
+        let on = i == desk::selected;
+        var name: u8[>..] = []; name.append(desk::edits[i].label);
+        var base = 0;
+        for k in 0..name.len { if name[k] == '/' && k + 1 < name.len { base = k + 1; } }
+        var l: u8[>..] = []; if on { tint(l); }
+        tc(l, true, 239, 194, 124, 222); l.append("M ");
+        if on { mint(l); } else { ink(l); }
+        l.append(name[base..]);
+        var r: u8[>..] = []; delta_text(r, desk::edits[i].plus, desk::edits[i].minus);
+        panel_row(out, l, r, width);
+    }
+    if short { return; }
+    if airy { out.push('\n'); }
+    section(out, "TESTS");
+    if busy && tlane::testing && tlane::what.len > 0 {
+        theme::spin(::clock(), out); out.append("\x1b[0m "); sanitize(tlane::what, out); out.push('\n');
+    } else if desk::tests.len == 0 { out.append("\x1b[2mNo test runs yet\x1b[0m\n"); }
+    each_split(desk::tests, '\n') {
+        if it.len > 3 {   // a three-byte mark, then the command
+            if starts_with(it, "✓") { green(out); } else { tc(out, true, 255, 146, 154, 210); }
+            out.append(it[0..3]); ink(out); out.append(it[3..]); out.append("\x1b[0m\n");
+        }
+    };
+    if airy { out.push('\n'); }
+    section(out, "SESSION");
+    let secs = if session_t0 > 0.0 { (::clock() - session_t0) as i64 } else { 0 };
+    let mm = secs / 60; let ss = secs % 60;
+    session_row(out, "Duration", str(if mm < 10 { "0" } else { "" }, mm, if ss < 10 { ":0" } else { ":" }, ss), width);
+    session_row(out, "Tokens", kfmt(live.input_tokens + live.output_tokens), width);
+    var cost: u8[>..] = []; cost.append("$"); format_flt(cost, live.cost_usd, 3);
+    session_row(out, "Cost", cost, width);
+    let pct = ctx_pct(); let filled = clamp((pct + 5) / 10, 0, 10);
+    var meter: u8[>..] = []; mint(meter); rep(meter, "━", filled);
+    tc(meter, true, 44, 51, 61, 238); rep(meter, "━", 10 - filled); ink(meter); meter.append(str(" ", pct, "%"));
+    session_row(out, "Context", meter, width);
+    if n > 0 {
+        if airy { out.push('\n'); }
+        section(out, str("DIFF · ", desk::selected + 1, "/", n));
+        var lines: u8[>..] = [];
+        each_split(desk::edits[desk::selected].preview, '\n') {
+            if it.len > 0 { lines.append(trim_start(it)); lines.push('\n'); }
+        };
+        diff::colorize(lines, width, out);
+    }
+}
+// ---------- Swarm dashboard ----------
+var task_secs: i64 = 0;   // length of the running or last turn
+fn mmss(out: u8[>..]&, secs: i64) {
+    let m = secs / 60; let s = secs % 60;
+    out.append(str(if m < 10 { "0" } else { "" }, m, if s < 10 { ":0" } else { ":" }, s));
+}
+// The last message you sent, on one line. Slash commands are not tasks.
+fn task_text(out: u8[>..]&) {
+    var i: i64 = tr.len - 2;
+    while i >= 0 {
+        if tr[i] == 1 && tr[i + 1] == K_USER && (i + 2 >= tr.len || tr[i + 2] != '/') {
+            var j = i + 2; while j < tr.len && tr[j] != 1 { j++; }
+            var t: u8[>..] = []; sanitize(tr[i + 2..j], t);
+            for c in t { out.push(if c < 32 { ' ' } else { c }); }
+            return;
+        }
+        i--;
+    }
+}
+// Plain text cut and padded to w columns, the last one always blank.
+fn cell(out: u8[>..]&, s: const u8[:], w: i64) {
+    var l: u8[>..] = []; trunc(l, s, max(w - 1, 0));
+    out.append(l); spaces(out, w - cols(l));
+}
+fn red(f: u8[>..]&) { tc(f, true, 255, 146, 154, 210); }
+fn rule(f: u8[>..]&) { tc(f, true, 44, 51, 61, 238); }
+fn box_edge(out: u8[>..]&, w: i64, top: bool) {
+    rule(out); out.append(if top { "╭" } else { "╰" }); rep(out, "─", w - 2); out.append(if top { "╮" } else { "╯" }); out.append(RESET);
+}
+fn box_row(out: u8[>..]&, line: const u8[:], w: i64) {
+    var l: u8[>..] = []; trunc(l, line, w - 4);
+    rule(out); out.append("│ "); out.append(RESET); out.append(l); out.append(RESET);
+    spaces(out, w - 4 - cols(l)); rule(out); out.append(" │"); out.append(RESET);
+}
+fn agent_row(out: u8[>..]&, line: const u8[:], i: i64, width: i64, full: bool) {
+    let st, rest, _a = split_once(line, '\t');
+    let desc, tail, _b = split_once(rest, '\t');
+    let secs, more, _c = split_once(tail, '\t');
+    let cost, tools, _events = tlane::extras(more);
+    let on = i == desk::agent;
+    if on { tint(out); mint(out); } else { ink(out); }
+    out.append(str(if on { "❯" } else { " " }, if i < 9 { "0" } else { "" }, i + 1, "  "));
+    var label: u8[>..] = []; sanitize(desc, label);
+    cell(out, label, width - (if full { 36 } else { 16 }));
+    if st == "ok" { green(out); out.append("✓ Complete "); }
+    else if st == "err" { red(out); out.append("✗ Failed   "); }
+    else if st == "run" { theme::spin(::clock(), out); out.append(" Running  "); }
+    else { muted(out); out.append("○ Queued   "); }
+    if full {
+        if on { mint(out); } else { ink(out); }
+        let sn, _sok = parse_int(secs);
+        var time: u8[>..] = []; mmss(time, sn); cell(out, time, 6);
+        // a child reports its cost when it ends
+        var money: u8[>..] = [];
+        let c, hc = parse_flt(cost);
+        if hc && (st == "ok" || st == "err") { money.append("$"); format_flt(money, c, 3); } else { money.append("–"); }
+        cell(out, money, 9);
+        spaces(out, 5 - tools.len); out.append(tools);
+    }
+    out.append("\x1b[0m\n");
+}
+// Body of the activity box: the selected agent's recent tool calls, or its state changes when it made none.
+// Without agents, what the main agent is doing.
+fn activity(out: u8[>..]&, n: i64, max_rows: i64) {
+    if n == 0 {
+        section(out, "MAIN AGENT · ACTIVITY"); ink(out);
+        if busy && tlane::verb.len > 0 { sanitize(str(tlane::verb, " ", tlane::what), out); }
+        else if busy { out.append(if tlane::answering { "Answering" } else { "Thinking" }); }
+        else if tlane::done.len > 0 { out.append(tlane::done); }
+        else { out.append("Ready"); }
+        out.push('\n');
+        return;
+    }
+    section(out, str("AGENT ", if desk::agent < 9 { "0" } else { "" }, desk::agent + 1, " · ACTIVITY"));
+    var acts: u8[>..] = [];
+    var i = 0;
+    each_split(desk::agents, '\n') {
+        if it.len > 0 {
+            if i == desk::agent {
+                let _st, rest, _a = split_once(it, '\t');
+                let _desc, tail, _b = split_once(rest, '\t');
+                let _secs, more, _c = split_once(tail, '\t');
+                let _cost, _tools, events = tlane::extras(more);
+                var clean: u8[>..] = []; sanitize(events, clean);
+                for c in clean { acts.push(if c == 0x1f { '\n' } else { c }); }
+            }
+            i++;
+        }
+    };
+    if acts.len == 0 && desk::agent < desk::logs.len { sanitize(desk::logs[desk::agent].events, acts); }
+    let lines = diff::lines_of(acts);
+    for k in max(lines.len - max_rows, 0)..lines.len {
+        let time, rest, _t = split_once(lines[k], ' ');
+        let op, msg, _o = split_once(rest, ' ');
+        muted(out); cell(out, time, 10);
+        if op.len > 0 { blue(out); var name: u8[>..] = []; cap_name(name, op); out.append(name); spaces(out, max(7 - cols(name), 1)); }
+        ink(out); out.append(msg); out.append("\x1b[0m\n");
+    }
+}
+// Body of the checklist box. When it does not fit, finished tasks at the top go first.
+fn checklist(out: u8[>..]&, total: i64, max_rows: i64) {
+    section(out, "CHECKLIST");
+    if total == 0 { out.append("\x1b[2mNo tasks this turn\x1b[0m\n"); return; }
+    var tasks: u8[>..] = []; sanitize(todo, tasks);
+    var lead = 0; var open = false;
+    each_split(tasks, '\n') { if it.len > 4 && it[0] == '[' { if it[1] != 'x' { open = true; } if !open { lead++; } } };
+    let skip = min(max(total - max_rows, 0), lead);
+    var k = 0;
+    each_split(tasks, '\n') {
+        if it.len > 4 && it[0] == '[' {
+            if k >= skip {
+                if it[1] == 'x' { green(out); out.append("✓ "); }
+                else if it[1] == '~' && busy { theme::spin(::clock(), out); out.append(" "); }
+                else if it[1] == '~' { mint(out); out.append("◐ "); }   // left open when the turn ended: nothing is running
+                else { muted(out); out.append("○ "); }
+                ink(out); out.append(it[4..]); out.append("\x1b[0m\n");
+            }
+            k++;
+        }
+    };
+}
+// The dashboard from docs/tui-preview.html: task, steps, agents table, then activity and checklist side by side.
+fn swarm_panel(out: u8[>..]&, width: i64, rows: i64) {
+    let run, ok, err, wait = tlane::counts(desk::agents);
+    let n = run + ok + err + wait;
+    var total = 0; var completed = 0;
+    each_split(todo, '\n') { if it.len > 4 && it[0] == '[' { total++; if it[1] == 'x' { completed++; } } };
+    let airy = rows >= 14;
+
+    if busy { task_secs = (::clock() - turn_t0) as i64; }
+    var l: u8[>..] = []; mint(l); l.append("\x1b[1mTASK\x1b[22m  ");
+    var task: u8[>..] = []; task_text(task);
+    if task.len > 0 { ink(l); l.append(task); } else { muted(l); l.append("No task yet"); }
+    var r: u8[>..] = []; muted(r); if task.len > 0 { mmss(r, task_secs); }
+    panel_row(out, l, r, width);
+
+    // steps come from the todo list, or from the agents when there is none
+    let steps = if total > 0 { total } else { n };
+    let made = if total > 0 { completed } else { ok + err };
+    let count_text = str(made, " / ", steps);
+    let bar = max(width - 9 - cols(count_text), 4);
+    let filled = if steps > 0 { bar * made / steps } else { 0 };
+    muted(out); out.append("Steps  "); mint(out); rep(out, "━", filled); rule(out); rep(out, "━", bar - filled);
+    ink(out); out.append("  "); out.append(count_text); out.append("\x1b[0m\n");
+    if airy { out.push('\n'); }
+
+    let first = if airy { 6 } else { 5 };
+    panel_list(n, desk::agent, rows, first);
+    var title: u8[>..] = []; title.append("AGENTS");
+    if run > 0 { title.append(str(" · ", run, " running")); }
+    if err > 0 { title.append(str(" · ", err, " failed")); }
+    if n > panel_count { title.append(str(" · ", n, " total")); }
+    section(out, title);
+    if n == 0 { out.append("\x1b[2mNo subagents yet\x1b[0m\n"); }
+    else {
+        let full = width >= 60;
+        muted(out); out.append(" ID  "); cell(out, "Agent", width - (if full { 36 } else { 16 })); out.append("State      ");
+        if full { out.append("Time  Cost     Tools"); }
+        out.append("\x1b[0m\n");
+        var i = 0;
+        each_split(desk::agents, '\n') {
+            if it.len > 0 {
+                if i >= panel_start && i < panel_start + panel_count { agent_row(out, it, i, width, full); }
+                i++;
+            }
+        };
+    }
+    out.push('\n');
+
+    // what is left after the table, the blank rows around the boxes and their borders
+    let room = rows - (first - 1 + panel_count) - 4;
+    let wide = width >= 80;
+    let cap = min(if wide { room } else { (room - 2) / 2 }, 9);
+    if cap < 2 || (n == 0 && total == 0) { return; }
+    var left: u8[>..] = []; activity(left, n, cap - 1);
+    var right: u8[>..] = []; checklist(right, total, cap - 1);
+    let la = diff::lines_of(left); let lb = diff::lines_of(right);
+    if wide {
+        let lw = (width - 2) * 63 / 100; let rw = width - 2 - lw;
+        box_edge(out, lw, true); out.append("  "); box_edge(out, rw, true); out.push('\n');
+        for k in 0..min(max(la.len, lb.len), cap) {
+            box_row(out, if k < la.len { la[k] } else { "" }, lw); out.append("  ");
+            box_row(out, if k < lb.len { lb[k] } else { "" }, rw); out.push('\n');
+        }
+        box_edge(out, lw, false); out.append("  "); box_edge(out, rw, false); out.push('\n');
+    } else {
+        box_edge(out, width, true); out.push('\n');
+        for k in 0..min(la.len, cap) { box_row(out, la[k], width); out.push('\n'); }
+        box_edge(out, width, false); out.push('\n');
+        box_edge(out, width, true); out.push('\n');
+        for k in 0..min(lb.len, cap) { box_row(out, lb[k], width); out.push('\n'); }
+        box_edge(out, width, false); out.push('\n');
+    }
+    out.push('\n');
+}
+fn draw_board(f: u8[>..]&, board: const u8[:], w: i64, rows: i64) {
+    var row = 0;
+    each_split(board, '\n') {
+        if row < rows { row++; goto(f, row + panel_head, 1); f.append("  "); trunc(f, it, w - 3); f.append("\x1b[0m\x1b[K"); }
+    };
+}
+fn draw_panel(f: u8[>..]&, left: i64, w: i64, rows: i64) {
+    var lines: u8[>..] = [];
+    let width = w - left - 3;
+    edits_panel(lines, width, rows);
+    var row = 0;
+    each_split(lines, '\n') {
+        if row < rows {
+            row++; goto(f, row + panel_head, left + 1); f.append("\x1b[2m│\x1b[0m "); trunc(f, it, width); f.append(RESET);
+            if left == 0 { f.append("\x1b[K"); }
+        }
+    };
+    while row < rows { row++; goto(f, row + panel_head, left + 1); f.append("\x1b[2m│\x1b[0m \x1b[K"); }
+}
+
+// Focus palette from docs/tui-preview.html, with indexed fallbacks for tmux.
+var branch: u8[>..];
+fn surface(f: u8[>..]&) { tc(f, false, 18, 22, 28, 233); }
+fn tint(f: u8[>..]&) { tc(f, false, 22, 51, 49, 23); }
+fn ink(f: u8[>..]&) { tc(f, true, 227, 232, 238, 254); }
+fn muted(f: u8[>..]&) { tc(f, true, 152, 164, 180, 146); }
+// The accent of the current view: mint in Focus, mist in Minimal, lavender in Swarm.
+fn mint(f: u8[>..]&) {
+    if look::workspace == look::MINIMAL { tc(f, true, 207, 211, 222, 252); }
+    else if look::workspace == look::SWARM { tc(f, true, 205, 184, 245, 183); }
+    else { tc(f, true, 98, 222, 209, 80); }
+}
+fn green(f: u8[>..]&) { tc(f, true, 131, 219, 168, 115); }
+fn blue(f: u8[>..]&) { tc(f, true, 149, 188, 255, 111); }
+fn focus_header(f: u8[>..]&, w: i64) {
+    var l: u8[>..] = []; var r: u8[>..] = [];
+    mint(l); l.append("  \x1b[1mjgoose\x1b[22m"); muted(l); l.append("  /  "); ink(l);
+    var path: u8[>..] = []; sanitize(bn_cwd, path);
+    for c in path { if c >= 32 { l.push(c); } }
+    if branch.len > 0 {
+        muted(l); l.append("  ·  "); blue(l); l.append("⎇ ");
+        var br: u8[>..] = []; sanitize(branch, br);
+        for c in br { if c >= 32 { l.push(c); } }
+    }
+    green(r); r.append("● "); muted(r);
+    r.append(if busy { "working" } else if live.input_tokens > 0 { "connected" } else { "ready" });
+    goto(f, 1, 1); tc(f, false, 29, 34, 43, 235);
+    let room = w - cols(r) - 2;
+    var left: u8[>..] = []; trunc(left, l, room - 1);
+    f.append(left); spaces(f, room - cols(left)); f.append(r); f.append("  "); f.append(RESET);
+}
+fn focus_footer(f: u8[>..]&, w: i64, pct: i64) {
+    var l: u8[>..] = []; var r: u8[>..] = [];
+    surface(l); l.append("  "); tint(l); mint(l);
+    l.append(if mode == 1 { " accept edits " } else if mode == 2 { " plan " } else { " normal " });
+    surface(l); muted(l); l.append("  "); trunc(l, short_model(), max(8, w / 3));
+    var cost: u8[>..] = []; format_flt(cost, live.cost_usd, 3);
+    if w - cols(l) >= 42 {
+        l.append("   context "); let n = clamp((pct + 5) / 10, 0, 10);
+        mint(l); rep(l, "━", n); tc(l, true, 44, 51, 61, 238); rep(l, "━", 10 - n); muted(l); l.append(str(" ", pct, "%"));
+    }
+    l.append(str("   $", cost));
+    if note.len > 0 { tc(r, true, 239, 194, 124, 222); trunc(r, note, w - 4); }
+    else { muted(r); r.append(if busy { "esc interrupt" } else if file_popup() { "tab insert file" } else if look::workspace == look::SWARM && panel_count > 0 { "↑↓ select agent" } else { "/ commands" }); }
+    if note.len == 0 && cols(l) + cols(r) + 6 > w { r.clear(); }
+    let room = w - cols(r) - 2;
+    var left: u8[>..] = []; trunc(left, l, room);
+    f.append(left); spaces(f, room - cols(left)); f.append(r); f.append("  "); f.append(RESET);
+}
+fn focus_edge(f: u8[>..]&, w: i64, top: bool) {
+    surface(f); f.append("  "); mint(f); f.append(if top { "╭" } else { "╰" });
+    rep(f, "─", w - 6); f.append(if top { "╮" } else { "╯" }); f.append("  "); f.append(RESET);
 }
 
 fn draw() {
@@ -1073,7 +1575,9 @@ fn draw() {
     if full_clear { f.append("\x1b[2J"); full_clear = false; }
 
     // composer rows (inner width cw)
-    let cw = w - 6;
+    let focus = look::workspace == look::QUIET;
+    let framed = focus || look::workspace == look::SWARM;   // Minimal keeps a bare prompt line
+    let cw = if framed { w - 12 } else { w - 6 };
     var rs: i64[>..] = []; var re: i64[>..] = [];
     var col = 0; var start = 0; var crow = 0; var ccol = 0;
     for i in 0..inp.len {
@@ -1091,7 +1595,10 @@ fn draw() {
     let top = clamp(crow - shown + 1, 0, nrows - shown);
     // Open tasks of the running turn, between the box and the footer. Finished ones leave the list.
     var tl: u8[>..] = []; var ntodo = 0; var open = 0;
-    if busy && !pk_on {
+    let panel = look::workspace >= look::MINIMAL && desk::panel_visible() && h >= 18;
+    if !panel { panel_count = 0; }
+    let mission = panel && look::workspace == look::SWARM;
+    if busy && !pk_on && !mission {
         let room = min(6, h / 5);
         each_split(todo, '\n') { if it.len > 4 && it[0..3] != "[x]" { open++; } };
         let show = if open > room { room - 1 } else { open };
@@ -1107,16 +1614,28 @@ fn draw() {
     let box_top = box_bot - (if pk_on { pk_height(h) } else { shown }) - 1;
     // subagent dashboard rows sit above the box, under the status line
     var dl: u8[>..] = [];
-    let ndash = if lanes.len > 0 { min(tlane::dash(lanes, w, ::clock(), dl), max(h - 12, 0)) } else { 0 };
+    let ndash = if !mission && lanes.len > 0 { min(tlane::dash(lanes, w, ::clock(), dl), max(h - 12, 0)) } else { 0 };
     let dash_top = box_top - ndash;
-    // The square loader takes three rows, or one in a small window. The /themes preview keeps three, so the rows stay put.
-    let preview = pk_on && (pk_preview == 1 || pk_preview == 2);
-    let nstatus = if preview || (busy && !pk_on && theme::shape == 0) { tlane::status_h(h, dash_top) } else { 1 };
+    let preview = pk_on && pk_preview;
+    let nstatus = if busy && !pk_on && theme::shape == 0 { tlane::status_h(h, dash_top) } else { 1 };
     let status_row = dash_top - nstatus;
-    let t_rows = max(status_row - 1, 1);   // transcript rows 1..status_row-1
+    let available = max(status_row - 1, 1);
+    panel_left = if panel && !mission && w >= 96 { w - clamp(w / 3, 34, 54) } else { 0 };
+    panel_top = if panel && !mission && panel_left == 0 { min(clamp(desk::edits.len, 1, 6) + 2, available / 2) } else { 0 };
+    panel_head = if look::workspace != 0 { 1 } else { 0 };
+    // The Swarm dashboard spans the window and is as tall as its content; the chat keeps at least a third below it.
+    var board: u8[>..] = [];
+    if mission {
+        let budget = max(available - panel_head - max(available / 3, 3), 0);
+        swarm_panel(board, w - 4, budget);
+        let board_rows = count(board) { c => c == '\n' };
+        panel_top = min(board_rows, budget);
+    }
+    if panel_head > 0 { focus_header(f, w); panel_top += panel_head; }
+    let t_rows = max(available - panel_top, 0);
 
     // transcript
-    layout(w);
+    layout(if panel_left > 0 { panel_left } else { w });
     let total = vo.len;
     // A scrolled view stays on the same lines while new output arrives below it.
     if scroll > 0 && total > last_total && last_total > 0 { scroll += total - last_total; }
@@ -1125,18 +1644,25 @@ fn draw() {
     let first = max(total - t_rows - scroll, 0);
     d_first = first; d_rows = t_rows;
     for r in 0..t_rows {
-        goto(f, 1 + r, 1);
+        goto(f, 1 + r + panel_top, 1);
+        if focus && (first + r >= total || (sel_on && in_sel(first + r))) { surface(f); spaces(f, w); f.append(RESET); goto(f, 1 + r + panel_top, 1); }
         let li = first + r;
         if li < total {
             if sel_on && in_sel(li) { sel_row(li, f); }
             else { let e = if li + 1 < total { vo[li + 1] } else { vl.len }; f.append(vl[vo[li]..e]); }
         }
-        f.append("\x1b[K");
+        if !focus { f.append("\x1b[K"); }
     }
+
+    if mission { draw_board(f, board, w, panel_top - panel_head); }
+    else if panel { draw_panel(f, panel_left, w, (if panel_left == 0 { panel_top } else { available }) - panel_head); }
 
     // status / spinner line
     goto(f, status_row, 1);
-    if busy && pk_on {
+    let empty_status = focus && !busy && !pk_on && scroll == 0 && tlane::done.len == 0;
+    if empty_status {
+        surface(f); spaces(f, w); f.append(RESET);
+    } else if busy && pk_on {
         theme::paint(theme::ASKS, f); f.append("  ? Waiting for your answer\x1b[0m");
     } else if busy || preview {
         draw_step(f, status_row, nstatus, w);
@@ -1147,7 +1673,7 @@ fn draw() {
         if tlane::event_ok { theme::paint(theme::DONE, f); f.append("✓ "); } else { f.append("\x1b[2m■ "); }
         f.append(tlane::done); f.append(RESET);
     }
-    f.append("\x1b[K");
+    if !empty_status { f.append("\x1b[K"); }
 
     // dashboard rows
     var di = 0;
@@ -1193,20 +1719,30 @@ fn draw() {
 
     // box
     let bc = if mode == 2 { "\x1b[36m" } else if mode == 1 { "\x1b[35m" } else { "\x1b[38;5;244m" };
-    let ls = look::cur;
+    let ls = look::style();
     let boxed = ls == look::CLASSIC || ls == look::CARDS;
     goto(f, box_top, 1);
-    if boxed { f.append(bc); f.append("╭"); rep(f, "─", w - 2); f.append("╮\x1b[0m"); }
+    if framed { focus_edge(f, w, true); }
+    else if boxed { f.append(bc); f.append("╭"); rep(f, "─", w - 2); f.append("╮\x1b[0m"); }
     else if ls == look::AIRY { f.append(bc); rep(f, "─", w); f.append(RESET); }
     f.append("\x1b[K");
     for r in 0..shown {
         let ri = top + r;
         goto(f, box_top + 1 + r, 1);
+        if framed {
+            surface(f); f.append("  "); mint(f); f.append("│"); tc(f, false, 22, 27, 34, 234);
+            f.append(if ri == 0 { " ❯ " } else { "   " });
+            var content: u8[>..] = [];
+            if inp.len == 0 { muted(f); trunc(content, "Ask a question or type / for commands", cw); }
+            else { ink(f); content.append(inp[rs[ri]..re[ri]]); }
+            f.append(content); spaces(f, cw - cols(content)); muted(f); f.append(if ri == nrows - 1 { " ↵ " } else { "   " });
+            surface(f); mint(f); f.append("│  "); f.append(RESET); continue;
+        }
         if boxed { f.append(bc); f.append("│\x1b[0m "); } else { f.append("  "); }
         if ri == 0 {
             if ls == look::CLASSIC || ls == look::CARDS { f.append("\x1b[1m❯\x1b[0m "); }
             else if ls == look::FOCUS { f.append("\x1b[2m❯\x1b[0m "); }
-            else { accent(f); f.append(if ls == look::COMPACT { "›" } else { "❯" }); f.append("\x1b[0m "); }
+            else { accent(f); f.append(if ls == look::COMPACT && look::workspace == 0 { "›" } else { "❯" }); f.append("\x1b[0m "); }
         } else { f.append("  "); }
         if inp.len == 0 {
             var ph: u8[>..] = []; trunc(ph, PLACEHOLDER, cw);
@@ -1218,39 +1754,48 @@ fn draw() {
         if boxed { f.append(" "); f.append(bc); f.append("│\x1b[0m"); } else { f.append("\x1b[K"); }
     }
     goto(f, box_bot, 1);
-    if boxed { f.append(bc); f.append("╰"); rep(f, "─", w - 2); f.append("╯\x1b[0m"); }
+    if framed { focus_edge(f, w, false); }
+    else if boxed { f.append(bc); f.append("╰"); rep(f, "─", w - 2); f.append("╯\x1b[0m"); }
     else if ls == look::AIRY { f.append(bc); rep(f, "─", w); f.append(RESET); }
     f.append("\x1b[K");
 
     // footer
     goto(f, h, 1);
-    var ft: u8[>..] = [];
-    ft.append("  ");
-    mode_badge(ft);
-    if model_label.len > 0 {   // the model in use, without the provider and vendor prefixes
-        ft.append("\x1b[2m · \x1b[0m"); theme::paint(theme::FILE, ft); trunc(ft, short_model(), max(w / 2 - 12, 12)); ft.append(RESET);
-    }
-    else { ft.append("\x1b[2m (shift+tab to cycle)\x1b[0m"); }
-    let win = if ctx_win > 0 { ctx_win } else { 200000 };
-    let pct = if live.last_input_tokens > 0 && ctx_win > 0 { live.last_input_tokens * 100 / ctx_win } else { ctx_tokens * 100 / win };
-    let pc = if pct >= 80 { "\x1b[31m" } else if pct >= 50 { "\x1b[33m" } else { "\x1b[2m" };
-    var right: u8[>..] = [];
-    if note.len > 0 { right.append("\x1b[33m"); right.append(note); right.append("\x1b[0m"); }
+    let pct = ctx_pct();
+    if look::workspace != 0 { focus_footer(f, w, pct); }
     else {
-        right.append(pc); right.append(str("◔ ", pct, "% ctx")); right.append("\x1b[0;2m · ");
-        if live.cost_usd > 0.0 { var c: u8[>..] = []; format_flt(c, live.cost_usd, 3); right.append(str("$", c, " · ")); }
-        let hint = if busy { "esc interrupt" } else if file_popup() { "tab insert file" } else { "? / for commands · ctrl+r history" };
-        // narrow terminals drop the key hint first, keeping context use and cost; focus shows only the essentials
-        if look::cur == look::FOCUS && !busy { right.append("/ commands"); }
-        else if w - vcols(ft) - vcols(right) - cols(hint) - 2 > 0 { right.append(hint); } else { right.append("/ commands"); }
-        right.append(RESET);
+        var ft: u8[>..] = [];
+        ft.append("  ");
+        mode_badge(ft);
+        if look::workspace != 0 { accent(ft); ft.append(str(" · ", look::VIEWS[look::workspace], RESET)); }
+        if model_label.len > 0 {   // the model in use, without the provider and vendor prefixes
+            ft.append("\x1b[2m · \x1b[0m"); theme::paint(theme::FILE, ft); trunc(ft, short_model(), max(w / 2 - 12, 12)); ft.append(RESET);
+        }
+        else { ft.append("\x1b[2m (shift+tab to cycle)\x1b[0m"); }
+        let pc = if pct >= 80 { "\x1b[31m" } else if pct >= 50 { "\x1b[33m" } else { "\x1b[2m" };
+        var right: u8[>..] = [];
+        if note.len > 0 { right.append("\x1b[33m"); right.append(note); right.append("\x1b[0m"); }
+        else {
+            right.append(pc); right.append(str("◔ ", pct, "% ctx")); right.append("\x1b[0;2m · ");
+            if live.cost_usd > 0.0 { var c: u8[>..] = []; format_flt(c, live.cost_usd, 3); right.append(str("$", c, " · ")); }
+            let hint = if busy { "esc interrupt" }
+                       else if file_popup() { "tab insert file" }
+                       else if panel { "ctrl+n/p select · ctrl+b hide" }
+                       else if look::workspace == look::MINIMAL && h >= 18 { "ctrl+b edits" }
+                       else if look::workspace == look::SWARM && h >= 18 { "ctrl+b agents" }
+                       else if look::workspace != 0 { "ctrl+o tool previews" }
+                       else { "? / for commands · ctrl+r history" };
+            // narrow terminals drop the key hint first, keeping context use and cost; focus shows only the essentials
+            if look::style() == look::FOCUS && !busy { right.append("/ commands"); }
+            else if w - vcols(ft) - vcols(right) - cols(hint) - 2 > 0 { right.append(hint); } else { right.append("/ commands"); }
+            right.append(RESET);
+        }
+        let gap = w - vcols(ft) - vcols(right) - 2;
+        trunc(f, ft, w - 1); f.append(RESET);
+        if gap > 0 { spaces(f, gap); f.append(right); }
+        f.append("\x1b[K");
     }
-    let gap = w - vcols(ft) - vcols(right) - 2;
-    f.append(ft);
-    if gap > 0 { spaces(f, gap); f.append(right); }
-    f.append("\x1b[K");
-
-    goto(f, box_top + 1 + crow - top, 5 + ccol);
+    goto(f, box_top + 1 + crow - top, (if framed { 7 } else { 5 }) + ccol);
     // Show the cursor only when the user can type: hidden while a turn streams or a picker is open,
     // so per-frame redraws do not make it flicker.
     if !busy && !pk_on { f.append("\x1b[?25h"); }
@@ -1278,6 +1823,7 @@ fn enter() {
     var ct: u8[>..] = [];
     truecolor = ::env("COLORTERM", ct) && (ct == "truecolor" || ct == "24bit");
     theme::truecolor = truecolor;
+    if session_t0 == 0.0 { session_t0 = ::clock(); }
     active = true; full_clear = true; last_total = 0;
 }
 fn leave() {

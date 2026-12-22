@@ -8,6 +8,8 @@ import src.sys;
 import src.ui;
 import src.config;
 import src.mcp_rpc;
+import src.pqcrypto;
+import src.tui_view;
 
 let MAX_TASKS:    i64         = 64;
 let DEF_PARALLEL: i64         = 12;
@@ -15,6 +17,9 @@ let MAX_PARALLEL: i64         = 24;
 let CMD_CAP:      i64         = 65536;
 let TIMEOUT_S:    f64         = 600.0;
 let OUT_CAP:      i64         = 200000;
+let LOG_CAP:      i64         = 1048576;   // bytes of a child's log that are looked at
+let MAX_EVENTS:   i64         = 8;         // recent tool calls kept per child
+let EVENT_CAP:    i64         = 160;       // bytes of one tool call
 let INSTRUCTION:  const u8[:] = "\n\nYou are a subagent running non-interactively. Work autonomously to complete the task without asking questions. End with a concise report of what you did and found.";
 
 // Comma-separated tools the user allowed for this session (kept in sync by agent::allow); children inherit them.
@@ -27,6 +32,7 @@ var untrusted = false;
 var exe_override: u8[>..] = [];
 
 struct Child { h: i32, started: bool, done: bool, timed_out: bool, is_err: bool, code: i32, t0: f64, t1: f64, cost: f64,
+               ntools: i64, log: u8[..1200], acts: u8[..1600],   // tool calls so far, stderr log (empty: none), recent calls
                desc: u8[..256], cmd: u8[..65536], out: u8[..200000] }
 
 // Appends ",{tool}" for the "subagent" tool (Anthropic tool shape).
@@ -42,6 +48,55 @@ fn put(dst: u8[..200000]&, s: const u8[:]) {
     dst.append(if s.len > room { s[..room] } else { s[..] });
 }
 
+// A child's stderr goes to a private log of its own, never into the pipe with its JSON result. Only the
+// "> tool summary" lines are read from it, for the dashboard; nothing in it reaches the model.
+var log_seq: i64 = 0;
+fn open_log(home: const u8[:], out: u8[>..]&) -> bool {
+    guard tv::active && home.len > 0 else { return false; }
+    log_seq++;
+    let path = str(home, "/lane-", sys::getpid(), "-", log_seq, ".log");
+    ::delete_file(path);   // left behind by a crashed run with the same process id
+    guard pq::native_write_private(path, "") == 0 else { return false; }
+    out.append(path);
+    return true;
+}
+fn drop_log(k: Child&) {
+    guard k.log.len > 0;
+    ::delete_file(k.log); k.log.clear();
+}
+// Adds "HH:MM:SS tool summary" to the child's recent calls (0x1f between them) and drops the oldest ones.
+fn add_event(k: Child&, s: const u8[:]) {
+    var all: u8[>..] = [];
+    all.append(k.acts);
+    if all.len > 0 { all.push(0x1f); }
+    var d: u8[>..] = []; sys::local_date(d);
+    if d.len >= 16 {   // no seconds in it, but they are the same in every time zone
+        let sec = (::time() as i64) % 60;
+        all.append(d[11..16]); all.append(str(if sec < 10 { ":0" } else { ":" }, sec, " "));
+    }
+    var n: i64 = min(s.len, EVENT_CAP);
+    while n > 0 && n < s.len && (s[n] & 0xC0) == 0x80 { n--; }
+    for c in s[..n] { all.push(if c < 32 || c == 127 { ' ' } else { c }); }
+    var events: i64 = 1;
+    for c in all { if c == 0x1f { events++; } }
+    var from: i64 = 0;
+    while events > MAX_EVENTS { while all[from] != 0x1f { from++; } from++; events--; }
+    k.acts.clear(); k.acts.append(all[from..]);
+}
+// Picks up the tool calls the child logged since the last look. An unfinished last line waits for the next one.
+fn watch(k: Child&) {
+    guard k.log.len > 0;
+    var text: u8[>..] = [];
+    guard sys::read_prefix(k.log, LOG_CAP, text) > 0;
+    var end: i64 = text.len;
+    while end > 0 && text[end - 1] != '\n' { end--; }
+    var seen: i64 = 0;
+    each_split(text[..end], '\n') {
+        if starts_with(it, "> ") { seen++; if seen > k.ntools { add_event(k, it[2..]); } }
+    };
+    k.ntools = max(k.ntools, seen);
+}
+
 fn kill_all(kids: Child[>..<]&) {
     // SIGTERM first so each child jgoose kills its own bash/MCP process groups, then SIGKILL.
     for &k in kids { if k.started && !k.done { sys::proc_term(k.h); } }
@@ -53,6 +108,7 @@ fn kill_all(kids: Child[>..<]&) {
             while n < 10 && sys::proc_read(k.h, 50, junk) == 1 { n++; junk.clear(); }
             sys::proc_kill(k.h); sys::proc_close(k.h); k.done = true;
         }
+        drop_log(k);
     }
 }
 
@@ -89,7 +145,7 @@ fn exec(cfg: const jc::Config&, input: const u8[:], out: u8[>..]&) -> bool {
         let p, hp = json::as_string(json::member(t, "prompt"));
         if !hp || p.len == 0 { bad.append("every task needs a 'prompt'"); }
         else {
-            var k = Child { h: -1, started: false, done: false, timed_out: false, is_err: false, code: -1, t0: 0.0, t1: 0.0, cost: 0.0, desc: [], cmd: [], out: [] };
+            var k = Child { h: -1, started: false, done: false, timed_out: false, is_err: false, code: -1, t0: 0.0, t1: 0.0, cost: 0.0, ntools: 0, log: [], acts: [], desc: [], cmd: [], out: [] };
             let dd = if hd && d.len > 0 { d } else { p };
             lane_desc(k.desc, dd);
             var cmd: u8[>..] = [];
@@ -98,7 +154,15 @@ fn exec(cfg: const jc::Config&, input: const u8[:], out: u8[>..]&) -> bool {
             cmd.append(" --json"); cmd.append(perm); cmd.append(" --model "); mcprpc::shell_quote(cmd, model);
             cmd.append(" </dev/null");
             if cmd.len > CMD_CAP { bad.append("task prompt too long (max ~60 KB)"); }
-            else { k.cmd.append(cmd); kids.push(k); }
+            else {
+                var log: u8[>..] = [];
+                if open_log(cfg.home, log) {   // without a log, stderr stays on /dev/null
+                    var redirect: u8[>..] = []; redirect.append(" 2>>"); mcprpc::shell_quote(redirect, log);
+                    if cmd.len + redirect.len <= CMD_CAP { cmd.append(redirect); k.log.append(log); }
+                    else { ::delete_file(log); }
+                }
+                k.cmd.append(cmd); kids.push(k);
+            }
         }
     };
     if bad.len > 0 { kill_all(kids); out.append(bad); return false; }
@@ -124,7 +188,7 @@ fn exec(cfg: const jc::Config&, input: const u8[:], out: u8[>..]&) -> bool {
                 k.started = true; k.t0 = ::time();
                 k.h = sys::proc_open(k.cmd, cfg.cwd, 0);
                 if k.h < 0 && running > 0 { k.started = false; running = par; }   // process table full: retry when one exits
-                else if k.h < 0 { k.done = true; k.is_err = true; k.t1 = k.t0; put(k.out, "failed to spawn child process"); finished++; }
+                else if k.h < 0 { drop_log(k); k.done = true; k.is_err = true; k.t1 = k.t0; put(k.out, "failed to spawn child process"); finished++; }
                 else { running++; }
             }
         }
@@ -144,6 +208,7 @@ fn exec(cfg: const jc::Config&, input: const u8[:], out: u8[>..]&) -> bool {
                     var c = 0.0;
                     k.is_err = !outcome(k.out, res, c) || k.timed_out;
                     k.cost = c;
+                    watch(k); drop_log(k);
                     finished++;
                     ui::info(str("⤷ subagent ", finished, "/", total, " ", if k.is_err { "failed" } else { "done" }, ": ", k.desc));
                     last_pub = -1.0;
@@ -151,7 +216,11 @@ fn exec(cfg: const jc::Config&, input: const u8[:], out: u8[>..]&) -> bool {
             }
         }
         let now = ::time();
-        if last_pub < 0.0 || now - last_pub >= 0.5 { last_pub = now; publish(kids); }
+        if last_pub < 0.0 || now - last_pub >= 0.5 {
+            last_pub = now;
+            for &k in kids { if k.started && !k.done { watch(k); } }
+            publish(kids);
+        }
     }
     ui::lanes_set("");
 
@@ -216,7 +285,7 @@ fn outcome(raw: const u8[:], res: u8[>..]&, cost: f64&) -> bool {
     return hr && !(hie && ie);
 }
 
-// Publishes "state\tdesc\tseconds\tcost_usd\n" per task to the TUI dashboard.
+// Publishes "state\tdesc\tseconds\tcost_usd\ttools\tevents\n" per task to the TUI dashboard (events: see add_event).
 fn publish(kids: const Child[:]) {
     var t: u8[>..] = [];
     let now = ::time();
@@ -224,7 +293,8 @@ fn publish(kids: const Child[:]) {
         t.append(if !k.started { "wait" } else if !k.done { "run" } else if k.is_err { "err" } else { "ok" });
         t.push('\t'); t.append(k.desc); t.push('\t');
         let secs = if !k.started { 0.0 } else if k.done { k.t1 - k.t0 } else { now - k.t0 };
-        t.append(str(secs as i64)); t.push('\t'); format(t, k.cost); t.push('\n');
+        t.append(str(secs as i64)); t.push('\t'); format(t, k.cost);
+        t.push('\t'); t.append(str(k.ntools)); t.push('\t'); t.append(k.acts); t.push('\n');
     }
     ui::lanes_set(t);
 }

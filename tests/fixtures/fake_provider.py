@@ -91,6 +91,44 @@ class H(BaseHTTPRequestHandler):
         ev("message_delta", {"type": "message_delta", "delta": {"stop_reason": stop}, "usage": {"output_tokens": 9}})
         ev("message_stop", {"type": "message_stop"})
 
+    def oauth_token(self, body):
+        # Rejects a mismatched verifier or missing fields with 400; otherwise issues fresh tokens.
+        def bad(msg):
+            data = json.dumps({"error": "invalid_request", "error_description": msg}).encode()
+            self.send_response(400)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        grant = body.get("grant_type")
+        if body.get("client_id") != "9d1c250a-e61b-44d9-88ed-5944d1962f5e":
+            bad("client_id"); return
+        if grant == "authorization_code":
+            if body.get("code") != "test-auth-code" or len(body.get("code_verifier") or "") != 64:
+                bad("code or verifier"); return
+            if body.get("redirect_uri") != "https://platform.claude.com/oauth/code/callback":
+                bad("redirect_uri"); return
+            if not body.get("state"):
+                bad("state"); return
+            out = {"access_token": "oauth-access-1", "refresh_token": "oauth-refresh-1",
+                   "expires_in": 3600, "token_type": "Bearer",
+                   "scope": "org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload"}
+        elif grant == "refresh_token":
+            rt = body.get("refresh_token")
+            if rt not in ("oauth-refresh-1", "oauth-refresh-2"):
+                bad("refresh_token"); return
+            out = {"access_token": "oauth-access-2", "refresh_token": "oauth-refresh-2",
+                   "expires_in": 3600, "token_type": "Bearer",
+                   "scope": "user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload"}
+        else:
+            bad("grant_type"); return
+        data = json.dumps(out).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def do_GET(self):
         if self.path.startswith(("/page", "/redir?")):
             with open(LOG, "a") as f:
@@ -124,10 +162,26 @@ class H(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
         with open(LOG, "a") as f:
             f.write(json.dumps({"path": self.path, "auth": self.headers.get("Authorization"),
-                                "x-api-key": self.headers.get("x-api-key"), "body": body,
+                                "x-api-key": self.headers.get("x-api-key"),
+                                "user-agent": self.headers.get("User-Agent"),
+                                "anthropic-beta": self.headers.get("anthropic-beta"),
+                                "body": body,
                                 "tls_group": self.connection.group() if hasattr(self.connection, "group") else None}) + "\n")
+        if self.path.endswith("/v1/messages") and os.environ.get("FAKE_ANTHROPIC_401") and self.headers.get("Authorization") == "Bearer oauth-access-1":
+            # A dead access token: forces the provider to refresh once and retry.
+            data = b'{"type":"error","error":{"type":"authentication_error","message":"token expired"}}'
+            self.send_response(401)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if self.path.endswith("/v1/messages"):
             self.anthropic(body)
+            return
+        if self.path.endswith("/v1/oauth/token"):
+            # Claude OAuth token endpoint: authorization_code grant and refresh_token grant.
+            self.oauth_token(body)
             return
         msgs = body.get("messages", [])
         text = last_user_text(msgs)

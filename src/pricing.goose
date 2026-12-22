@@ -26,7 +26,7 @@ fn cost(cfg: const jc::Config&, input_tokens: i64, output_tokens: i64) -> f64 {
 fn openrouter_id(cfg: const jc::Config&, out: u8[>..]&) {
     let m = cfg.model[..];
     if find(m, "/") >= 0 { out.append(m); return; }
-    if cfg.provider == "anthropic" {
+    if cfg.provider == "anthropic" || cfg.provider == "claude" {
         out.append("anthropic/");
         var m = m;   // OpenRouter lists undated ids: drop a trailing "-YYYYMMDD"
         if m.len > 9 && m[m.len - 9] == '-' { var d = true; for c in m[m.len - 8..] { if !is_digit(c) { d = false; } } if d { m = m[..m.len - 9]; } }

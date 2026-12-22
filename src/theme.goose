@@ -1,4 +1,4 @@
-// Colours and moving shape of the status line, chosen with /themes. Saved in config.json as "theme" and "spinner".
+// Colours and moving shape of the status line, selected by /ui presets or legacy config.
 namespace theme;
 import std;
 
@@ -66,7 +66,7 @@ fn spin(t: f64, out: u8[>..]&) {
                else { BRAILLE[ms / 100 % BRAILLE.len] });
 }
 
-// Applies "/themes" words: a colour, a shape, both, or "default". Changes nothing and returns false on an unknown word.
+// Applies legacy theme words: a colour, a shape, both, or "default". Changes nothing and returns false on an unknown word.
 fn choose(words: const u8[:]) -> bool {
     var c = color; var s = shape; var ok = true;
     each_split(words, ' ') {
@@ -78,17 +78,4 @@ fn choose(words: const u8[:]) -> bool {
     };
     if ok { color = c; shape = s; }
     return ok;
-}
-
-// Picker rows, "name\tabout\n" each.
-fn color_rows(out: u8[>..]&) { for i in 0..COLORS.len { if i > 0 { out.push('\n'); } out.append(str(COLORS[i], "\t", COLORS_ABOUT[i])); } }
-fn shape_rows(out: u8[>..]&) { for i in 0..SHAPES.len { if i > 0 { out.push('\n'); } out.append(str(SHAPES[i], "\t", SHAPES_ABOUT[i])); } }
-
-// Plain list with the current choice marked.
-fn show(out: u8[>..]&) {
-    out.append("colors:");
-    for i in 0..COLORS.len { out.append(str("\n  ", if i == color { "* " } else { "  " }, COLORS[i], " - ", COLORS_ABOUT[i])); }
-    out.append("\nmoving shapes:");
-    for i in 0..SHAPES.len { out.append(str("\n  ", if i == shape { "* " } else { "  " }, SHAPES[i], " - ", SHAPES_ABOUT[i])); }
-    out.append("\nswitch with /themes <color> <shape>, for example /themes lavender breathing");
 }

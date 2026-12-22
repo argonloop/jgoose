@@ -77,6 +77,10 @@ export OPENROUTER_API_KEY=sk-or-...     # or ANTHROPIC_API_KEY / OPENAI_API_KEY
 jgoose
 ```
 
+For Claude subscription OAuth, install [Claude Code](https://code.claude.com/docs/en/setup),
+start `jgoose`, and run `/login claude`. Already signed in? Use `/model sonnet@claude`.
+The CLI handles OAuth and inference; `/auth` checks status. [Details](docs/oauth.md#claude).
+
 ## Usage
 
 ```sh
@@ -95,7 +99,7 @@ git diff | jgoose -p - --model anthropic/claude-sonnet-5.5@openrouter
 
 | Flag | |
 |---|---|
-| `--provider P` | `openrouter`, `anthropic` or `openai` |
+| `--provider P` | `openrouter`, `anthropic`, `claude` (OAuth via CLI) or `openai` |
 | `--model M` | model id, or `id@provider` |
 | `-p PROMPT` | headless: print only the final answer (`-` reads stdin) |
 | `--json` | headless, JSON output |
@@ -123,9 +127,15 @@ jgoose ssh --forward-keys devbox                    # also sends your API key en
 
 **Models.** `/model` opens a searchable picker over every OpenRouter model (context size and price per model) plus direct Anthropic and OpenAI models. Your choice is saved. Failed requests retry with backoff, and `/fallback` names a second model to switch to when the first keeps failing.
 
-**Themes.** `/themes` changes the colors (`gold`, `lavender`, `sky`, `mint`, `peach`, `mist`) and the moving shape (`square`, `breathing`, `arc`, `moon`, `filling`, `pulse`, `ring`) of the status line, with a live preview. `/themes lavender breathing` sets both by name. The choice is saved in `config.json` as `theme` and `spinner`.
+**Workspace.** Type `/ui` to preview all three workspaces with ↑/↓. Enter saves the selection, Esc cancels, and `1`–`3` switch directly. Each preset pairs a layout, palette and activity indicator. In plain mode `/ui` lists the choices.
 
-**Layouts.** `/ui` changes how the chat is laid out, with a live preview: `classic` (the default), `airy` (more space, your messages get a bar, answers are plain text), `compact` (one line per tool call, the most history on screen), `cards` (each tool call framed, every speaker named) and `focus` (almost no frames, a narrow column). `/ui airy` sets it by name. The choice is saved in `config.json` as `ui`.
+| Shortcut | Workspace | Best for |
+|---|---|---|
+| `1` · `/ui focus` | Focus · mint | Quiet reading, a bounded text column, clickable tool previews and a context meter. Default for new users. |
+| `2` · `/ui minimal` | Minimal · mist | Compact chat and one-line tool calls. `Ctrl+B` opens recent edits, diffs and tests. |
+| `3` · `/ui swarm` | Swarm · lavender | Parallel agents, progress, costs and a checklist alongside chat. |
+
+`Ctrl+O` toggles successful tool previews; failures stay visible. In Minimal and Swarm, click a row or press `Ctrl+N` / `Ctrl+P` to select an edit or agent. `Ctrl+B` toggles the panel. Below 96 columns the panel stacks above chat; below 18 rows it hides. Edits show the last 32 successful writes and edits, not a Git working tree diff. The selection is saved as `tui` in `config.json`. Older chat layouts still load until you choose a preset.
 
 **Tools.** `bash`, `read`, `write`, `edit`, `multiedit`, `grep`, `glob`, `ls`, `todo`, `webfetch`, `websearch`, `subagent` (up to 6 parallel child agents) and any tools from your MCP servers.
 
@@ -161,8 +171,8 @@ Type `/help` for the full list, or `/help <command>` for details.
 | | |
 |---|---|
 | Session | `/clear` `/resume` `/sessions` `/rewind` `/save` `/rename` `/export` `/copy` `/compact` `/info` `/cost` `/usage` |
-| Model | `/model` `/fallback` `/effort` `/fast` `/auth` `/config` |
-| Look | `/themes`, `/ui` |
+| Model | `/model` `/fallback` `/effort` `/fast` `/auth` `/login` `/logout` `/config` |
+| Workspace | `/ui` |
 | Work | `/plan` `/plan-mode` `/review` `/commit` `/commit-push` `/fix` `/improve` `/refactor` `/orchestrate` `/btw` `/todos` `/git` |
 | Safety | `/undo` `/permissions` `/guard` `/rules` `/hooks` `/hooks trust` |
 | Unattended | `/until` `/receipt` `/jobs` |

@@ -4,6 +4,7 @@ import std;
 import os;
 import src.sys;
 import src.tui_view;
+import src.tui_workspace;
 import src.tui_lanes;
 import src.tools;
 
@@ -173,7 +174,12 @@ fn tool_end(name: const u8[:], output: const u8[:], is_error: bool) {
         if lines == 0 && (name == "write" || name == "edit" || name == "multiedit") { rel(it, r); } else { r.append(it); }
         prev.append("  "); oneline(prev, r, 120); prev.push('\n'); lines++; } total++; };
     if tv::active {
-        tv::finish_tool(!is_error);
+        let failed = tlane::tool_failed(name, output, is_error);
+        var label:   u8[>..] = []; tv::sanitize(tlane::what, label);
+        var preview: u8[>..] = []; tv::sanitize(prev, preview);
+        let plus, minus = desk::delta(output);   // counted on the full output: the preview is cut
+        desk::record(name, label, preview, !failed, name == "bash" && tlane::testing, plus, minus);
+        tv::finish_tool(!failed);
         tlane::tool_end(name, output, is_error, ::clock());
         if name == "todo" { tv::todo.clear(); tools::todo_lines(tv::todo); }
         if name == "subagent" && find(output, "## Subagent ") >= 0 {
@@ -193,6 +199,11 @@ fn tool_end(name: const u8[:], output: const u8[:], is_error: bool) {
     esc(RESET); ::flush_stdout();
 }
 
+// Transient UI feedback should not become part of the conversation.
+fn hint(s: const u8[:]) {
+    if tv::active { tv::note.clear(); tv::note.append(s); tv::draw(); }
+    else { info(s); }
+}
 fn info(s: const u8[:]) {
     if tv::active { tv::add(tv::K_INFO, s); tv::draw(); return; }
     if headless { w(s); w("\n"); return; }
@@ -215,10 +226,18 @@ fn confirm(q: const u8[:]) -> bool {
 }
 // Read one user prompt. Returns false at EOF.
 fn prompt(out: u8[>..]&) -> bool { ::write_stdout("\n"); esc(GREEN); esc(BOLD); ::write_stdout("> "); esc(RESET); ::flush_stdout(); return ::read_line(out); }
+// Ask for one line of text (OAuth code paste). TUI: modal prompt; plain: the line on stdin.
+// Returns false on Esc/Ctrl+C/EOF or when headless.
+fn ask_line(q: const u8[:], out: u8[>..]&) -> bool {
+    if tv::active { return tv::ask_line(q, out); }
+    if headless { return false; }
+    esc(BOLD); ::write_stdout(q); esc(RESET); ::flush_stdout();
+    return ::read_line(out);
+}
 
 // Subagent lanes for the live dashboard (see tv::lanes for the format); empty clears it.
 // OWNER: tui-swarm lane. Plain/headless mode ignores it.
-fn lanes_set(text: const u8[:]) { if tv::active { tv::lanes.clear(); tv::lanes.append(text); tv::draw_soon(); } }
+fn lanes_set(text: const u8[:]) { if tv::active { desk::publish(text); tv::lanes.clear(); tv::lanes.append(text); tv::draw_soon(); } }
 
 // Keeps the chat window moving during a long wait.
 fn tick() { if tv::active { tv::draw_soon(); } }

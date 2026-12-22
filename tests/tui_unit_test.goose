@@ -11,6 +11,7 @@ import src.tui_attach;
 import src.tui;
 import src.ui;
 import src.look;
+import src.tui_workspace;
 
 var fails = 0;
 fn check(ok: bool, what: const u8[:]) { if !ok { print("FAIL ", what); fails++; } else { print("ok   ", what); } }
@@ -296,6 +297,44 @@ fn main() {
         check(w <= 20, str("language name fits the width (", w, ")"));
     }
 
+    {   // Switching workspaces must not drop previews or the draft.
+        tv::clear_transcript(); look::workspace = look::view_index("focus"); tv::set_input("draft");
+        tv::add(tv::K_OK, "read\x1fa"); tv::add(tv::K_PREV, "hidden output");
+        tv::add(tv::K_OK, "grep\x1fb"); tv::add(tv::K_PREV, "search output"); tv::layout(80);
+        check(tv::links.len == 2 && find(tv::vl, "▶") >= 0, "Focus keeps separate disclosure rows");
+        tv::mouse_x = 4; tv::mouse_y = tv::links[0].row + 1; tv::d_rows = 20; tv::mouse_btn = 0;
+        tv::mouse_up = false; tv::mouse_event(); tv::mouse_up = true; tv::mouse_event(); tv::layout(80);
+        check(find(tv::vl, "hidden output") >= 0 && find(tv::vl, "search output") < 0, "Focus click opens only the selected tool");
+        tv::mouse_up = false; tv::mouse_event(); tv::mouse_up = true; tv::mouse_event(); tv::layout(80);
+        tv::add(tv::K_FAIL, "bash\x1ftest"); tv::add(tv::K_PREV, "failed output"); tv::layout(80);
+        check(find(tv::vl, "hidden output") < 0 && find(tv::vl, "failed output") >= 0, "Focus always shows failures");
+        tv::edit_key(15); tv::layout(80);
+        check(find(tv::vl, "hidden output") >= 0 && tv::inp == "draft", "Ctrl+O relayout preserves draft"); tv::edit_key(15);
+        look::workspace = look::MINIMAL;
+        for i in 35 { desk::record("edit", str("file", i), "@@ -1 +1 @@\n-old\n+new", true, false); }
+        desk::record("write", "failed", "", false, false); tv::edit_key(16);
+        check(desk::edits.len == 32 && desk::edits[desk::selected].label[..] == "file33", "recent edits are bounded and selectable");
+        let plus, minus = desk::delta("- not a diff line\n@@ -1,2 +1,3 @@\n-old\n+new\n+more\n same\n");
+        check(plus == 2 && minus == 1, "line counts come from the hunks only");
+        for i in 2 { desk::record("edit", "file20", "@@ -1 +1 @@\n-old\n+new", true, false, plus, minus); }
+        let last = desk::edits.len - 1;
+        check(desk::edits.len == 32 && desk::selected == last && desk::edits[last].label[..] == "file20"
+              && desk::edits[last].plus == 4 && desk::edits[last].minus == 2, "edits of one file share a row and add up");
+        desk::record("bash", "go test", "", false, true);
+        var panel: u8[>..] = []; tv::edits_panel(panel, 40, 25);
+        check(find(panel, "✗") >= 0 && find(panel, " go test") >= 0 && find(panel, "\x1b[32m+new") >= 0, "Minimal test and diff previews");
+        look::workspace = look::SWARM;
+        desk::publish("run\tfirst\t0\t0\nwait\tsecond\t0\t0\n"); tv::edit_key(14);
+        desk::publish("ok\tfirst\t2\t0.01\nrun\tsecond\t1\t0\n"); desk::publish("");
+        panel.clear(); tv::swarm_panel(panel, 40, 25);
+        check(find(panel, "AGENT 02") >= 0 && find(panel, "Queued") >= 0 && find(panel, "Stopped") >= 0, "mission retains selected agent transitions after cancellation");
+        desk::publish("run\tfirst\t3\t0\t2\t23:08:11 read a.txt\x1f23:08:12 bash make\n");
+        panel.clear(); tv::swarm_panel(panel, 40, 25);
+        check(find(panel, "Read") >= 0 && find(panel, "a.txt") >= 0 && find(panel, "Bash") >= 0 && find(panel, "23:08:12") >= 0,
+              "Swarm lists the selected agent's tool calls");
+        tv::clear_transcript(); tv::clear_input(); look::workspace = 0;
+        check(desk::agents.len == 0 && desk::edits.len == 0 && desk::tests.len == 0, "workspace data cleared with transcript");
+    }
     var o9: u8[>..] = []; sys::run(str("rm -rf ", T), "/tmp", 10000, o9);
     if fails == 0 { print("ALL PASS"); } else { print(fails, " FAILED"); exit(1); }
 }

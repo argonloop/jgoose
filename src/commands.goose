@@ -7,6 +7,8 @@ import json;
 import src.types;
 import src.ui;
 import src.sys;
+import src.oauth;
+import src.oauth_claude;
 import src.config;
 import src.session;
 import src.tools;
@@ -24,7 +26,6 @@ import src.cmd_sandbox;
 import src.cmd_audit;
 import src.cmd_models;
 import src.router;
-import src.theme;
 import src.look;
 import src.cmd_branch;
 import src.cmd_trust;
@@ -43,17 +44,17 @@ var rewound: jc::Msg[>..] = [];
 var rewound_at: i64 = 0;
 
 // ---- command table: name, short description (for /help and autocomplete) ----
-let NAMES = ["help", "quit", "exit", "version", "id", "info", "context", "usage", "config", "model", "auth",
+let NAMES = ["help", "quit", "exit", "version", "id", "info", "context", "usage", "config", "model", "auth", "login", "logout",
              "clear", "cls", "rewind", "resume", "sessions", "save", "unsave", "rename", "todos", "git",
              "commit", "commit-push", "merge", "plan", "improve", "refactor", "orchestrate", "review", "fix", "triage", "btw", "compact",
              "effort", "fast", "init", "memory", "permissions", "plan-mode",
              "export", "copy", "undo", "cost", "fallback", "mcp", "hooks",
-             "sandbox", "audit", "keys", "budget", "router", "local", "branch", "try", "compare", "themes", "ui",
+             "sandbox", "audit", "keys", "budget", "router", "local", "branch", "try", "compare", "ui",
              "until", "guard", "rules", "receipt", "jobs"];
 let SHORT = ["Show commands, or /help <command>", "Exit jgoose", "Exit jgoose", "Show jgoose version", "Show session ID and version",
              "Show session metadata and token usage", "Show provider/model/cwd and context size", "Show session token usage",
              "Show config, /config init, /config edit", "Pick a model (picker), or /model <id>[@provider]",
-             "Show which provider API keys are set", "Clear conversation and start a fresh session", "Clear the rendered view only",
+             "Show API key and OAuth status", "Sign in (/login claude|azure|oauth)", "Sign out (/logout [provider])", "Clear conversation and start a fresh session", "Clear the rendered view only",
              "Rewind conversation (/rewind N, /rewind undo)", "List or resume sessions (/resume <id>)", "List saved sessions",
              "Bookmark this session (/save [label])", "Remove this session's bookmark", "Name this session (/rename <name>)",
              "Show the todo list", "Show git status", "Make logical commits", "Commit then push", "Merge branch into main/master",
@@ -69,8 +70,7 @@ let SHORT = ["Show commands, or /help <command>", "Exit jgoose", "Exit jgoose", 
              "Sandbox for tools (/sandbox on|off|status)", "Tamper-evident activity log (/audit verify)", "Post-quantum keys (/keys init|show)",
              "Session spending cap (/budget <usd>|off)", "Pick cheap or strong model per turn (/router on|off)", "Use a local model (/local [model])",
              "Branch the session at a message (/branch [N])", "Try two approaches in parallel worktrees (/try a | b)", "Compare /try results",
-             "Colors and moving shape of the status line (/themes [color] [shape])",
-             "Layout of the chat (/ui classic|airy|compact|cards|focus)",
+             "Preview or switch workspace (/ui focus|minimal|swarm)",
              "A turn is done only when this command passes (/until <command>|off)", "Injection guard (/guard on|off|trust)",
              "Commands always allowed in this project (/rules remove <n>)", "Receipts of checked work (/receipt verify <file>)",
              "Background runs (/jobs show|log|stop|resume <id>)"];
@@ -79,7 +79,7 @@ let UNAVAILABLE = ["mobile", "cloud", "local", "cache", "provider-test-coverage"
                    "catchup", "back", "subagent-model", "autoreview", "autojudge", "judge", "log", "goals", "swarm", "loop",
                    "overnight", "jarvis", "voice", "dictate", "poke", "transfer", "reload", "restart", "rebuild", "selfdev", "fork",
                    "split", "subscription", "hosted", "subscribe", "changelog", "alignment", "compact-notifications",
-                   "show-agentgrep-output", "latex", "tool-call-details", "login", "reset", "account", "client-reload",
+                   "show-agentgrep-output", "latex", "tool-call-details", "reset", "account", "client-reload",
                    "server-reload", "continue"];
 
 // Offline fallback only; /model fetches the live catalog from the provider.
@@ -89,6 +89,8 @@ let MODELS_OPENROUTER = ["anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5
                          "x-ai/grok-4.7", "z-ai/glm-5.4", "moonshotai/kimi-k3.1-pro"];
 
 // Detailed help for each command. False if unknown.
+let LOGIN_HELP = "/login claude|azure|oauth\nSign in and switch provider for this session. claude: sign in through the installed Claude Code CLI and save as default. azure / oauth: browser device code, requires macOS Keychain and client settings (see docs/oauth.md).";
+
 fn long_help(name: const u8[:], out: u8[>..]&) -> bool {
     if name == "help" { out.append("/help\nShow general command list.\n\n/help <command>\nShow detailed help for one command."); }
     else if name == "quit" || name == "exit" { out.append("/quit  or  /exit\nExit jgoose."); }
@@ -98,8 +100,9 @@ fn long_help(name: const u8[:], out: u8[>..]&) -> bool {
     else if name == "context" { out.append("/context\nShow the session context snapshot: provider, model, working directory, message and block counts, and approximate context size."); }
     else if name == "usage" { out.append("/usage\nShow input/output tokens used by this session (as reported by the provider)."); }
     else if name == "config" { out.append("/config\nShow active configuration.\n\n/config init\nCreate default config file.\n\n/config edit\nShow the config path to open in $EDITOR."); }
-    else if name == "model" { out.append("/model\nOpen the model picker: every OpenRouter model plus direct API models, type to search (plain mode: prints the list).\n\n/model <id>\nSwitch to that model id.\n\n/model <id>@<provider>\nSwitch model and provider (anthropic | openai | openrouter).\n\n/model ?<filter>\nPrint the models whose id contains <filter>."); }
-    else if name == "auth" { out.append("/auth\nShow authentication status for all providers (which API key env vars are set). Keys are never printed."); }
+    else if name == "model" { out.append("/model\nOpen the model picker: every OpenRouter model plus direct API models, type to search (plain mode: prints the list).\n\n/model <id>\nSwitch to that model id.\n\n/model <id>@<provider>\nSwitch model and provider (anthropic | claude | openai | openrouter | azure | oauth).\n\n/model ?<filter>\nPrint the models whose id contains <filter>."); }
+    else if name == "login" || name == "logout" { out.append(str(LOGIN_HELP, "\n/logout [claude|azure|oauth] signs out (claude affects the shared CLI account).")); }
+    else if name == "auth" { out.append("/auth\nShow authentication status for API keys and OAuth profiles. Keys are never printed."); }
     else if name == "clear" { out.append("/clear\nClear current conversation and display; starts a fresh session."); }
     else if name == "cls" { out.append("/cls\nClear the rendered view only. The model keeps its full context; nothing is sent or forgotten."); }
     else if name == "rewind" { out.append("/rewind\nShow numbered conversation history.\n\n/rewind N\nRewind to message N (drops everything after it).\n\n/rewind undo\nUndo the most recent rewind and restore the removed messages."); }
@@ -134,8 +137,7 @@ fn long_help(name: const u8[:], out: u8[>..]&) -> bool {
     else if name == "memory" { out.append("/memory\nShow the instruction files loaded into the system prompt (AGENTS.md, CLAUDE.md, JGOOSE.md) and the global memory path.\n\n#<note>\nAppend a project note to ./JGOOSE.md."); }
     else if name == "permissions" { out.append("/permissions\nShow the permission mode, --yes state and the tools allowed for this session.\n\n/permissions reset\nClear the session allow-list."); }
     else if name == "plan-mode" { out.append("/plan-mode\nToggle plan mode: read-only research and planning, write/edit/bash are refused."); }
-    else if name == "ui" { out.append("/ui\nPick the layout of the chat, with a live preview (plain mode: prints the list).\n\n/ui <name>\nSet it by name: classic, airy, compact, cards or focus. /ui default goes back to classic.\n\nThe colors still come from /themes."); }
-    else if name == "themes" || name == "theme" { out.append("/themes\nPick the colors and the moving shape of the status line, with a live preview (plain mode: prints the list).\n\n/themes <color> <shape>\nSet one or both by name, for example /themes lavender breathing.\n\n/themes default\nGo back to gold and square."); }
+    else if name == "ui" { out.append("/ui [focus|minimal|swarm]\nPreview with ↑↓, Enter to save, Esc to cancel. Press 1–3 to switch directly.\nFocus: quiet chat with clickable tool previews. Minimal: compact chat with optional edits and tests. Swarm: agents and tasks.\nCtrl+O toggles tool output. In Minimal and Swarm, Ctrl+B toggles the panel and Ctrl+N/P selects a row."); }
     else if name == "fast" { out.append("/fast\nToggle fast mode. Not supported by this provider yet."); }
     else if cmdsb::help(name, out) || cmdau::help(name, out) || cmdmd::help(name, out) || cmdbr::help(name, out) || cmdtr::help(name, out) {}
     else {
@@ -241,11 +243,52 @@ fn show_help(cfg: const jc::Config&, out: u8[>..]&) {
     }
 }
 
+// Live models for the signed-in Claude account: "id\tname · description\n" per model. The CLI answers the
+// stream-json initialize request without running a model turn. Aliases are merged by resolved model id.
+fn claude_models(rows: u8[>..]&) -> bool {
+    guard oclaude::status() == "signed in" else { return false; }
+    var raw: u8[>..] = [];
+    oclaude::run("-p --input-format stream-json --output-format stream-json --verbose --no-session-persistence --strict-mcp-config --tools ''",
+                 "{\"type\":\"control_request\",\"request_id\":\"models\",\"request\":{\"subtype\":\"initialize\"}}\n", 10, raw);
+    var seen: u8[>..] = []; seen.push('\n');
+    each_split(raw, '\n') {
+        guard it.len > 0 && it[0] == '{';
+        var doc: json::Node[>..] = []; var dec: u8[>..] = [];
+        let root, _e = json::parse(it, doc, dec);
+        guard root;
+        let kind, _k = json::as_string(json::member(root, "type"));
+        guard kind == "control_response";
+        let models = json::member(json::member(json::member(root, "response"), "response"), "models");
+        guard models;
+        json::each(models) { m =>
+            let value, ok = json::as_string(json::member(m, "value"));
+            guard ok && value.len > 0 && value != "default";
+            let resolved, has = json::as_string(json::member(m, "resolvedModel"));
+            let id = if has && resolved.len > 0 { resolved } else { value };
+            guard find(seen, str("\n", id, "\n")) < 0;
+            seen.append(id); seen.push('\n');
+            let name, _n = json::as_string(json::member(m, "displayName"));
+            let desc, _d = json::as_string(json::member(m, "description"));
+            rows.append(id); rows.push('\t'); rows.append(name); rows.append(" · "); rows.append(desc); rows.push('\n');
+        };
+    };
+    return rows.len > 0;
+}
+
+fn claude_ids(ids: u8[>..]&) -> bool {
+    var rows: u8[>..] = [];
+    guard claude_models(rows) else { return false; }
+    each_split(rows, '\n') { guard it.len > 0; let id, _d, _h = split_once(it, '\t'); ids.append(id); ids.push('\n'); };
+    return ids.len > 0;
+}
+
 // Live model ids from the active provider's GET {base_url}/models (OpenAI, OpenRouter and Anthropic
 // all answer {"data":[{"id":...}]}), in the provider's order (newest first on OpenRouter/Anthropic).
 fn fetch_models(cfg: const jc::Config&, ids: u8[>..]&) -> bool {
+    if cfg.provider == "claude" || oauth::supported(cfg.provider) { return false; }
+    let anthropic = cfg.provider == "anthropic";
     var url: u8[>..] = []; url.append(cfg.base_url);
-    if cfg.provider == "anthropic" { url.append("/v1/models?limit=100"); } else { url.append("/models"); }
+    if anthropic { url.append("/v1/models?limit=100"); } else { url.append("/models"); }
     var h: u8[>..] = [];
     if cfg.provider == "anthropic" { format(h, "x-api-key: ", cfg.api_key, "\nanthropic-version: 2023-06-01\n"); }
     else if cfg.api_key.len > 0 { format(h, "Authorization: Bearer ", cfg.api_key, "\n"); }
@@ -267,7 +310,8 @@ fn fetch_models(cfg: const jc::Config&, ids: u8[>..]&) -> bool {
 fn show_models(cfg: const jc::Config&, filter: const u8[:], out: u8[>..]&) {
     out.append(str("current: ", config::provider_label(cfg), " · ", cfg.model, "\n"));
     var ids: u8[>..] = [];
-    if fetch_models(cfg, ids) {
+    if oauth::supported(cfg.provider) { out.append("Enter the model or deployment ID from your provider.\n"); }
+    else if (cfg.provider == "claude" && claude_ids(ids)) || fetch_models(cfg, ids) {
         var shown = 0; var total = 0; var line: u8[>..] = [];
         each_split(ids, '\n') {
             guard it.len > 0;
@@ -279,13 +323,16 @@ fn show_models(cfg: const jc::Config&, filter: const u8[:], out: u8[>..]&) {
         if line.len > 0 { out.append(line); out.push('\n'); }
         out.append(str("  (", total, " models", if filter.len > 0 { str(" matching '", filter, "'") } else { str("; narrow with /model ?<filter>") }, ")\n"));
         if total == 0 { out.append(str("  no models match '", filter, "'\n")); }
+    } else if cfg.provider == "claude" {
+        let auth = oclaude::status();
+        out.append(str("Could not fetch the Claude model list (", auth, "); check /auth or run /login claude\n"));
     } else {
         out.append("(could not fetch the live list; offline fallback)\n");
         out.append("anthropic:"); for m in MODELS_ANTHROPIC { out.append(" "); out.append(m); } out.push('\n');
         out.append("openai:"); for m in MODELS_OPENAI { out.append(" "); out.append(m); } out.push('\n');
         out.append("openrouter:"); for m in MODELS_OPENROUTER { out.append(" "); out.append(m); } out.push('\n');
     }
-    out.append("switch: /model <name>  or  /model <name>@<anthropic|openai|openrouter>");
+    out.append("switch: /model <name>  or  /model <name>@<anthropic|claude|openai|openrouter|azure|oauth>");
 }
 
 // Picker rows for the TUI /model picker: "id@provider\tdetails\n" per model.
@@ -342,26 +389,33 @@ fn model_items(cfg: const jc::Config&, out: u8[>..]&) -> bool {
             guard !junk;
             out.append(str(it, "@", prov, "\tdirect ", prov, " API\n")); any = true; };
     }
+    block {   // models offered to the signed-in Claude account
+        var rows: u8[>..] = [];
+        guard claude_models(rows) else { break; }
+        each_split(rows, '\n') {
+            guard it.len > 0;
+            let id, details, _h = split_once(it, '\t');
+            out.append(str(id, "@claude\t", details, " · Claude Code (OAuth)\n")); any = true; };
+    }
     return any;
 }
 
 // Public wrapper so the TUI picker can switch to "id@provider".
 fn select_model(cfg: jc::Config&, spec: const u8[:]) { switch_model(cfg, spec); }
 
-// Saves the current /themes choice and says what it is.
 fn save_theme(cfg: const jc::Config&) {
-    let saved = config::save_theme(cfg);
-    ui::info(str("theme: ", theme::COLORS[theme::color], " · ", theme::SHAPES[theme::shape], " · layout: ", look::NAMES[look::cur], if saved { "  (saved)" } else { "  (this session only: cannot write config.json)" }));
+    if config::save_theme(cfg) { ui::hint(str("Workspace: ", look::LABELS[look::workspace - 1])); }
+    else { ui::error("Workspace changed for this session only: cannot write config.json"); }
 }
 
 fn switch_model(cfg: jc::Config&, arg: const u8[:]) {
     let name, prov, has = split_once(arg, '@');
     if has {
         guard config::is_provider(prov) else {
-            ui::error(str("unknown provider: ", prov, " (anthropic | openai | openrouter | local)")); return;
+            ui::error(str("unknown provider: ", prov, " (anthropic | claude | openai | openrouter | azure | oauth | local)")); return;
         }
         if config::provider_label(cfg) != "local" || (prov != "local" && prov != "ollama") { config::use_provider(cfg, prov); }
-        if cfg.api_key.len == 0 && prov != "local" && prov != "ollama" { ui::error(str("warning: no API key set for ", prov)); }
+        if !oauth::supported(prov) && prov != "claude" && cfg.api_key.len == 0 && prov != "local" && prov != "ollama" { ui::error(str("warning: no API key set for ", prov)); }
     }
     if name.len > 0 {
         guard name.len <= 128 else { ui::error("model name too long"); return; }
@@ -490,7 +544,7 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
         if arg == "init" {
             guard !::file_exists(p) else { ui::error(str("config already exists: ", p)); return NONE; }
             var out: u8[>..] = [];
-            out.append("{\n  "); json::format_key(out, "provider"); json::format_string(out, if cfg.provider == "anthropic" { "anthropic" } else { "openai" });
+            out.append("{\n  "); json::format_key(out, "provider"); json::format_string(out, config::provider_label(cfg));
             out.append(",\n  "); json::format_key(out, "model"); json::format_string(out, cfg.model);
             out.append(",\n  "); json::format_key(out, "base_url"); json::format_string(out, cfg.base_url);
             out.append(",\n  "); json::format_key(out, "max_tokens"); json::format_int(out, cfg.max_tokens);
@@ -504,7 +558,7 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
             return NONE;
         }
         ui::info(str("provider:     ", config::provider_label(cfg), "\nmodel:        ", cfg.model, "\nbase_url:     ", cfg.base_url,
-                     "\napi_key:      ", if cfg.api_key.len > 0 { "set" } else { "not set" },
+                     "\napi_key:      ", if cfg.provider == "claude" { "OAuth (Claude subscription; see /auth)" } else if oauth::supported(cfg.provider) { "OAuth (see /auth)" } else if cfg.api_key.len > 0 { "set" } else { "not set" },
                      "\nmax_tokens:   ", cfg.max_tokens, "\ncwd:          ", cfg.cwd, "\nhome:         ", cfg.home,
                      "\nauto_approve: ", cfg.auto_approve, "\nverbose:      ", cfg.verbose,
                      "\nconfig file:  ", p, if ::file_exists(p) { "" } else { " (not created: /config init)" }));
@@ -516,11 +570,38 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
         else { switch_model(cfg, arg); }
         return NONE;
     }
+    if cmd == "login" || cmd == "logout" {
+        if arg.len == 0 && !oauth::supported(cfg.provider) && cfg.provider != "claude" {
+            if cmd == "login" { ui::info(LOGIN_HELP); }
+            else { ui::info("/logout claude|azure|oauth (choose the provider to sign out of)"); }
+            return NONE;
+        }
+        let name = if arg.len > 0 { arg } else { cfg.provider[..] };
+        if name == "claude" {
+            if cmd == "logout" { oclaude::logout(); return NONE; }
+            if oclaude::login() {
+                if cfg.provider != "claude" { config::use_provider(cfg, "claude"); }
+                if !config::save_default(cfg) { ui::error("Could not save Claude as default; using it for this session only"); }
+                ui::info(str("Signed in: ", cfg.provider, " · ", cfg.model, " (use /model to change)"));
+            }
+            return NONE;
+        }
+        guard oauth::supported(name) else { ui::error(str("/", cmd, " claude|azure|oauth (see docs/oauth.md)")); return NONE; }
+        if cmd == "logout" { oauth::logout(name); }
+        else if oauth::login(name) {
+            if cfg.provider != name { config::use_provider(cfg, name); }
+            else { cfg.base_url.clear(); cfg.base_url.append(oauth::base(name)); }
+            ui::info(str("Signed in: ", cfg.provider, " · ", cfg.model, " (use /model to change)"));
+        }
+        return NONE;
+    }
     if cmd == "auth" {
         ui::info(str("anthropic:  ANTHROPIC_API_KEY ", if key_set("ANTHROPIC_API_KEY") { "set" } else { "not set" },
                      "\nopenai:     OPENAI_API_KEY ", if key_set("OPENAI_API_KEY") { "set" } else { "not set" },
                      "\nopenrouter: OPENROUTER_API_KEY ", if key_set("OPENROUTER_API_KEY") { "set" } else { "not set" },
-                     "\nactive:     ", config::provider_label(cfg), " key ", if cfg.api_key.len > 0 { "loaded" } else { "missing" }));
+                     "\nclaude:     ", oclaude::status(),
+                     "\nazure:      ", oauth::status("azure"), "\noauth:      ", oauth::status("oauth"),
+                     "\nactive:     ", config::provider_label(cfg), if cfg.provider == "claude" { " OAuth" } else if oauth::supported(cfg.provider) { " OAuth" } else if cfg.api_key.len > 0 { " key loaded" } else { " key missing" }));
         return NONE;
     }
     if cmd == "clear" {
@@ -678,14 +759,11 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
     }
     if cmd == "ui" {
         if arg.len == 0 { var out: u8[>..] = []; look::show(out); ui::info(out); }
-        else if look::choose(arg) { save_theme(cfg); }
-        else { ui::error(str("unknown layout: ", arg, " (/ui lists them)")); }
-        return 0;
-    }
-    if cmd == "themes" || cmd == "theme" {
-        if arg.len == 0 { var out: u8[>..] = []; theme::show(out); ui::info(out); }
-        else if theme::choose(arg) { save_theme(cfg); }
-        else { ui::error(str("unknown theme: ", arg, " (/help themes; /themes lists them)")); }
+        else {
+            let view = look::view_index(arg);
+            if view < 0 { ui::error("Unknown workspace. Use /ui focus, /ui minimal or /ui swarm."); }
+            else { look::apply(view); save_theme(cfg); }
+        }
         return NONE;
     }
     if cmd == "sandbox" { return cmdsb::run(cfg, history, usage, cmd, arg, prompt); }
@@ -719,7 +797,7 @@ fn list(out: u8[>..]&) {
     while i < NAMES.len { out.push('/'); out.append(NAMES[i]); out.push('\t'); out.append(SHORT[i]); out.push('\n'); i++; }
 }
 
-fn is_builtin(name: const u8[:]) -> bool { for n in NAMES { if n == name { return true; } } return name == "q" || name == "?" || name == "theme"; }
+fn is_builtin(name: const u8[:]) -> bool { for n in NAMES { if n == name { return true; } } return name == "q" || name == "?"; }
 
 // Appends "/name\tdescription\n" for every custom command whose name is not a built-in, for TUI autocomplete.
 fn list_custom(cfg: const jc::Config&, out: u8[>..]&) {

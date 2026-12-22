@@ -5,6 +5,7 @@ import os;
 import json;
 import src.types;
 import src.sys;
+import src.oauth;
 import src.sandbox;
 import src.router;
 import src.theme;
@@ -29,7 +30,14 @@ fn home_only(cfg: jc::Config&) {
 
 fn set_provider_defaults(cfg: jc::Config&, p: const u8[:]) {
     cfg.provider.clear(); cfg.model.clear(); cfg.base_url.clear();
-    if p == "openai" {
+    if p == "claude" {
+        cfg.provider.append("claude"); cfg.model.append("sonnet");
+    } else if oauth::supported(p) {
+        cfg.provider.append(p);
+        let model = oauth::setting(if p == "azure" { "JGOOSE_AZURE_DEPLOYMENT" } else { "JGOOSE_OAUTH_MODEL" });
+        if model.len > 0 && model.len <= 128 { cfg.model.append(model); } else { cfg.model.append("gpt-4o-mini"); }
+        let url = oauth::base(p); if url.len <= 256 { cfg.base_url.append(url); }
+    } else if p == "openai" {
         cfg.provider.append("openai"); cfg.model.append("gpt-5.4-mini"); cfg.base_url.append("https://api.openai.com/v1");
     } else if p == "local" || p == "ollama" {
         cfg.provider.append("local"); cfg.model.append("llama3.2"); cfg.base_url.append(LOCAL_URL);   // OpenAI-compatible client
@@ -42,7 +50,7 @@ fn set_provider_defaults(cfg: jc::Config&, p: const u8[:]) {
 
 // Ollama's OpenAI-compatible endpoint; provider "local" (alias "ollama") needs no API key.
 let LOCAL_URL = "http://localhost:11434/v1";
-fn is_provider(p: const u8[:]) -> bool { return p == "anthropic" || p == "openai" || p == "openrouter" || p == "local" || p == "ollama"; }
+fn is_provider(p: const u8[:]) -> bool { return oauth::supported(p) || p == "anthropic" || p == "claude" || p == "openai" || p == "openrouter" || p == "local" || p == "ollama"; }
 
 // Provider defaults + the provider's API key from the environment (none for local).
 fn use_provider(cfg: jc::Config&, p: const u8[:]) {
@@ -160,7 +168,8 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
         flag_model.resize(at);
     }
 
-    // config file
+    // Resolve the preset after reading all keys, independent of JSON member order.
+    var preset:        i64     = look::QUIET; var legacy = false; var explicit_view = false;
     var file_provider: u8[>..] = []; var file_model: u8[>..] = []; var file_url: u8[>..] = [];
     var file_max:      i64     = 0; var file_fb: u8[>..] = [];
     var text:          u8[>..] = [];
@@ -177,13 +186,21 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
             else if key == "router_strong" { router::strong.clear(); router::strong.append(json::read_string(r, scratch)); }
             else if key == "router" { router::on = json::read_bool(r); }
             else if key == "budget" { router::budget_usd = json::read_number(r); }
-            else if key == "theme" { theme::color = max(theme::index_color(json::read_string(r, scratch)), 0); }
-            else if key == "spinner" { theme::shape = max(theme::index_shape(json::read_string(r, scratch)), 0); }
-            else if key == "ui" { look::cur = max(look::index(json::read_string(r, scratch)), 0); }
+            else if key == "theme" { legacy = true; theme::color = max(theme::index_color(json::read_string(r, scratch)), 0); }
+            else if key == "spinner" { legacy = true; theme::shape = max(theme::index_shape(json::read_string(r, scratch)), 0); }
+            else if key == "tui" {
+                let word = json::read_string(r, scratch);
+                explicit_view = true;
+                preset = if word == "studio" { look::MINIMAL } else if word == "mission" { look::SWARM } else { max(look::view_index(word), 0) };
+            }
+            else if key == "ui" { legacy = true; look::cur = max(look::index(json::read_string(r, scratch)), 0); }
             else { json::skip(r); }
         };
         if !json::finish(r) { err.append(str("config.json: ", json::message(r))); return false; }
     }
+
+    if legacy && !explicit_view { preset = 0; }
+    if preset > 0 { look::apply(preset); } else { look::workspace = 0; }
 
     var prov:  u8[>..] = [];
     var env_p: u8[>..] = []; ::env("JGOOSE_PROVIDER", env_p);
@@ -240,7 +257,7 @@ fn load(cfg: jc::Config&, args: Args&, err: u8[>..]&) -> bool {
 
 fn usage() {
     print("usage: jgoose [options] [prompt...]");
-    print("  --provider P   anthropic | openai | openrouter | local (Ollama, alias ollama)");
+    print("  --provider P   anthropic | claude | openai | openrouter | azure | oauth | local (Ollama, alias ollama)");
     print("  --model M      model name");
     print("  --resume ID    continue a saved session");
     print("  --sessions     list saved sessions");
@@ -277,6 +294,8 @@ fn usage() {
 
 // User-facing provider name: OpenRouter runs on the OpenAI-compatible client, so derive it from the URL.
 fn provider_label(cfg: const jc::Config&) -> const u8[:] {
+    if oauth::supported(cfg.provider) { return cfg.provider[..]; }
+    if cfg.provider == "claude" { return "claude"; }
     if cfg.provider == "local" { return "local"; }
     if find(cfg.base_url, "openrouter.ai") >= 0 { return "openrouter"; }
     if cfg.provider == "anthropic" { return "anthropic"; }
@@ -308,14 +327,14 @@ fn save_default(cfg: const jc::Config&) -> bool {
     return ::write_file_atomic(path, out);
 }
 
-// Re-emits the models-lane keys (budget, router, router_cheap, router_strong) and the /themes keys of an existing
+// Re-emits the models-lane keys (budget, router, router_cheap, router_strong) and the /ui keys of an existing
 // config.json as ",\n  "key": <raw value>" so save_default/save_fallback do not drop them.
 fn keep_router_keys(text: const u8[:], out: u8[>..]&) {
     guard text.len > 0 else { return; }
     var r = json::reader(text);
     json::each_member(r) { key =>
         let keep = key == "budget" || key == "router" || key == "router_cheap" || key == "router_strong"
-            || key == "theme" || key == "spinner" || key == "ui";
+            || key == "theme" || key == "spinner" || key == "ui" || key == "tui";
         var k: u8[>..] = []; k.append(key);
         let a = r.pos;
         json::skip(r);
@@ -323,7 +342,7 @@ fn keep_router_keys(text: const u8[:], out: u8[>..]&) {
     };
 }
 
-// Writes the /themes choice into <home>/config.json and keeps every other key as it is. False when the file is broken.
+// Writes the /ui choice into <home>/config.json and keeps every other key as it is. False when the file is broken.
 fn save_theme(cfg: const jc::Config&) -> bool {
     let path = str(cfg.home, "/config.json");
     var text: u8[>..] = [];
@@ -334,13 +353,15 @@ fn save_theme(cfg: const jc::Config&) -> bool {
             var k: u8[>..] = []; k.append(key);
             let a = r.pos;
             json::skip(r);
-            if k != "theme" && k != "spinner" && k != "ui" && r.pos > a { json::format_key(out, k); out.append(trim(text[a..r.pos])); out.append(",\n  "); }
+            if k != "theme" && k != "spinner" && k != "ui" && k != "tui" && r.pos > a { json::format_key(out, k); out.append(trim(text[a..r.pos])); out.append(",\n  "); }
         };
         if !json::finish(r) { return false; }
     }
-    json::format_key(out, "theme"); json::format_string(out, theme::COLORS[theme::color]);
-    out.append(",\n  "); json::format_key(out, "spinner"); json::format_string(out, theme::SHAPES[theme::shape]);
-    out.append(",\n  "); json::format_key(out, "ui"); json::format_string(out, look::NAMES[look::cur]);
+    if look::workspace == 0 {
+        json::format_key(out, "theme"); json::format_string(out, theme::COLORS[theme::color]);
+        out.append(",\n  "); json::format_key(out, "spinner"); json::format_string(out, theme::SHAPES[theme::shape]);
+        out.append(",\n  "); json::format_key(out, "ui"); json::format_string(out, look::NAMES[look::cur]);
+    } else { json::format_key(out, "tui"); json::format_string(out, look::VIEWS[look::workspace]); }
     out.append("\n}\n");
     return ::write_file_atomic(path, out);
 }

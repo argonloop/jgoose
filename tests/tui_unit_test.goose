@@ -415,7 +415,7 @@ fn main() {
         theme::truecolor = was; look::workspace = 0;
         check(starts_with(lf, "\x1b[48;5;231m\x1b[38;5;235m") && find(lf, "\x1b[38;5;90mfn\x1b[39;23m\x1b[38;5;235m") >= 0, "light frame: background, text and keyword");
         check(find(lf, "\x1b[48;5;255mx\x1b[0m\x1b[48;5;231m") >= 0 && find(lf, "\x1b[38;5;124mbad") >= 0, "light frame: code background, reset and error");
-        check(starts_with(df, "\x1b[48;5;233m\x1b[38;5;254m") && find(df, "\x1b[38;5;176mfn") >= 0 && find(df, "\x1b[48;5;235mx") >= 0 && find(df, "\x1b[38;5;210mbad") >= 0,
+        check(starts_with(df, "\x1b[48;5;234m\x1b[38;5;252m") && find(df, "\x1b[38;5;176mfn") >= 0 && find(df, "\x1b[48;5;236mx") >= 0 && find(df, "\x1b[38;5;210mbad") >= 0,
               "dark frame: markdown colours stay, raw red becomes the error colour");
     }
     var o9: u8[>..] = []; sys::run(str("rm -rf ", T), "/tmp", 10000, o9);

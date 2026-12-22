@@ -25,6 +25,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Swarm uses spare rows for more agents, shows the visible range and names failed agents. Minimal marks the selected file, shows the parent folder of files with the same name, and hides its panel until there is something to show. Its sidebar shows the diff of the selected file above the tests, and one line for the session.
 - Minimal and Swarm limit text to 96 columns, as Focus does. Long table cells wrap instead of being cut.
 - The workspaces paint their own background and take their status colors from one table.
+- The dark colors of the three workspaces are warmer and softer: light beige text on a warm dark background, for long sessions. Code blocks and the breathing spinner follow the theme background in dark mode too.
 
 ### Fixed
 - The installer requires a matching SHA-256 checksum before unpacking local or downloaded archives.

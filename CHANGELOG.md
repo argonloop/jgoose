@@ -27,7 +27,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - The workspaces paint their own background and take their status colors from one table.
 
 ### Fixed
-- Text typed while a bash command runs shows at once, and Enter queues it. Before, it only appeared when the command ended.
+- Text typed while the bash tool runs a command shows at once, and Enter queues it (slash commands stay in the composer). Before, it only appeared when the command ended.
 - The installer requires a matching SHA-256 checksum before unpacking local or downloaded archives.
 - Your jgoose folder and its session files are now private to you (folders `0700`, session files `0600`). Before, other users on the same machine could read your conversations. Existing folders and files are tightened the next time jgoose starts or saves them.
 - A long folder path no longer pushes the right edge of the start box out of line.

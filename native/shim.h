@@ -543,11 +543,6 @@ static void jc_paste_open(int32_t on) { jc_in_paste = on; }
    or -1 if the input ends in an Esc that may still turn out to be the start of a sequence. */
 static int jc_find_cancel(const unsigned char *b, int n) {
     int i = 0;
-    if (jc_in_paste) {                            /* the rest of that paste comes first */
-        while (i + 6 <= n && memcmp(b + i, "\x1b[201~", 6)) i++;
-        if (i + 6 > n) return 0;
-        i += 6;
-    }
     while (i < n) {
         if (b[i] == 3) return i + 1;
         if (b[i] != 27) { i++; continue; }
@@ -579,16 +574,25 @@ static int jc_input_cancel(void) {
         ssize_t n = read(0, jc_inbuf + jc_inlen, sizeof jc_inbuf - (size_t)jc_inlen);
         if (n > 0) { jc_inlen += (int)n; esc_at = 0; }
     }
-    int k = jc_find_cancel(jc_inbuf + jc_inpos, jc_inlen - jc_inpos);
+    /* The rest of an open paste is not keys and stays buffered: the TUI reads it even when a cancel follows it. */
+    int from = jc_inpos;
+    if (jc_in_paste) {
+        while (from + 6 <= jc_inlen && memcmp(jc_inbuf + from, "\x1b[201~", 6)) from++;
+        if (from + 6 > jc_inlen) { esc_at = 0; return 0; }
+        from += 6;
+    }
+    int k = jc_find_cancel(jc_inbuf + from, jc_inlen - from);
     if (k < 0) {
         int64_t now = jc_now_ms();
         if (!esc_at) esc_at = now;
         if (now - esc_at < JC_ESC_WAIT_MS) return 0;
-        k = jc_inlen - jc_inpos;
+        k = jc_inlen - from;
     }
     esc_at = 0;
     if (k <= 0) return 0;
-    jc_inpos += k;
+    if (from == jc_inpos) { jc_inpos += k; return 1; }
+    memmove(jc_inbuf + from, jc_inbuf + from + k, (size_t)(jc_inlen - from - k));
+    jc_inlen -= k;
     return 1;
 }
 

@@ -202,6 +202,23 @@ prompt_case() { local s=$1 keys=$2 label=$3
     [ ! -e "$work/$s/proj/ran" ] && cap "$s" | grep -q "Enter confirm" \
         && tmux -L "$sock" send-keys -t "$s" 1 && wait_for "$s" "bash said:" 6 && [ -e "$work/$s/proj/ran" ]
     report "$s" $? "$label"; }
+# The box opens in the middle of a paste: the rest of the paste and the Enter typed after it must not answer it.
+prompt_paste_case() {
+    open_win ppaste ""
+    say ppaste "DELAY1 BASHCMD: touch ran"; sleep 0.4; hex ppaste 1b 5b 32 30 30 7e 70 61 73
+    wait_for ppaste "Run this command in" 5; sleep 0.8; hex ppaste 74 65 64 1b 5b 32 30 31 7e 0d; sleep 1
+    [ ! -e "$work/ppaste/proj/ran" ] && cap ppaste | grep -q "Enter confirm" \
+        && tmux -L "$sock" send-keys -t ppaste 1 && wait_for ppaste "bash said:" 6 && [ -e "$work/ppaste/proj/ran" ]
+    report ppaste $? "Enter after a paste that was still arriving does not approve a command"; }
+# Ctrl+C right after the last piece of a paste, while a check runs that does not read the keyboard: both count.
+paste_cancel_case() {
+    open_win pcancel "--allow write"
+    say pcancel "/until touch checking; sleep 5; touch checked"; sleep 0.5
+    say pcancel 'DELAY1 SEQ: [["write",{"file_path":"m.txt","content":"x"}]]'
+    sleep 0.4; hex pcancel 1b 5b 32 30 30 7e 70 61 73
+    for _ in $(seq 100); do [ -e "$work/pcancel/proj/checking" ] && break; sleep 0.1; done
+    sleep 0.3; hex pcancel 74 65 64 1b 5b 32 30 31 7e 03
+    wait_for pcancel "❯ pasted" 4 && [ ! -e "$work/pcancel/proj/checked" ]; report pcancel $? "Ctrl+C right after a paste cancels and keeps the whole paste"; }
 
 room() { while [ "$(jobs -rp | wc -l)" -gt 5 ]; do sleep 0.2; done; }   # too many windows at once make the waits run out on a small machine
 
@@ -222,6 +239,8 @@ room() { while [ "$(jobs -rp | wc -l)" -gt 5 ]; do sleep 0.2; done; }   # too ma
     echo_case &
     split_paste_case &
     stalled_paste_case &
+    prompt_paste_case &
+    paste_cancel_case &
     typeahead_case &
     queue_case &
     queue_esc_case &

@@ -1041,10 +1041,12 @@ fn pick(title: const u8[:], items: const u8[:], sep: u8, filter: bool, numbered:
     var result = -1;
     // A question can open while the user is typing their next message. Keys already on their way must not answer it
     // (a typed '1' would approve a command), so they go to the composer until the keyboard is quiet for a moment.
+    // A paste that is still arriving is not quiet, however long its gaps are.
     if numbered && !pk_preview {
         draw();
         loop {
             let k = read_key(SETTLE_MS);
+            if k == KEY_NONE && pasting { continue; }
             guard k != KEY_NONE && k != KEY_EOF else { break; }
             if k == KEY_ESC || k == 3 { pk_on = false; draw(); return -1; }
             if k != 13 { edit_key(k); }

@@ -690,6 +690,28 @@ fn offered(tools: const u8[:], name: const u8[:]) -> bool {
     }
     return false;
 }
+// Whole prompt size of a Claude usage object: input_tokens alone leaves out what was read from or written to the cache.
+fn prompt_tokens(u: json::Node?) -> i64 {
+    let a, _ = json::as_i64(json::member(u, "input_tokens"));
+    let c, _ = json::as_i64(json::member(u, "cache_read_input_tokens"));
+    let w, _ = json::as_i64(json::member(u, "cache_creation_input_tokens"));
+    return a + c + w;
+}
+// Prompt size of the CLI's last model request. One CLI run can make several, listed in usage.iterations; their sum
+// would overstate the context in use. Without that list, the usage totals are used.
+fn last_prompt_tokens(u: json::Node?) -> i64 {
+    var last = prompt_tokens(u);
+    let its = json::member(u, "iterations");
+    guard its else { return last; }
+    var c = its.first;
+    while c {
+        let t, _ = json::as_string(json::member(c, "type"));
+        let n = prompt_tokens(c);
+        if t == "message" && n > 0 { last = n; }
+        c .= c.next;
+    }
+    return last;
+}
 fn claude_reply(raw: const u8[:], tools: const u8[:], history: jc::Msg[>..]&, usage: jc::Usage&, err: u8[>..]&) -> bool {
     var doc: json::Node[>..] = []; var dec: u8[>..] = [];
     let root, _ = json::parse(raw, doc, dec);
@@ -697,7 +719,7 @@ fn claude_reply(raw: const u8[:], tools: const u8[:], history: jc::Msg[>..]&, us
     let failed, _f = json::as_bool(json::member(root, "is_error"));
     guard !failed else { err.append("Claude CLI request failed; check /auth and /model"); return false; }
     let u = json::member(root, "usage");
-    let input, _i = json::as_i64(json::member(u, "input_tokens"));
+    let input = prompt_tokens(u);
     let output, _o = json::as_i64(json::member(u, "output_tokens"));
     let cost, _c = json::as_f64(json::member(root, "total_cost_usd"));
     let obj = json::member(root, "structured_output");
@@ -711,7 +733,7 @@ fn claude_reply(raw: const u8[:], tools: const u8[:], history: jc::Msg[>..]&, us
         guard offered(tools, name) && valid_object(args) else { err.append("Invalid Claude tool request"); return false; }
         blocks.push(jc::Block { kind: jc::TOOL_USE, is_error: false, id: str("cli_", history.len), name: name, text: args });
     }
-    usage.input_tokens += input; usage.last_input_tokens = input; usage.output_tokens += output; usage.cost_usd += cost;
+    usage.input_tokens += input; usage.last_input_tokens = last_prompt_tokens(u); usage.output_tokens += output; usage.cost_usd += cost;
     if text.len > 0 { ui::stream_text(text); }
     history.push(jc::Msg { role: jc::ASSISTANT, blocks: copy(blocks) });
     return true;

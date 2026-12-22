@@ -26,6 +26,11 @@ fn oid(prov: const u8[:], model: const u8[:], want: const u8[:]) {
     var o: u8[>..] = []; pricing::openrouter_id(c, o);
     eq(o, want, str("openrouter_id ", prov, " ", model));
 }
+fn win(model: const u8[:], want: i64, what: const u8[:]) {
+    let c = mkcfg("anthropic", model, DIR);
+    let got = pricing::context_window(c);
+    check(got == want, str("context_window ", model, " ", what, " (got ", got, ")"));
+}
 fn enc(s: const u8[:], want: const u8[:]) { var o: u8[>..] = []; websearch::url_encode(s, o); eq(o, want, str("url_encode ", s)); }
 fn dec(s: const u8[:], want: const u8[:]) { var o: u8[>..] = []; websearch::url_decode(s, o); eq(o, want, str("url_decode ", s)); }
 fn cln(s: const u8[:], want: const u8[:]) { var o: u8[>..] = []; websearch::clean(s, o); eq(o, want, str("clean ", s)); }
@@ -108,6 +113,20 @@ fn main() {
         check(pricing::context_window(g) == 400000, "context_window openai");
         let u = mkcfg("openai", "nope", DIR);
         check(pricing::context_window(u) == 0 && pricing::cost(u, 100, 100) == 0.0, "unknown model zero");
+        // unlisted model: window of the closest older version in its family, prices stay unknown
+        check(pricing::version_num("5.10") > pricing::version_num("5.9") && pricing::version_num("5") > pricing::version_num("4.9"), "version_num order");
+        check(pricing::version_num("") == -1 && pricing::version_num("5.") == -1 && pricing::version_num("1.2.3") == -1 && pricing::version_num("5.5:batch") == -1 && pricing::version_num("latest") == -1, "version_num rejects");
+        var fam: u8[>..] = [];
+        fam.append("{\"fetched_at\":"); json::format_int(fam, ::time() as i64);
+        fam.append(",\"models\":[[\"anthropic/claude-opus-6\",2000000,0.1,0.1],[\"anthropic/claude-opus-5.5:batch\",7,0.1,0.1],[\"anthropic/claude-opus-5\",900000,0.1,0.1],[\"anthropic/claude-opus-5.5\",1000000,0.1,0.1],[\"anthropic/claude-opus-4.5\",200000,0.1,0.1]]}");
+        ::write_file(p, fam);
+        win("claude-opus-5-5", 1000000, "listed");
+        win("claude-opus-5-6", 1000000, "uses 5.5");
+        win("claude-opus-4-6", 200000, "uses 4.5");
+        win("claude-opus-4-1", 0, "only newer versions listed");
+        win("claude-haiku-5-5", 0, "family not listed");
+        let nw = mkcfg("anthropic", "claude-opus-5-6", DIR);
+        check(pricing::cost(nw, 1000000, 1000000) == 0.0, "unlisted model price stays unknown");
         // stale cache + fetch disabled (no network): stale data is still used
         pricing::fetch_failed = true;
         var st: u8[>..] = [];

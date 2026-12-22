@@ -11,8 +11,55 @@ import src.config;
 
 struct Info { context: i64, prompt: f64, completion: f64 }
 
-// Context window in tokens for cfg.model (0 if unknown).
-fn context_window(cfg: const jc::Config&) -> i64 { return lookup(cfg).context; }
+// Context window in tokens for cfg.model (0 if unknown). A model the catalog does not list yet gets the window of
+// the closest older version in its family; its prices stay unknown.
+fn context_window(cfg: const jc::Config&) -> i64 {
+    let win = lookup(cfg).context;
+    if win > 0 { return win; }
+    if config::provider_label(cfg) == "local" { return 0; }   // local windows depend on the local setup
+    return family_window(cfg);
+}
+
+// Sortable number for "N" or "N.M", -1 for anything else.
+fn version_num(s: const u8[:]) -> i64 {
+    guard s.len > 0 && s.len <= 7 && is_digit(s[0]) && is_digit(s[s.len - 1]) else { return -1; }
+    var major: i64 = 0; var minor: i64 = 0; var dot = false;
+    for c in s {
+        if c == '.' { if dot { return -1; } dot = true; }
+        else if !is_digit(c) { return -1; }
+        else if dot { minor = minor * 10 + (c - '0'); }
+        else { major = major * 10 + (c - '0'); }
+    }
+    return major * 1000000 + minor;
+}
+
+// Window of the newest listed "<family>-<version>" older than cfg.model (0 if none).
+fn family_window(cfg: const jc::Config&) -> i64 {
+    var id: u8[>..] = [];
+    openrouter_id(cfg, id);
+    let dash = rfind(id, "-");
+    guard dash > 0 else { return 0; }
+    let want = version_num(id[dash + 1..]);
+    guard want >= 0 else { return 0; }
+    var text: u8[>..] = [];
+    guard load_cache(cfg, text) else { return 0; }
+    var doc: json::Node[>..] = []; var dec: u8[>..] = [];
+    let root, _e = json::parse(text, doc, dec);
+    let models = json::member(root, "models");
+    guard models else { return 0; }
+    var best: i64 = -1; var win: i64 = 0;
+    var c = models.first;
+    while c {
+        let mid, _ = json::as_string(nth(c, 0));
+        if starts_with(mid, id[..dash + 1]) {
+            let v = version_num(mid[dash + 1..]);
+            let ctx, _a = json::as_i64(nth(c, 1));
+            if v > best && v < want && ctx > 0 { best = v; win = ctx; }
+        }
+        c .= c.next;
+    }
+    return win;
+}
 
 // USD for the given token counts with cfg.model's prices (0.0 if unknown).
 fn cost(cfg: const jc::Config&, input_tokens: i64, output_tokens: i64) -> f64 {

@@ -289,6 +289,10 @@ fn main() {
         ui::tool_end("write", str("created 3 bytes to ", root, "/x.txt"), false);
         ui::tool_start("edit", "{}");
         ui::tool_end("edit", "replaced 1 occurrence(s)\n@@ -1,3 +1,3 @@\n fn f() {\n-    old\n+    new\n     same\n", false);
+        ui::tool_start("multiedit", "{\"file_path\":\"m1.txt\",\"edits\":[]}");
+        ui::tool_end("multiedit", "applied 1 edit(s) to m1.txt", false);
+        ui::tool_start("multiedit", "{\"file_path\":\"m2.txt\",\"edits\":[]}");
+        ui::tool_end("multiedit", "applied 1 edit(s) to m2.txt", false);
         tv::active = false; tv::files_root.clear();
         print("");   // the calls above drew the window: start the results on a new line
         check(ap[..] == "cd /tmp; rm /a/b/out.txt", str("an approval question keeps the command as written: ", ap));
@@ -297,6 +301,8 @@ fn main() {
         check(find(tv::tr, "const root = \"/rxxxxxxxxx") >= 0 && find(tv::tr, "const root = \"config") < 0, "tool output is not rewritten");
         check(find(tv::tr, "created 3 bytes to x.txt") >= 0, "the write status line is shortened");
         check(find(tv::tr, "\n fn f() {\n-    old\n+    new\n     same") >= 0, "diff context keeps its indentation");
+        let ne = desk::edits.len;
+        check(ne >= 2 && desk::edits[ne - 2].label[..] == "m1.txt" && desk::edits[ne - 1].label[..] == "m2.txt", "multiedits of two files are listed by file name");
         tv::clear_transcript();
     }
     {   // a long language name above plain code stays inside the width
@@ -312,7 +318,8 @@ fn main() {
         tv::add(tv::K_OK, "read\x1fa"); tv::add(tv::K_PREV, "hidden output");
         tv::add(tv::K_OK, "grep\x1fb"); tv::add(tv::K_PREV, "search output"); tv::layout(80);
         check(tv::links.len == 2 && find(tv::vl, "▶") >= 0, "Focus keeps separate disclosure rows");
-        tv::mouse_x = 4; tv::mouse_y = tv::links[0].row + 1; tv::d_rows = 20; tv::mouse_btn = 0;
+        // the geometry a drawn frame would leave; earlier checks drew a longer transcript
+        tv::mouse_x = 4; tv::mouse_y = tv::links[0].row + 1; tv::d_first = 0; tv::d_rows = 20; tv::mouse_btn = 0;
         tv::mouse_up = false; tv::mouse_event(); tv::mouse_up = true; tv::mouse_event(); tv::layout(80);
         check(find(tv::vl, "hidden output") >= 0 && find(tv::vl, "search output") < 0, "Focus click opens only the selected tool");
         tv::mouse_up = false; tv::mouse_event(); tv::mouse_up = true; tv::mouse_event(); tv::layout(80);
@@ -335,7 +342,11 @@ fn main() {
         check(find(panel, "✗") >= 0 && find(panel, " go test") >= 0 && find(panel, "\x1b[32m+new") >= 0, "Minimal test and diff previews");
         desk::record("edit", "indented", "  @@ -1,2 +1,2 @@\n       keep\n  -    a\n  +    b\n", true, false);
         panel.clear(); tv::edits_panel(panel, 40, 25);
-        check(find(panel, "\n     keep\n") >= 0, "the sidebar diff keeps its indentation");
+        check(find(panel, "\x1b[2m1      keep") >= 0, "the sidebar diff numbers its lines and keeps their indentation");
+        check(find(panel, "2 \x1b[0m\x1b[31m-    a") >= 0 && find(panel, "2 \x1b[0m\x1b[32m+    b") >= 0 && find(panel, "@@") < 0,
+              "removed and added lines carry their numbers, without the hunk header");
+        let diff_at = find(panel, "DIFF · indented"); let tests_at = find(panel, "TESTS"); let session_at = find(panel, " tokens");
+        check(diff_at >= 0 && tests_at > diff_at && session_at > tests_at, "the sidebar shows the diff, then tests, then the session line");
         desk::record("edit", "src/tool/mod.goose", "", true, false); desk::record("edit", "src/provider/mod.goose", "", true, false);
         panel.clear(); tv::edits_panel(panel, 40, 25);
         check(find(panel, "tool/mod.goose") >= 0 && find(panel, "provider/mod.goose") >= 0 && find(panel, "src/") < 0,
@@ -369,6 +380,21 @@ fn main() {
         tv::clear_transcript(); tv::clear_input(); look::workspace = 0;
         check(desk::agents.len == 0 && desk::edits.len == 0 && desk::tests.len == 0, "workspace data cleared with transcript");
         check(tv::edits_empty(), "the Minimal panel is empty without edits and test runs");
+    }
+    {   // the header shows a state only when it matters
+        look::workspace = look::QUIET;
+        tv::busy = false; tv::pk_on = false; tv::turn_failed = false;
+        var idle: u8[>..] = []; tv::focus_header(idle, 100);
+        tv::busy = true;
+        var work: u8[>..] = []; tv::focus_header(work, 100);
+        tv::pk_on = true;
+        var asks: u8[>..] = []; tv::focus_header(asks, 100);
+        tv::busy = false; tv::pk_on = false; tv::turn_failed = true;
+        var bad: u8[>..] = []; tv::focus_header(bad, 100);
+        tv::clear_transcript(); look::workspace = 0;
+        check(find(idle, "jgoose") >= 0 && find(idle, "●") < 0, "an idle header shows no state");
+        check(find(work, "● working") >= 0 && find(asks, "● needs an answer") >= 0 && find(bad, "● failed") >= 0, "header states: working, question, failed");
+        check(!tv::turn_failed, "clearing the transcript clears the failed state");
     }
     {   // workspace frames bring their own colours: a keyword, a code background and raw ANSI red, on light and on dark
         let was = theme::truecolor; theme::truecolor = false; look::workspace = look::QUIET;

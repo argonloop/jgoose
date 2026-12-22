@@ -153,8 +153,10 @@ fn turn(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, msg: const 
     tv::tok_in = tv::ctx_tokens; tv::tok_out = usage.output_tokens; tv::stream_bytes = 0; tv::turn_t0 = ::clock();
     tv::live = usage;
     tlane::turn_start();
+    sys::tool_cancelled = false; tv::turn_failed = false;   // a cancel of an earlier turn must not hide an error of this one
     tv::busy = true; tv::scroll = 0; tv::draw();
     let finished = agent::run_turn(cfg, history, tv::live);
+    tv::turn_failed = !finished && !sys::tool_cancelled;   // stopped by the user is not failed
     usage = tv::live;
     tv::busy = false;
     refresh_location(cfg);

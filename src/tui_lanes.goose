@@ -145,7 +145,7 @@ fn verb_for(tool: const u8[:]) -> const u8[:] {
     if tool == "bash" { return "Running"; }
     if tool == "read" { return "Reading"; }
     if tool == "write" { return "Writing"; }
-    if tool == "edit" { return "Editing"; }
+    if tool == "edit" || tool == "multiedit" { return "Editing"; }
     if tool == "ls" { return "Listing"; }
     if tool == "grep" || tool == "glob" || tool == "websearch" { return "Searching"; }
     if tool == "webfetch" { return "Fetching"; }

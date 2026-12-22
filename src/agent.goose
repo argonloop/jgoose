@@ -84,7 +84,7 @@ fn gate(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>
         out.append(str("refused: '", name, "' needs approval and this run is non-interactive (no --yes, not in --allow)."));
         return GATE_REFUSE;
     }
-    var s: u8[>..] = []; ui::summarize(s, input);
+    var s:    u8[>..] = []; ui::summarize(s, input);
     var body: u8[>..] = []; approval_text(name, input, s, body);
     show_full(name, body);
     if held { ui::info(str("guard: this session has read untrusted content (", inj::source, "). Check that this is something you asked for.")); }
@@ -93,7 +93,15 @@ fn gate(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>
     if held { opts.append("Yes, and trust this session again\n"); } else { opts.append(str("Yes, and allow ALL ", name, if name == "bash" { " commands" } else { " calls" }, " this session\n")); }
     if earned { opts.append("Yes, always allow exactly this command in this project\n"); }
     opts.append("No, stop and tell jgoose what to change");
-    let c = ui::choose(str("Allow ", name, "?"), opts, body);
+    // The chat window names the folder a command runs in. It is part of the title, so a command cannot fake it.
+    var title: u8[>..] = [];
+    if tv::active && name == "bash" {
+        var folder: u8[>..] = []; tv::sanitize(tv::bn_cwd, folder);
+        title.append("Run this command");
+        if folder.len > 0 { title.append(" in "); for ch in folder { if ch >= 32 { title.push(ch); } } }
+        title.push('?');
+    } else { title.append(str("Allow ", name, "?")); }
+    let c = ui::choose(title, opts, body);
     let last: i64 = if earned { 3 } else { 2 };
     if c >= 0 && c < last {
         rules::note(cfg, cmd, true);
@@ -317,7 +325,7 @@ fn steps_loop(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&,
         if steps > limit {   // long tasks are normal: ask instead of dropping the turn
             if cfg.headless { ui::error(str("agent: step limit reached (", limit, ")")); return false; }
             let c = ui::choose(str("jgoose has taken ", limit, " steps in this turn. Keep going?"), "Yes, keep going\nNo, stop here");
-            if c != 0 { ui::error(str("stopped after ", limit, " steps")); return false; }
+            if c != 0 { sys::tool_cancelled = true; ui::error(str("stopped after ", limit, " steps")); return false; }   // the user's choice, not a failure
             limit += STEP_LIMIT;
         }
         compact_stopped = false;
@@ -356,7 +364,7 @@ fn steps_loop(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&,
             ui::info(str("checking: ", proof::check));
             var o: u8[>..] = []; var why: u8[>..] = [];
             let code = proof::run(cfg, o, why);
-            if sys::run_cancelled() != 0 { ui::error("cancelled"); return false; }
+            if sys::run_cancelled() != 0 { sys::tool_cancelled = true; ui::error("cancelled"); return false; }
             if code == 0 {
                 let bad = proof::write_receipt(cfg, label, o, usage.cost_usd);
                 ui::info(str("check passed (attempt ", proof::tries, ")", if proof::receipt.len > 0 { ", receipt: " } else { "" }, proof::receipt));

@@ -31,26 +31,27 @@ let KEY_MOUSE:     i32 = 1017;   // a click/drag report: see mouse_btn, mouse_x,
 let RESET = "\x1b[0m";
 let PLACEHOLDER = "Ask jgoose anything · / commands · @ files · ! shell · # memory";
 
-var active:     bool = false;
-var busy:       bool = false;
-var pasting:    bool = false;
-var full_clear: bool = true;
-var tr:         u8[>..];  // segments: 0x01, kind, text...
-var last_kind:  u8   = 0;
-var scroll:     i64  = 0; // visual lines scrolled up from the bottom
-var last_total: i64  = 0; // visual line count at the previous draw (keeps a scrolled view anchored)
-var mouse:      bool = true; // wheel scrolling via SGR mouse reports (JGOOSE_MOUSE=0 turns it off)
-var inp:        u8[>..];  // composer text
-var cur:        i64 = 0;  // byte cursor in inp
-var hdr:        u8[>..];  // header text of the old bar: the banner replaced it, and only a unit test still sets it
-var cmds:       u8[>..];  // "name\tdesc\n" lines for autocomplete
-var pop_sel:    i64 = 0;
-var last_draw:  f64 = 0.0;
-var note:       u8[>..];  // one-shot hint override
-var queued:     u8[>..];  // messages sent with Enter during a turn, each followed by 0x00; tui::run sends them afterwards
-var vl:         u8[>..];  // rendered visual lines
-var vo:         i64[>..]; // start offset of each visual line in vl
-var vg:         i64[>..]; // gutter columns of each visual line (the prefix a copy leaves out)
+var active:      bool = false;
+var busy:        bool = false;
+var pasting:     bool = false;
+var full_clear:  bool = true;
+var tr:          u8[>..]; // segments: 0x01, kind, text...
+var last_kind:   u8   = 0;
+var scroll:      i64  = 0; // visual lines scrolled up from the bottom
+var last_total:  i64  = 0; // visual line count at the previous draw (keeps a scrolled view anchored)
+var mouse:       bool = true; // wheel scrolling via SGR mouse reports (JGOOSE_MOUSE=0 turns it off)
+var inp:         u8[>..]; // composer text
+var cur:         i64 = 0; // byte cursor in inp
+var hdr:         u8[>..]; // header text of the old bar: the banner replaced it, and only a unit test still sets it
+var cmds:        u8[>..]; // "name\tdesc\n" lines for autocomplete
+var pop_sel:     i64 = 0;
+var last_draw:   f64 = 0.0;
+var note:        u8[>..]; // one-shot hint override
+var turn_failed: bool = false;   // the last turn ended with an error, not by the user's Esc (set by tui::turn)
+var queued:      u8[>..];  // messages sent with Enter during a turn, each followed by 0x00; tui::run sends them afterwards
+var vl:          u8[>..];  // rendered visual lines
+var vo:          i64[>..]; // start offset of each visual line in vl
+var vg:          i64[>..]; // gutter columns of each visual line (the prefix a copy leaves out)
 
 // pastel row backgrounds (set per segment while rendering; empty = terminal default)
 var pbg: u8[>..];
@@ -94,7 +95,7 @@ var pk_filter: bool = false;
 var pk_q:      u8[>..];
 var pk_sel:    i64 = 0;
 var pk_preview = false;   // /ui live preview
-var pk_body:   u8[>..];   // approvals: the full text to approve, shown wrapped above the options
+var pk_body: u8[>..];     // approvals: the full text to approve, shown wrapped above the options
 var pk_text: bool = false;     // single-line prompt (ui::ask_line), not a list
 var pk_line: u8[>..];
 
@@ -262,7 +263,7 @@ fn append(kind: u8, text: const u8[:]) {
     if busy { stream_bytes += text.len; }
     for c in text { clean_push(c); }
 }
-fn clear_transcript() { desk::clear(); toggled.clear(); tr.clear(); run_t0.clear(); last_kind = 0; scroll = 0; full_clear = true; lc_dirty = true; }
+fn clear_transcript() { turn_failed = false; desk::clear(); toggled.clear(); tr.clear(); run_t0.clear(); last_kind = 0; scroll = 0; full_clear = true; lc_dirty = true; }
 
 // "0.4s", "12s", "2m 5s"
 fn fmt_dur(out: u8[>..]&, d: f64) {
@@ -607,7 +608,7 @@ fn render_styled(kind: u8, text: const u8[:], width: i64, live: bool, prev: u8, 
             return;
         }
         var o: u8[>..] = [];
-        diff::colorize(text, max(tw - ind - 6, 10), o);
+        diff::numbered(text, max(tw - ind - 6, 10), o);
         var p: u8[>..] = [];
         let bc = if prev == K_FAIL { "\x1b[31m" } else if prev == K_RUN { "\x1b[33m" } else { "\x1b[2m" };
         if look::workspace == look::QUIET { p.append("  │ "); }
@@ -1372,11 +1373,6 @@ fn panel_row(out: u8[>..]&, left: const u8[:], right: const u8[:], width: i64) {
 fn delta_text(out: u8[>..]&, plus: i64, minus: i64) {
     green(out); out.append(str("+", plus)); red(out); out.append(str(" −", minus));
 }
-fn session_row(out: u8[>..]&, name: const u8[:], value: const u8[:], width: i64) {
-    var l: u8[>..] = []; muted(l); l.append(name);
-    var r: u8[>..] = []; ink(r); r.append(value);
-    panel_row(out, l, r, width);
-}
 var session_t0: f64 = 0.0;   // when the window opened
 // Context use in percent of the model's window.
 fn ctx_pct() -> i64 {
@@ -1424,7 +1420,7 @@ fn edits_panel(out: u8[>..]&, width: i64, rows: i64) {
     for i in panel_start..panel_start + panel_count {
         let on = i == desk::selected;
         var name: u8[>..] = []; edit_name(i, name);
-        var l: u8[>..] = []; if on { tint(l); mint(l); }
+        var l:    u8[>..] = []; if on { tint(l); mint(l); }
         l.append(if on { "❯ " } else { "  " });   // the tint alone is lost without colour
         amber(l); l.append("M ");
         if on { mint(l); } else { ink(l); }
@@ -1433,37 +1429,47 @@ fn edits_panel(out: u8[>..]&, width: i64, rows: i64) {
         panel_row(out, l, r, width);
     }
     if short { return; }
-    if airy { out.push('\n'); }
-    section(out, "TESTS");
+
+    // Tests and the session line come last, but are laid out first: the diff gets the rows they leave.
+    var tail: u8[>..] = [];
+    if airy { tail.push('\n'); }
+    section(tail, "TESTS");
     if busy && tlane::testing && tlane::what.len > 0 {
-        theme::spin(::clock(), out); out.append("\x1b[0m "); sanitize(tlane::what, out); out.push('\n');
-    } else if desk::tests.len == 0 { out.append("\x1b[2mNo test runs yet\x1b[0m\n"); }
+        theme::spin(::clock(), tail); tail.append("\x1b[0m "); sanitize(tlane::what, tail); tail.push('\n');
+    } else if desk::tests.len == 0 { tail.append("\x1b[2mNo test runs yet\x1b[0m\n"); }
     each_split(desk::tests, '\n') {
         if it.len > 3 {   // a three-byte mark, then the command
-            if starts_with(it, "✓") { green(out); } else { red(out); }
-            out.append(it[0..3]); ink(out); out.append(it[3..]); out.append("\x1b[0m\n");
+            if starts_with(it, "✓") { green(tail); } else { red(tail); }
+            tail.append(it[0..3]); ink(tail); tail.append(it[3..]); tail.append("\x1b[0m\n");
         }
     };
-    if airy { out.push('\n'); }
-    section(out, "SESSION");
+    if airy { tail.push('\n'); }
+    // Cost and context are in the footer.
     let secs = if session_t0 > 0.0 { (::clock() - session_t0) as i64 } else { 0 };
-    let mm = secs / 60; let ss = secs % 60;
-    session_row(out, "Duration", str(if mm < 10 { "0" } else { "" }, mm, if ss < 10 { ":0" } else { ":" }, ss), width);
-    session_row(out, "Tokens", kfmt(live.input_tokens + live.output_tokens), width);
-    var cost: u8[>..] = []; cost.append("$"); format_flt(cost, live.cost_usd, 3);
-    session_row(out, "Cost", cost, width);
-    var gauge: u8[>..] = []; meter(gauge, ctx_pct());
-    session_row(out, "Context", gauge, width);
+    muted(tail); mmss(tail, secs); tail.append(str(" · ", kfmt(live.input_tokens + live.output_tokens), " tokens\x1b[0m\n"));
+
     if n > 0 {
-        if airy { out.push('\n'); }
-        section(out, str("DIFF · ", desk::selected + 1, "/", n));
+        let above = count(out) { c => c == '\n' };
+        let below = count(tail) { c => c == '\n' };
+        let room: i64 = rows - above - below - (if airy { 2 } else { 1 });   // without the heading and its blank row
         var lines: u8[>..] = [];
-        each_split(desk::edits[desk::selected].preview, '\n') {
-            // drop only the two-space prefix of ui::tool_end, not the indentation of the code
-            if it.len > 0 { lines.append(if starts_with(it, "  ") { it[2..] } else { it[..] }); lines.push('\n'); }
-        };
-        diff::colorize(lines, width, out);
+        var total: i64     = 0;
+        each_split(desk::edits[desk::selected].preview, '\n') { if it.len > 0 { total++; } };
+        let fit: i64 = if total > room { room - 1 } else { total };   // the last row says how much is hidden
+        if fit > 0 {
+            if airy { out.push('\n'); }
+            var name: u8[>..] = []; edit_name(desk::selected, name);
+            section(out, str("DIFF · ", name));
+            var k: i64 = 0;
+            each_split(desk::edits[desk::selected].preview, '\n') {
+                // drop only the two-space prefix of ui::tool_end, not the indentation of the code
+                if it.len > 0 && k < fit { lines.append(if starts_with(it, "  ") { it[2..] } else { it[..] }); lines.push('\n'); k++; }
+            };
+            diff::numbered(lines, width, out);
+            if total > fit { muted(out); out.append(str("… ", total - fit, " more rows\x1b[0m\n")); }
+        }
     }
+    out.append(tail);
 }
 // ---------- Swarm dashboard ----------
 var task_secs: i64 = 0;   // length of the running or last turn
@@ -1625,7 +1631,7 @@ fn swarm_panel(out: u8[>..]&, width: i64, rows: i64) {
     let airy = rows >= 14;
 
     if busy { task_secs = (::clock() - turn_t0) as i64; }
-    var l: u8[>..] = []; mint(l); l.append("\x1b[1mTASK\x1b[22m  ");
+    var l:    u8[>..] = []; mint(l); l.append("\x1b[1mTASK\x1b[22m  ");
     var task: u8[>..] = []; task_text(task);
     if task.len > 0 { ink(l); l.append(task); } else { muted(l); l.append("No subagents yet · ask for parallel work to start some"); }
     var r: u8[>..] = []; muted(r); if task.len > 0 { mmss(r, task_secs); }
@@ -1692,7 +1698,7 @@ fn swarm_panel(out: u8[>..]&, width: i64, rows: i64) {
     let wide = width >= 80;
     let cap = min(if wide { room } else { (room - 2) / 2 }, 9);
     if cap < 2 || (n == 0 && total == 0) { return; }
-    var left: u8[>..] = []; activity(left, n, cap - 1);
+    var left:  u8[>..] = []; activity(left, n, cap - 1);
     var right: u8[>..] = []; checklist(right, total, cap - 1);
     let la = diff::lines_of(left); let lb = diff::lines_of(right);
     if wide {
@@ -1757,8 +1763,10 @@ fn focus_header(f: u8[>..]&, w: i64) {
         var br: u8[>..] = []; sanitize(branch, br);
         for c in br { if c >= 32 { l.push(c); } }
     }
-    green(r); r.append("● "); muted(r);
-    r.append(if busy { "working" } else if live.input_tokens > 0 { "connected" } else { "ready" });
+    // A state only when it matters: an idle window shows none.
+    if busy && pk_on { amber(r); r.append("● needs an answer"); }
+    else if busy { mint(r); r.append("● working"); }
+    else if turn_failed { red(r); r.append("● failed"); }
     goto(f, 1, 1); theme::token(theme::RAISED, f, true);
     let room = w - cols(r) - 2;
     var left: u8[>..] = []; trunc(left, l, room - 1);

@@ -35,13 +35,14 @@ survives() { local s=$1 label=$2; shift 2
     for _ in $(seq 100); do [ -e "$work/$s/proj/started" ] && break; sleep 0.1; done
     sleep 0.3; hex "$s" "$@"
     wait_for "$s" "bash said: fin42" 8; report "$s" $? "$label"; }
-# Same, but the turn must stop.
+# Same, but the turn must stop, and the header must not call it failed.
 cancels() { local s=$1 label=$2; shift 2
     open_win "$s" "--allow bash"
     say "$s" "BASHCMD: touch started; sleep 6; touch finished"
     for _ in $(seq 100); do [ -e "$work/$s/proj/started" ] && break; sleep 0.1; done
     sleep 0.3; hex "$s" "$@"
-    wait_for "$s" "cancelled" 3 && [ ! -e "$work/$s/proj/finished" ]; report "$s" $? "$label"; }
+    wait_for "$s" "cancelled" 3 && [ ! -e "$work/$s/proj/finished" ] && wait_for "$s" "Stopped after" 3 \
+        && ! cap "$s" | grep -qF "● failed"; report "$s" $? "$label"; }
 
 marker_case() {
     open_win mark "--allow bash"
@@ -74,7 +75,7 @@ queue_esc_case() {
 queue_deny_case() {
     open_win qdeny ""
     say qdeny "DELAY1 BASHCMD: touch ran"; say qdeny "next question"
-    wait_for qdeny "Allow bash" 5 && sleep 1 && hex qdeny 1b && unsent qdeny && [ ! -e "$work/qdeny/proj/ran" ]
+    wait_for qdeny "Run this command in" 5 && sleep 1 && hex qdeny 1b && unsent qdeny && [ ! -e "$work/qdeny/proj/ran" ]
     report qdeny $? "denying a tool call puts a queued message back into the composer"; }
 queue_slash_case() {
     open_win qslash ""
@@ -134,7 +135,7 @@ prompt_case() { local s=$1 keys=$2 label=$3
     open_win "$s" ""
     say "$s" "DELAY1 BASHCMD: touch ran"
     for _ in $(seq 14); do tmux -L "$sock" send-keys -t "$s" -l "$keys"; sleep 0.1; done
-    wait_for "$s" "Allow bash" 5; sleep 1
+    wait_for "$s" "Run this command in" 5; sleep 1
     [ ! -e "$work/$s/proj/ran" ] && cap "$s" | grep -q "Enter confirm" \
         && tmux -L "$sock" send-keys -t "$s" 1 && wait_for "$s" "bash said:" 6 && [ -e "$work/$s/proj/ran" ]
     report "$s" $? "$label"; }

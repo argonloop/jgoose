@@ -14,11 +14,13 @@ All notable changes to this project are documented here. The format follows [Kee
 - Focus and Swarm show a short start block until the first message.
 
 ### Changed
-- Approval boxes show the whole command, or the lines an edit removes and adds, and say how many rows are hidden when it does not fit. The choices state their scope ("allow ALL bash commands this session").
+- Approval boxes show the whole command, or the lines an edit removes and adds, and say how many rows are hidden when it does not fit. The choices state their scope ("allow ALL bash commands this session"). In the chat window, the title of a shell command names the folder it runs in.
 - Enter on a partial name of a command that changes the conversation, files, git or sign-in only completes it; a second Enter runs it. `/c` + Enter no longer clears the conversation.
 - `/help` groups the commands. The slash popup lines up with the composer and shows its position and keys.
 - The footer shows accept-edits in amber and plan in blue, a context meter that warns at 50% and 80%, and the keys of the current workspace.
-- Swarm uses spare rows for more agents, shows the visible range and names failed agents. Minimal marks the selected file, shows the parent folder of files with the same name, and hides its panel until there is something to show.
+- The header shows a state only when it matters: working, needs an answer, or failed after an error. A turn you stop yourself is not called failed.
+- Diff previews show line numbers instead of hunk headers, in every layout but `classic`. Other output that starts with `-` or `+` is no longer colored as a diff there.
+- Swarm uses spare rows for more agents, shows the visible range and names failed agents. Minimal marks the selected file, shows the parent folder of files with the same name, and hides its panel until there is something to show. Its sidebar shows the diff of the selected file above the tests, and one line for the session.
 - Minimal and Swarm limit text to 96 columns, as Focus does. Long table cells wrap instead of being cut.
 - The workspaces paint their own background and take their status colors from one table.
 
@@ -34,6 +36,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - `/clear`, `/resume <id>`, `/rewind` and `/compact` show their result in the chat window. It was wiped when the transcript reloaded.
 - Symbols such as ✅ and ⭐ count as two columns, so table columns line up.
 - Plain mode respects `NO_COLOR`.
+- Files changed with `multiedit` are listed by name in the Minimal panel. Before, they shared one row called `multiedit`.
 
 ### Performance
 - Startup, turns and `grep` are much faster (macOS, measured with a local fake provider): `--version` 12.8 → 5.0 ms, one headless turn 113 → 21 ms, `grep` over a 394 MB tree 483 → 38 ms. libcurl is `dlopen`ed on the first HTTP request instead of being linked, the system prompt no longer spawns `git`/`date`/`uname` (the `.git` files are read directly), the sandbox backend probe is cached in the jgoose home, session and meta saves use a temp file + rename without `fsync`, and `grep` reads at most 4 MB per file and stops once its output is full. Static release builds and Linux still link libcurl directly.

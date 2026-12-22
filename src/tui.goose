@@ -190,13 +190,15 @@ fn send(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, text: const
     turn(cfg, history, usage, msg, true);
 }
 
-// /model with no argument: searchable picker over every model (all of OpenRouter + direct APIs).
+// /model with no argument: searchable picker, direct models (Claude account, local, Anthropic, OpenAI) first, then OpenRouter.
 fn model_picker(cfg: jc::Config&) {
     ui::info("loading model catalog…"); tv::draw();
     var items: u8[>..] = [];
     guard commands::model_items(cfg, items) else { ui::error("could not fetch the model catalog; use /model <id>"); return; }
     let n = count(items) { c => c == '\n' };
-    let r = tv::pick(str("Select a model (", n, " available, current ", cfg.model, ") · type to search"), items, '\n', true, false);
+    var direct = 0;
+    each_split(items, '\n') { if it.len > 0 && find(it, "@openrouter\t") < 0 { direct++; } };
+    let r = tv::pick(str("Select a model (", direct, " direct first, then ", n - direct, " OpenRouter; current ", cfg.model, ") · type to search"), items, '\n', true, false);
     guard r >= 0;
     var spec: u8[>..] = [];
     var i = 0;

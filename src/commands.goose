@@ -108,7 +108,7 @@ fn long_help(name: const u8[:], out: u8[>..]&) -> bool {
     else if name == "context" { out.append("/context\nShow the session context snapshot: provider, model, working directory, message and block counts, and approximate context size."); }
     else if name == "usage" { out.append("/usage\nShow input/output tokens used by this session (as reported by the provider)."); }
     else if name == "config" { out.append("/config\nShow active configuration.\n\n/config init\nCreate default config file.\n\n/config edit\nShow the config path to open in $EDITOR."); }
-    else if name == "model" { out.append("/model\nOpen the model picker: every OpenRouter model plus direct API models, type to search (plain mode: prints the list).\n\n/model <id>\nSwitch to that model id.\n\n/model <id>@<provider>\nSwitch model and provider (anthropic | claude | openai | openrouter | azure | oauth).\n\n/model ?<filter>\nPrint the models whose id contains <filter>."); }
+    else if name == "model" { out.append("/model\nOpen the model picker: direct models first (Claude account, local, Anthropic, OpenAI), then every OpenRouter model, type to search (plain mode: prints the list).\n\n/model <id>\nSwitch to that model id.\n\n/model <id>@<provider>\nSwitch model and provider (anthropic | claude | openai | openrouter | azure | oauth).\n\n/model ?<filter>\nPrint the models whose id contains <filter>."); }
     else if name == "login" || name == "logout" { out.append(str(LOGIN_HELP, "\n/logout [claude|azure|oauth] signs out (claude affects the shared CLI account).")); }
     else if name == "auth" { out.append("/auth\nShow authentication status for API keys and OAuth profiles. Keys are never printed."); }
     else if name == "clear" { out.append("/clear\nClear current conversation and display; starts a fresh session."); }
@@ -374,8 +374,8 @@ fn show_models(cfg: const jc::Config&, filter: const u8[:], out: u8[>..]&) {
 }
 
 // Picker rows for the TUI /model picker: "id@provider\tdetails\n" per model.
-// All OpenRouter models (public catalog, with context size and $/1M input+output), plus the
-// direct Anthropic/OpenAI catalogs when their keys are set. Returns false if nothing could be fetched.
+// Direct models first (signed-in Claude account, Ollama, Anthropic/OpenAI when their keys are set),
+// then all OpenRouter models (public catalog, with context size and $/1M input+output). Returns false if nothing could be fetched.
 fn fmt_price(out: u8[>..]&, per_token: const u8[:]) {
     let v, ok = parse_flt(per_token);
     guard ok && v >= 0.0 else { out.append("?"); return; }
@@ -383,28 +383,13 @@ fn fmt_price(out: u8[>..]&, per_token: const u8[:]) {
 }
 fn model_items(cfg: const jc::Config&, out: u8[>..]&) -> bool {
     var any = false;
-    block {
-        var body: u8[>..] = [];
-        let st = sys::http("GET", "https://openrouter.ai/api/v1/models", "", "", 20, body);
-        guard st >= 200 && st < 300 else { break; }
-        var doc: json::Node[>..] = []; var dec: u8[>..] = [];
-        let root, _e = json::parse(body, doc, dec);
-        guard root else { break; }
-        let data = json::member(root, "data");
-        guard data else { break; }
-        json::each(data) { m =>
-            let id, ok = json::as_string(json::member(m, "id"));
-            guard ok;
-            let name, _n = json::as_string(json::member(m, "name"));
-            let ctx, _c = json::as_i64(json::member(m, "context_length"));
-            let pin, _p = json::as_string(json::member(json::member(m, "pricing"), "prompt"));
-            let pout, _q = json::as_string(json::member(json::member(m, "pricing"), "completion"));
-            out.append(id); out.append("@openrouter\t");
-            out.append(name); out.append(" · ");
-            if ctx >= 1000000 { out.append(str(ctx / 1000000, "M")); } else { out.append(str(ctx / 1000, "k")); }
-            out.append(" ctx · "); fmt_price(out, pin); out.append(" in / "); fmt_price(out, pout); out.append(" out per 1M\n");
-            any = true;
-        };
+    block {   // models offered to the signed-in Claude account
+        var rows: u8[>..] = [];
+        guard claude_models(rows) else { break; }
+        each_split(rows, '\n') {
+            guard it.len > 0;
+            let id, details, _h = split_once(it, '\t');
+            out.append(str(id, "@claude\t", details, " · Claude Code (OAuth)\n")); any = true; };
     }
     block {   // local models (Ollama), when the server answers
         var base: u8[>..] = []; cmdmd::local_base(cfg, base);
@@ -427,13 +412,29 @@ fn model_items(cfg: const jc::Config&, out: u8[>..]&) -> bool {
             guard !junk;
             out.append(str(it, "@", prov, "\tdirect ", prov, " API\n")); any = true; };
     }
-    block {   // models offered to the signed-in Claude account
-        var rows: u8[>..] = [];
-        guard claude_models(rows) else { break; }
-        each_split(rows, '\n') {
-            guard it.len > 0;
-            let id, details, _h = split_once(it, '\t');
-            out.append(str(id, "@claude\t", details, " · Claude Code (OAuth)\n")); any = true; };
+    // OpenRouter last: hundreds of rows that would bury the direct models
+    block {
+        var body: u8[>..] = [];
+        let st = sys::http("GET", "https://openrouter.ai/api/v1/models", "", "", 20, body);
+        guard st >= 200 && st < 300 else { break; }
+        var doc: json::Node[>..] = []; var dec: u8[>..] = [];
+        let root, _e = json::parse(body, doc, dec);
+        guard root else { break; }
+        let data = json::member(root, "data");
+        guard data else { break; }
+        json::each(data) { m =>
+            let id, ok = json::as_string(json::member(m, "id"));
+            guard ok;
+            let name, _n = json::as_string(json::member(m, "name"));
+            let ctx, _c = json::as_i64(json::member(m, "context_length"));
+            let pin, _p = json::as_string(json::member(json::member(m, "pricing"), "prompt"));
+            let pout, _q = json::as_string(json::member(json::member(m, "pricing"), "completion"));
+            out.append(id); out.append("@openrouter\t");
+            out.append(name); out.append(" · ");
+            if ctx >= 1000000 { out.append(str(ctx / 1000000, "M")); } else { out.append(str(ctx / 1000, "k")); }
+            out.append(" ctx · "); fmt_price(out, pin); out.append(" in / "); fmt_price(out, pout); out.append(" out per 1M\n");
+            any = true;
+        };
     }
     return any;
 }

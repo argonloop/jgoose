@@ -20,6 +20,12 @@ var top:        u8[>..] = [];     // git top level, empty outside a repo
 var start_head: u8[>..] = [];
 var before:     u8[>..] = [];     // snapshot() at the start of the turn
 var started:    i64     = 0;
+var task:       u8[>..] = [];     // what the user asked for
+var carry_for:  u8[>..] = [];     // session whose check is still owed because plan mode was on
+
+// The next turn of this session goes on from the same start, so that its receipt covers this turn too.
+fn carry(cfg: const jc::Config&) { carry_for.clear(); carry_for.append(cfg.session_id); }
+fn carried(cfg: const jc::Config&) -> bool { return check.len > 0 && carry_for.len > 0 && carry_for == cfg.session_id; }
 
 let CHECK_MS: i64 = 600000;
 let OUT_MAX:  i64 = 8000;
@@ -50,8 +56,10 @@ fn add_restored(after: u8[>..]&) {
     after.append(more);
 }
 
-fn begin(cfg: const jc::Config&) {
-    tries = 0; passed = false; receipt.clear(); before.clear(); top.clear(); start_head.clear();
+fn begin(cfg: const jc::Config&, label: const u8[:]) {
+    tries = 0; passed = false; receipt.clear();
+    guard !carried(cfg) else { return; }
+    carry_for.clear(); task.clear(); task.append(label); before.clear(); top.clear(); start_head.clear();
     started = ::time_ns() / 1000000;
     guard check.len > 0 else { return; }
     gitinfo::toplevel(cfg.cwd, top);
@@ -67,7 +75,7 @@ fn has_line(text: const u8[:], line: const u8[:]) -> bool {
 
 // Runs the check once. Returns its exit code; on failure msg gets what to tell the model.
 fn run(cfg: const jc::Config&, out: u8[>..]&, msg: u8[>..]&) -> i32 {
-    tries++;
+    tries++; carry_for.clear();
     let code = sys::run(check, cfg.cwd, CHECK_MS, out);
     if code != 0 {
         var from = max(0, out.len - OUT_MAX);

@@ -138,9 +138,9 @@ fn unqueue() {
     guard tv::queued.len > 0;
     var t: u8[>..] = [];
     for c in tv::queued { t.push(if c == 0 { '\n' } else { c }); }
-    t.append(tv::inp);
+    if tv::inp.len > 0 { t.append(tv::inp); } else { t.pop(); }   // no line break after the last message
     tv::queued.clear();
-    tv::set_input(trim_end(t));
+    tv::set_input(t);
     tv::note.clear(); tv::note.append("Queued text not sent");
 }
 

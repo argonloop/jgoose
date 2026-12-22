@@ -75,7 +75,8 @@ queue_esc_case() {
 queue_empty_case() {
     open_win qempty ""
     say qempty "PAIDSLOW"; sleep 0.5; say qempty "next question"
-    wait_for qempty "queued: next question" 2 && wait_for qempty "empty reply" 6 && unsent qempty; report qempty $? "an empty reply puts a queued message back into the composer"; }
+    wait_for qempty "queued: next question" 2 && tmux -L "$sock" send-keys -t qempty -l "my " && wait_for qempty "empty reply" 6 && unsent qempty \
+        && tmux -L "$sock" send-keys -t qempty -l "draft" && wait_for qempty "my draft" 2; report qempty $? "an empty reply puts a queued message back into the composer"; }
 queue_deny_case() {
     open_win qdeny ""
     say qdeny "DELAY1 BASHCMD: touch ran"; say qdeny "next question"
@@ -113,7 +114,18 @@ until_case() {
     wait_for unt "check passed" 8 && [ -e "$work/unt/proj/checked" ]; report unt $? "/until runs its check after plan mode was left during the turn"
     rm -f "$work/unt/proj/checked"; sleep 0.5
     say unt 'SEQ: [["bash",{"command":"touch started; sleep 2"}]]'; started unt; hex unt 1b 5b 5a; sleep 0.1; hex unt 1b 5b 5a
-    wait_for unt "the check was not run" 8 && [ ! -e "$work/unt/proj/checked" ]; report unt $? "/until does not run its check in plan mode and says so"; }
+    wait_for unt "the check was not run" 8 && [ ! -e "$work/unt/proj/checked" ]; report unt $? "/until does not run its check in plan mode and says so"
+    sleep 0.5; hex unt 1b 5b 5a; sleep 0.3; say unt "hello"
+    for _ in $(seq 80); do [ -e "$work/unt/proj/checked" ] && break; sleep 0.1; done; sleep 0.5
+    grep -l '"task": *"SEQ: .*touch started' "$work"/unt/home/receipts/*.json >/dev/null 2>&1; report unt $? "the check that plan mode held back runs in the next turn, for the original task"; }
+# A command that fails after plan mode was switched back on still owes the check.
+until_late_case() {
+    open_win late "--allow bash"
+    say late "/until touch checked"; sleep 0.5
+    hex late 1b 5b 5a; sleep 0.1; hex late 1b 5b 5a; wait_for late "plan mode on" 3
+    say late 'DELAY1 SEQ: [["bash",{"command":"touch started; sleep 6","timeout_ms":2000}]]'; sleep 0.3; hex late 1b 5b 5a
+    started late; hex late 1b 5b 5a; sleep 0.1; hex late 1b 5b 5a
+    wait_for late "the check was not run" 8 && [ ! -e "$work/late/proj/checked" ]; report late $? "/until reports the check as not run after a command timed out in plan mode"; }
 # An edit too long for the approval box is printed in full above it, and replace_all is named in the box.
 long_edit_case() { local rows='' i
     for i in $(seq 60); do rows="${rows}row$i\\n"; done
@@ -187,6 +199,7 @@ prompt_case() { local s=$1 keys=$2 label=$3
     queue_empty_case &
     pending_case &
     until_case &
+    until_late_case &
     queue_slash_case &
     mode_case &
     long_edit_case &

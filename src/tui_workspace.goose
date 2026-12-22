@@ -5,7 +5,7 @@ import src.look;
 import src.tui_lanes;
 
 // One row per changed file: the line counts add up over its edits, the preview is the latest edit.
-struct Change { plus: i64, minus: i64, label: u8[..256], preview: u8[..2048], path: u8[..1024] }
+struct Change { plus: i64, minus: i64, label: u8[..256], preview: u8[..2048], path: u8[..4096] }
 var edits:    Change[>..];
 var tests:    u8[>..];
 var selected: i64 = 0;
@@ -53,7 +53,7 @@ fn record(name: const u8[:], label: const u8[:], preview: const u8[:], ok: bool,
     guard ok && (name == "edit" || name == "write" || name == "multiedit");
     // Another edit of a listed file replaces its row and moves it to the end. The label can be cut, the path is not.
     let whole = if path.len > 0 { path } else { label };
-    let key = whole[max(whole.len - 1024, 0)..];
+    let key = whole[max(whole.len - 4096, 0)..];
     var p = plus; var m = minus;
     var at: i64 = -1;
     for i in 0..edits.len { if edits[i].path[..] == key { at = i; } }

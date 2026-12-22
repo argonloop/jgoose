@@ -32,7 +32,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - A long folder path no longer pushes the right edge of the start box out of line.
 - Tool rows and their output show paths inside the project from the project folder (`out.txt`, not the full path).
 - Shift+Tab during a turn applies from the next tool call on. Before, leaving accept-edits only counted once the turn had ended. Subagents that still wait for a free slot follow it too: in plan mode they do not start.
-- `/until` runs its check when plan mode was left during the turn. When plan mode is on at the end of a turn that owes a check, jgoose says that the check was not run.
+- `/until` runs its check when plan mode was left during the turn and a tool then changed something or ran a command. When plan mode is on at the end of a turn that owes a check, jgoose says that the check was not run, and the next turn outside plan mode runs it.
 - Diff previews keep the indentation of unchanged lines.
 - Subagents you cancel are shown as stopped, not failed.
 - `/context` reports the input tokens of the last request, not the session total.

@@ -161,21 +161,15 @@ fn tool_start(name: const u8[:], about: const u8[:]) {
     set_step(v, if v == "Using" { name } else if name == "todo" { "" } else { about });
 }
 
-// A bash run counts as failed when the tool reports a non-zero exit. It says so in an "[exit code N]" line without a
-// newline after it; only the text of a hook can follow. The same words in what the command printed do not count.
+// A bash run counts as failed when the tool reports a non-zero exit: an "[exit code N]" line that ends its output. The
+// text of hooks and reminders comes after that. The same words elsewhere in the output are not the result.
 fn exit_reported(output: const u8[:]) -> bool {
-    var from: i64 = 0; var tail: i64 = -1;
-    loop {
-        let k = find(output[from..], "\n[exit code ");
-        guard k >= 0 else { break; }
-        from += k + 1; tail = from;
-    }
-    guard tail >= 0 else { return false; }
-    let rest = output[tail..];
-    let e = find(rest, "]");
-    guard e >= 0 else { return false; }
-    let after = rest[e + 1..];
-    return after.len == 0 || starts_with(after, "\n[PostToolUse hook") || starts_with(after, "\n\n[jgoose] ");
+    var own = output[..];
+    for mark in ["\n[PostToolUse hook", "\n\n[jgoose] "] { let k = find(own, mark); if k >= 0 { own = own[..k]; } }
+    guard ends_with(own, "]") else { return false; }
+    var from: i64 = own.len - 1;
+    while from > 0 && own[from] != '\n' { from--; }
+    return starts_with(own[from..], "\n[exit code ");
 }
 fn tool_failed(name: const u8[:], output: const u8[:], is_error: bool) -> bool {
     return is_error || (name == "bash" && exit_reported(output));

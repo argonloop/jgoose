@@ -19,7 +19,7 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, cmd: const u
             guard effort::set(a) else { ui::error("usage: /effort low | medium | high | off"); return 0; }
             saved = config::save_effort(cfg);
         }
-        ui::info(str("effort: ", if effort::at >= 0 { effort::level() } else { "model default" }, if saved { " (saved)" } else { "" }));
+        ui::info(str("effort: ", if effort::at >= 0 { effort::level() } else { "model default" }, if saved { " (saved)" } else { "" }, if effort::at >= 0 && !effort::sent_to(cfg) { ", but not used by the current provider: only OpenRouter and OpenAI get it" } else { "" }));
         return 0;
     }
     if cmd == "budget" {

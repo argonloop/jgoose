@@ -81,7 +81,7 @@ fn main() {
 
     // subagents: a stub child that prints the headless JSON shape
     var stub: u8[>..] = []; stub.append(dir); stub.append("/stub.sh");
-    ::write_file(stub, "#!/bin/sh\n# args: -p <prompt> --json --mode M [--yes] [--allow L] --model <m>\nfor a in \"$@\"; do m=$a; done\nsleep 1\ncase \"$2\" in *FAILME*) echo '{\"result\":\"boom\",\"session\":\"s\",\"model\":\"m\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1},\"cost_usd\":0.0,\"is_error\":true}';; *) echo \"{\\\"result\\\":\\\"did: $(echo \"$2\" | head -1) model=$m\\\",\\\"session\\\":\\\"s\\\",\\\"model\\\":\\\"m\\\",\\\"usage\\\":{\\\"input_tokens\\\":10,\\\"output_tokens\\\":5},\\\"cost_usd\\\":0.0125,\\\"is_error\\\":false}\";; esac\n");
+    ::write_file(stub, "#!/bin/sh\n# args: -p <prompt> --json [--yes] [--allow L] --model <m> --mode M\nfor a in \"$@\"; do [ \"$p\" = --model ] && m=$a; p=$a; done\nsleep 1\ncase \"$2\" in *FAILME*) echo '{\"result\":\"boom\",\"session\":\"s\",\"model\":\"m\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1},\"cost_usd\":0.0,\"is_error\":true}';; *) echo \"{\\\"result\\\":\\\"did: $(echo \"$2\" | head -1) model=$m\\\",\\\"session\\\":\\\"s\\\",\\\"model\\\":\\\"m\\\",\\\"usage\\\":{\\\"input_tokens\\\":10,\\\"output_tokens\\\":5},\\\"cost_usd\\\":0.0125,\\\"is_error\\\":false}\";; esac\n");
     var so: u8[>..] = []; sys::run(str("chmod +x ", stub), "", 5000, so);
     subagent::exe_override.append(stub);
     var ss: u8[>..] = []; subagent::schema_json(ss);

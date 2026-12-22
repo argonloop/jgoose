@@ -32,7 +32,11 @@ fn main() {
     body("openai", "https://openrouter.ai/api/v1", b); check(find(b, "\"reasoning\":{\"effort\":\"high\"}") >= 0, "OpenRouter");
     body("openai", "https://api.openai.com/v1", b); check(find(b, "\"reasoning_effort\":\"high\"") >= 0, "OpenAI");
     body("openai", "http://localhost:11434/v1", b); check(find(b, "reasoning") < 0, "a local server gets nothing");
-    body("anthropic", "", b); check(find(b, "\"thinking\":{\"type\":\"adaptive\",\"display\":\"summarized\"},\"output_config\":{\"effort\":\"high\"}") >= 0, "Anthropic API");
+    body("anthropic", "", b); check(find(b, "thinking") < 0 && find(b, "effort") < 0, "the Anthropic API gets nothing");
+    let router = mk("openai", "https://openrouter.ai/api/v1", ""); let oai = mk("openai", "", "");
+    let anth = mk("anthropic", "", ""); let cli = mk("claude", "", ""); let local = mk("openai", "http://localhost:11434/v1", "");
+    check(effort::sent_to(router) && effort::sent_to(oai), "sent_to: OpenRouter and OpenAI");
+    check(!effort::sent_to(anth) && !effort::sent_to(cli) && !effort::sent_to(local), "sent_to: not the Claude providers or a local server");
     body("claude", "", b); check(find(b, "output_config") < 0, "the Claude CLI prompt is unchanged");
 
     var home: u8[>..] = [];

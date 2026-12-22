@@ -127,10 +127,8 @@ fn exec(cfg: const jc::Config&, input: const u8[:], out: u8[>..]&) -> bool {
     model.append(if hm && m0.len > 0 { m0 } else { cfg.model[..] });
     if find(model, "@") < 0 { model.push('@'); model.append(config::provider_label(cfg)); }
     guard model.len <= 140 else { out.append("model id too long"); return false; }
-    // Children get exactly the parent's permissions: mode, --yes, and the session's "don't ask again" grants.
+    // Children get exactly the parent's permissions: --yes, the session's "don't ask again" grants, and at launch the mode.
     var perm: u8[>..] = [];
-    let mode = if tv::active { tv::mode } else { cfg.mode };   // the live mode, as in agent::gate
-    perm.append(if mode == jc::MODE_PLAN { " --mode plan" } else if mode == jc::MODE_AUTO_EDIT { " --mode auto-edit" } else { " --mode normal" });
     if cfg.auto_approve { perm.append(" --yes"); }
     var csv: u8[>..] = [];
     each_split(grants, ',') { if it.len > 0 && it != "subagent" && csv.len + it.len < 512 { if csv.len > 0 { csv.push(','); } csv.append(it); } };
@@ -186,7 +184,10 @@ fn exec(cfg: const jc::Config&, input: const u8[:], out: u8[>..]&) -> bool {
         for &k in kids {
             if running < par && !k.started && !k.done {
                 k.started = true; k.t0 = ::time();
-                k.h = sys::proc_open(k.cmd, cfg.cwd, 0);
+                // The mode can change while a task waits for its turn. Plan mode starts no subagents, as in agent::gate.
+                let mode = tv::live_mode(cfg);
+                if mode == jc::MODE_PLAN { drop_log(k); k.done = true; k.is_err = true; k.t1 = k.t0; put(k.out, "not started: plan mode was switched on"); finished++; continue; }
+                k.h = sys::proc_open(str(k.cmd, if mode == jc::MODE_AUTO_EDIT { " --mode auto-edit" } else { " --mode normal" }), cfg.cwd, 0);
                 if k.h < 0 && running > 0 { k.started = false; running = par; }   // process table full: retry when one exits
                 else if k.h < 0 { drop_log(k); k.done = true; k.is_err = true; k.t1 = k.t0; put(k.out, "failed to spawn child process"); finished++; }
                 else { running++; }

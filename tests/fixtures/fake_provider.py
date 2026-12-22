@@ -247,6 +247,8 @@ class H(BaseHTTPRequestHandler):
             return
         if "DELAY1" in text:
             time.sleep(1)
+        if "DELAY4" in text:
+            time.sleep(4)
         if "FAIL500" in text:
             data = b'{"error":{"message":"boom from fake"}}'
             self.send_response(500)

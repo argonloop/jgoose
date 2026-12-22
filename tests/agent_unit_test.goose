@@ -12,6 +12,8 @@ import src.agent_memory;
 import src.undo;
 import src.hooks;
 import src.subagent;
+import src.cmd_trust;
+import src.proof;
 
 var fails = 0;
 fn check(ok: bool, what: const u8[:]) { ::write_stdout("\n"); if !ok { print("FAIL ", what); fails++; } else { print("ok   ", what); } }
@@ -254,7 +256,6 @@ fn main() {
     var pf: u8[>..] = []; hooks::project_file(cfg, pf);
     check(pf == str(D, "/w/.jgoose/hooks.json"), "project_file");
     check(hooks::matches("", "bash") && hooks::matches("*", "x") && hooks::matches(".*", "x") && hooks::matches(" edit | bash ", "bash") && !hooks::matches("bash", "Bash") && !hooks::matches("bas", "bash"), "matches");
-    check(hooks::plan_blocked(pc, "bash") && hooks::plan_blocked(pc, "subagent") && !hooks::plan_blocked(pc, "read") && !hooks::plan_blocked(cfg, "bash"), "plan_blocked");
     var pl: u8[>..] = []; hooks::payload("PreToolUse", "bash", " {\"command\":\"ls\"} ", "", false, pl);
     check(pl == "{\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"bash\",\"tool_input\":{\"command\":\"ls\"}}", str("payload json input: ", pl));
     pl.clear(); hooks::payload("PostToolUse", "x", "not json", "res\n", true, pl);
@@ -273,7 +274,10 @@ fn main() {
     check(!hooks::pre_tool(cfg, "bash", "{}", rs) && rs == "blocked by PreToolUse hook (echo blocked-by-test; exit 2): blocked-by-test", str("pre_tool blocks: ", rs));
     rs.clear();
     check(hooks::pre_tool(cfg, "read", "{}", rs) && rs == "", "pre_tool allows");
-    check(hooks::pre_tool(pc, "bash", "{}", rs), "pre_tool skipped in plan mode");
+    var dn = false; rs.clear();
+    check(!agent::exec_tool(pc, "bash", "{\"command\":\"true\"}", rs, dn) && !dn && find(rs, "plan mode") >= 0 && find(rs, "hook") < 0, str("plan mode refuses a call before its hooks: ", rs));
+    rs.clear(); hooks::post_tool(pc, "bash", "{}", rs, true);
+    check(find(rs, "[PostToolUse hook feedback] post") >= 0, "a call that ran gets its PostToolUse hook, also when plan mode came on meanwhile");
     var po: u8[>..] = []; po.append("result");
     hooks::post_tool(cfg, "read", "{}", po, true);
     check(po == "result\n[PostToolUse hook feedback] post", str("post_tool appends: ", po));
@@ -308,6 +312,21 @@ fn main() {
     st.clear(); hooks::status(cfg, st);
     check(starts_with(st, "no hooks configured"), "status none");
 
+    // ================= proof: a check held back by plan mode =================
+    proof::check.append("true");
+    proof::begin(cfg, "first"); proof::carry(cfg); proof::begin(cfg, "second");
+    check(proof::carried(cfg) && proof::task == "first\n\nsecond", str("a held-back check goes on in the next turn: ", proof::task));
+    var pv: u8[>..] = []; var pw: u8[>..] = [];
+    check(proof::run(cfg, pv, pw) == 0 && proof::carried(cfg), "it stays owed until its receipt is written");
+    var nowhere = copy(cfg); nowhere.home.clear(); nowhere.home.append(str(D, "/stub-file/home")); ::write_file(str(D, "/stub-file"), "x");
+    check(proof::write_receipt(nowhere, proof::task, pv, 0.0).len > 0 && proof::carried(cfg), "and when the receipt could not be saved");
+    check(proof::write_receipt(cfg, proof::task, pv, 0.0).len == 0 && !proof::carried(cfg), "a saved receipt settles it");
+    proof::carry(cfg);
+    cmdtr::run(cfg, "until", "false");
+    check(!proof::carried(cfg), "/until with another command drops it");
+    proof::begin(cfg, "third"); check(proof::task == "third", "the next turn starts afresh");
+    proof::check.clear();
+
     // ================= subagent =================
     var pd: u8[..200000] = [];
     subagent::put(pd, "abc");
@@ -339,7 +358,7 @@ fn main() {
     check(subagent::exec(ycfg, "{\"tasks\":[{\"prompt\":\"do it\"}],\"model\":\"m1\"}", so), str("exec stub ok: ", so));
     check(starts_with(so, "## Subagent 1: do it\nstatus: ok  cost: $0.5\nR1\n\ntotal cost: $0.5"), str("exec output: ", so));
     var args: u8[>..] = []; ::read_file(str(D, "/args.txt"), args);
-    check(find(args, "-p\ndo it\n\nYou are a subagent") == 0 && find(args, "--json\n--mode\nauto-edit\n--yes\n--allow\nbash,edit\n--model\nm1@") >= 0, str("exec child args: ", args));
+    check(find(args, "-p\ndo it\n\nYou are a subagent") == 0 && find(args, "--json\n--yes\n--allow\nbash,edit\n--model\nm1@") >= 0 && ends_with(args, "\n--mode\nauto-edit\n"), str("exec child args: ", args));
     ::write_file(stub, "#!/bin/sh\necho crash >&2\nexit 4\n");
     so.clear();
     check(!subagent::exec(cfg, "{\"tasks\":[{\"description\":\"bad one\",\"prompt\":\"x\"}]}", so) && find(so, "status: error") >= 0 && find(so, "(no JSON result, exit code 4)") >= 0, str("exec child failure: ", so));

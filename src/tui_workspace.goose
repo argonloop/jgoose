@@ -5,7 +5,7 @@ import src.look;
 import src.tui_lanes;
 
 // One row per changed file: the line counts add up over its edits, the preview is the latest edit.
-struct Change { plus: i64, minus: i64, label: u8[..256], preview: u8[..2048] }
+struct Change { plus: i64, minus: i64, label: u8[..256], preview: u8[..2048], path: u8[..4096] }
 var edits:    Change[>..];
 var tests:    u8[>..];
 var selected: i64 = 0;
@@ -43,7 +43,7 @@ fn totals() -> i64, i64 {
 }
 
 // Keep only recent tool previews, including for turns before a view switch.
-fn record(name: const u8[:], label: const u8[:], preview: const u8[:], ok: bool, testing: bool, plus: i64 = 0, minus: i64 = 0) {
+fn record(name: const u8[:], label: const u8[:], preview: const u8[:], ok: bool, testing: bool, plus: i64 = 0, minus: i64 = 0, path: const u8[:] = "") {
     if testing {
         var prev: u8[>..] = []; prev.append(tests); tests.clear();
         tests.append(if ok { "✓ " } else { "✗ " }); tests.append(label); tests.push('\n');
@@ -51,10 +51,12 @@ fn record(name: const u8[:], label: const u8[:], preview: const u8[:], ok: bool,
         each_split(prev, '\n') { if it.len > 0 && n < 3 { tests.append(it); tests.push('\n'); n++; } };
     }
     guard ok && (name == "edit" || name == "write" || name == "multiedit");
-    // Another edit of a listed file replaces its row and moves it to the end.
+    // Another edit of a listed file replaces its row and moves it to the end. The label can be cut, the path is not.
+    let whole = if path.len > 0 { path } else { label };
+    let key = whole[max(whole.len - 4096, 0)..];
     var p = plus; var m = minus;
     var at: i64 = -1;
-    for i in 0..edits.len { if edits[i].label[..] == label[..min(256, label.len)] { at = i; } }
+    for i in 0..edits.len { if edits[i].path[..] == key { at = i; } }
     if at >= 0 {
         p += edits[at].plus; m += edits[at].minus;
         let from = at + 1;
@@ -65,8 +67,9 @@ fn record(name: const u8[:], label: const u8[:], preview: const u8[:], ok: bool,
         for i in 1..edits.len { edits[i - 1] = edits[i]; }
         edits.resize(31);
     }
-    var e = Change { plus: p, minus: m, label: [], preview: [] };
+    var e = Change { plus: p, minus: m, label: [], preview: [], path: [] };
     for c in label[..min(256, label.len)] { e.label.push(c); }
+    for c in key { e.path.push(c); }
     for c in preview[..min(2048, preview.len)] { e.preview.push(c); }
     edits.push(e); selected = edits.len - 1;
 }

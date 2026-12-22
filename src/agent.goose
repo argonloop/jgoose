@@ -65,8 +65,7 @@ let GATE_DENY:   i32 = 2;   // user said no: error result, turn ends
 // Permission check for one tool call. May ask the user via ui::choose. On refuse/deny, out holds the message.
 fn gate(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>..]&) -> i32 {
     guard mutating(name) else { return gate_reach(cfg, name, input, out); }
-    // Shift+Tab during a turn counts from the next call on: cfg.mode is only updated when the turn ends.
-    let mode = if tv::active { tv::mode } else { cfg.mode };
+    let mode = tv::live_mode(cfg);   // Shift+Tab during a turn counts from the next call on
     if mode == jc::MODE_PLAN {
         out.append(str("refused: jgoose is in plan mode (read-only), so '", name, "' is not allowed. Research with read-only tools and present a plan instead; the user will switch modes to implement it."));
         return GATE_REFUSE;
@@ -230,13 +229,16 @@ fn mark_untrusted(cfg: const jc::Config&, name: const u8[:], input: const u8[:])
     else if inj::external(name) { inj::mark(cfg, name, true); }
 }
 
+var admitted = false;   // the last call got past the gate and its hooks, so it ran
 // tools::exec behind the permission gate. denied is set when the user said no (the turn should end).
 fn exec_tool(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>..]&, denied: bool&) -> bool {
+    admitted = false;
     let g = gate(cfg, name, input, out);
     if g == GATE_DENY { denied = true; return false; }
     if g == GATE_REFUSE { return false; }
     var reason: u8[>..] = [];
     if !hooks::pre_tool(cfg, name, input, reason) { out.append(reason); return false; }
+    admitted = true;
     let ok = tools::exec(cfg, name, input, out);
     mark_untrusted(cfg, name, input);
     hooks::post_tool(cfg, name, input, out, ok);
@@ -309,7 +311,7 @@ fn run_turn(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) -
     undo::begin_turn(cfg, label);
     meta::begin(cfg, str(cfg.model, "@", config::provider_label(cfg)), proof::check, usage.cost_usd);
     inj::sync(cfg, history);
-    if cfg.mode != jc::MODE_PLAN { proof::begin(cfg); }
+    proof::begin(cfg, label);   // also in plan mode: the user can leave it during the turn
     let ok = steps_loop(cfg, history, usage, label);
     meta::update(cfg, usage.cost_usd);
     return ok;
@@ -327,6 +329,7 @@ fn steps_loop(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&,
     var steps = 0;
     var limit = STEP_LIMIT;
     var calls = 0; var reminded = false;
+    var owed = tv::live_mode(cfg) != jc::MODE_PLAN || proof::carried(cfg);   // --until: a turn that only planned has nothing to check
     loop {
         steps++;
         if steps > limit {   // long tasks are normal: ask instead of dropping the turn
@@ -355,9 +358,10 @@ fn steps_loop(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&,
                 ui::tool_start(b.name, b.text);
                 sys::tool_cancelled = false;
                 ok = exec_tool(cfg, b.name, b.text, out, denied);
-                ui::tool_end(b.name, out, !ok);
+                ui::tool_end(b.name, out, !ok, tools::bash_exit);
                 cancelled = sys::tool_cancelled;
                 calls++;
+                if admitted && mutating(b.name) { owed = true; }   // a failed command can have changed files too
                 if !reminded && !cfg.headless && calls >= REMIND_AFTER {
                     reminded = true;
                     var list: u8[>..] = []; tools::todo_lines(list);
@@ -368,7 +372,12 @@ fn steps_loop(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&,
         } }
         if results.len == 0 {
             if last_is_empty(history) { ui::error("the model ended its turn with an empty reply; send a message to continue"); }
-            if proof::check.len == 0 || cfg.mode == jc::MODE_PLAN { return true; }
+            if proof::check.len == 0 || !owed { return true; }
+            if tv::live_mode(cfg) == jc::MODE_PLAN {   // it runs a shell command, and unchecked work must not look finished
+                proof::carry(cfg);
+                ui::error(str("the check was not run (", proof::check, "): plan mode is on. Leave it with Shift+Tab and send a message to run the check"));
+                return false;
+            }
             if inj::suspends(cfg, "bash") {   // the model may have been talked into changing what the check runs
                 var inp: u8[>..] = []; inp.push('{'); json::format_key(inp, "command"); json::format_string(inp, proof::check); inp.push('}');
                 var no:  u8[>..] = [];
@@ -379,7 +388,7 @@ fn steps_loop(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&,
             let code = proof::run(cfg, o, why);
             if sys::run_cancelled() != 0 { sys::tool_cancelled = true; ui::error("cancelled"); return false; }
             if code == 0 {
-                let bad = proof::write_receipt(cfg, label, o, usage.cost_usd);
+                let bad = proof::write_receipt(cfg, proof::task, o, usage.cost_usd);
                 ui::info(str("check passed (attempt ", proof::tries, ")", if proof::receipt.len > 0 { ", receipt: " } else { "" }, proof::receipt));
                 if bad.len > 0 { ui::error(str("the check passed, but ", bad)); }
                 return true;

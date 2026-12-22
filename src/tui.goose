@@ -138,9 +138,10 @@ fn unqueue() {
     guard tv::queued.len > 0;
     var t: u8[>..] = [];
     for c in tv::queued { t.push(if c == 0 { '\n' } else { c }); }
-    t.append(tv::inp);
+    if tv::inp.len > 0 { t.append(tv::inp); } else { t.pop(); }   // no line break after the last message
     tv::queued.clear();
-    tv::set_input(trim_end(t));
+    let back = tv::inp.len - tv::cur;   // the cursor stays where it is in the draft
+    tv::set_input(t); tv::cur -= back;
     tv::note.clear(); tv::note.append("Queued text not sent");
 }
 
@@ -164,10 +165,10 @@ fn turn(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, msg: const 
     tv::lc_dirty = true;   // segments rendered as "live" (streaming reasoning) get their final form
     cfg.mode = tv::mode;   // Shift+Tab pressed during the turn
     // Queued messages were written for a turn that completes. After a cancel, an error or a denied tool call (the
-    // history then ends with tool results, not with a reply) the user decides again.
+    // history then ends with tool results, not with a reply) or an empty reply the user decides again.
     var answered = false;
     for m in history { answered = m.role != jc::USER; }
-    if !finished || !answered { unqueue(); }
+    if !finished || !answered || agent::last_is_empty(history) { unqueue(); }
     if keep { session::save(cfg, history); return; }
     var kept: jc::Msg[>..] = [];
     var i = 0;

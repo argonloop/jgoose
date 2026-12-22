@@ -103,10 +103,6 @@ fn main() {
     var pdoc: json::Node[>..] = []; var pdec: u8[>..] = [];
     let proot, _pe = json::parse(pl, pdoc, pdec);
     check("hooks: payload valid JSON for invalid input", proot != null, pl);
-    cfg.mode = jc::MODE_PLAN;
-    var rs: u8[>..] = [];
-    check("hooks: skipped in plan mode for blocked tools", hooks::pre_tool(cfg, "bash", "{\"command\":\"rm x\"}", rs), rs);
-    cfg.mode = jc::MODE_NORMAL;
     out.clear(); ok = tools::exec(cfg, "write", "{\"file_path\":\".jgoose/hooks.json\",\"content\":\"{}\"}", out);
     check("hooks: tools cannot write project hooks", !ok, out);
     var st: u8[>..] = []; hooks::status(cfg, st);

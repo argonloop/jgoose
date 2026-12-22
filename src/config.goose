@@ -188,6 +188,7 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
             else if key == "router" { router::on = json::read_bool(r); }
             else if key == "budget" { router::budget_usd = json::read_number(r); }
             else if key == "effort" { effort::set(json::read_string(r, scratch)); }
+            else if key == "thinking" { look::think_full = json::read_string(r, scratch) == "full"; }
             else if key == "appearance" { theme::light = json::read_string(r, scratch) == "light"; }
             else if key == "theme" { legacy = true; theme::color = max(theme::index_color(json::read_string(r, scratch)), 0); }
             else if key == "spinner" { legacy = true; theme::shape = max(theme::index_shape(json::read_string(r, scratch)), 0); }
@@ -336,7 +337,7 @@ fn keep_router_keys(text: const u8[:], out: u8[>..]&) {
     guard text.len > 0 else { return; }
     var r = json::reader(text);
     json::each_member(r) { key =>
-        let keep = key == "budget" || key == "effort" || key == "router" || key == "router_cheap" || key == "router_strong"
+        let keep = key == "budget" || key == "effort" || key == "thinking" || key == "router" || key == "router_cheap" || key == "router_strong"
             || key == "theme" || key == "spinner" || key == "ui" || key == "tui" || key == "appearance";
         var k: u8[>..] = []; k.append(key);
         let a = r.pos;
@@ -346,7 +347,11 @@ fn keep_router_keys(text: const u8[:], out: u8[>..]&) {
 }
 
 // Writes the /effort choice into <home>/config.json and keeps every other key as it is. False when the file is broken.
-fn save_effort(cfg: const jc::Config&) -> bool {
+fn save_effort(cfg: const jc::Config&) -> bool { return save_member(cfg, "effort", if effort::at >= 0 { effort::level() } else { "" }); }
+// Writes the /thinking choice; short is the default and leaves no key.
+fn save_thinking(cfg: const jc::Config&) -> bool { return save_member(cfg, "thinking", if look::think_full { "full" } else { "" }); }
+// Sets one string member of <home>/config.json, or removes it when value is empty, keeping every other key.
+fn save_member(cfg: const jc::Config&, name: const u8[:], value: const u8[:]) -> bool {
     let path = str(cfg.home, "/config.json");
     var text: u8[>..] = [];
     var body: u8[>..] = [];   // every member as ",\n  key: value"; the leading comma is dropped below
@@ -356,11 +361,11 @@ fn save_effort(cfg: const jc::Config&) -> bool {
             var k: u8[>..] = []; k.append(key);
             let a = r.pos;
             json::skip(r);
-            if k != "effort" && r.pos > a { body.append(",\n  "); json::format_key(body, k); body.append(trim(text[a..r.pos])); }
+            if k != name && r.pos > a { body.append(",\n  "); json::format_key(body, k); body.append(trim(text[a..r.pos])); }
         };
         if !json::finish(r) { return false; }
     }
-    if effort::at >= 0 { body.append(",\n  "); json::format_key(body, "effort"); json::format_string(body, effort::level()); }
+    if value.len > 0 { body.append(",\n  "); json::format_key(body, name); json::format_string(body, value); }
     var out: u8[>..] = []; out.push('{');
     if body.len > 0 { out.append(body[1..]); }
     out.append("\n}\n");

@@ -450,7 +450,7 @@ fn sentence_ends(text: const u8[:], ends: i64[>..]&) {
 fn think_summary(text: const u8[:], live: bool, out: u8[>..]&) {
     var ends: i64[>..] = [];
     sentence_ends(text, ends);
-    let cut = ends.len > THINK_SENTENCES;
+    let cut = !look::think_full && ends.len > THINK_SENTENCES;
     var a: i64 = 0; var b: i64 = text.len;
     if cut && live { a = ends[ends.len - THINK_SENTENCES - 1]; out.append("… "); }
     else if cut { b = ends[THINK_SENTENCES - 1]; }
@@ -531,7 +531,7 @@ fn render_styled(kind: u8, text: const u8[:], width: i64, live: bool, prev: u8, 
         var s: u8[>..]  = []; think_summary(text, live, s);
         var a: i64[>..] = []; var b: i64[>..] = [];
         wrap_spans(s, max(tw - ind - 3, 10), a, b);
-        let k0 = if live { max(a.len - THINK_ROWS, 0) } else { 0 };
+        let k0 = if live && !look::think_full { max(a.len - THINK_ROWS, 0) } else { 0 };
         var p1: u8[>..] = []; p1.append(lead); p1.append("\x1b[2m✻\x1b[0m ");
         var p2: u8[>..] = []; p2.append(lead); p2.append("  ");
         var n = 0;
@@ -649,7 +649,7 @@ fn render_body(kind: u8, text: const u8[:], width: i64, live: bool) {
         var s: u8[>..]  = []; think_summary(text, live, s);
         var a: i64[>..] = []; var b: i64[>..] = [];
         wrap_spans(s, max(width - 3, 10), a, b);
-        let k0 = if live { max(a.len - THINK_ROWS, 0) } else { 0 };
+        let k0 = if live && !look::think_full { max(a.len - THINK_ROWS, 0) } else { 0 };
         var n = 0;
         var ts: u8[>..] = []; think_style(ts);
         for k in k0..a.len { emit(if n == 0 { "\x1b[2m✻\x1b[0m " } else { "  " }, ts, s[a[k]..b[k]]); n++; }

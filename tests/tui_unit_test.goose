@@ -140,6 +140,9 @@ fn main() {
     var ts: u8[>..] = [];
     tv::think_summary("One. Two! Three? Four. Five.", false, ts); check(ts == "One. Two! Three? …", str("think final: first 3 sentences (", ts, ")"));
     ts.clear(); tv::think_summary("One. Two! Three? Four. Five is stream", true, ts); check(ts == "… Three? Four. Five is stream", str("think live: latest sentences (", ts, ")"));
+    look::think_full = true;
+    ts.clear(); tv::think_summary("One. Two! Three? Four. Five.", false, ts); check(ts == "One. Two! Three? Four. Five.", str("think full: every sentence (", ts, ")"));
+    look::think_full = false;
     ts.clear(); tv::think_summary("Short. Two.", false, ts); check(ts == "Short. Two.", "think: short text unchanged");
     ts.clear(); tv::think_summary("v1.2 is out. a\n\nb. c. d.", false, ts); check(ts == "v1.2 is out. a b. …", str("think: decimals and paragraphs (", ts, ")"));
     // pastes

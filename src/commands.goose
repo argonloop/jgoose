@@ -53,7 +53,7 @@ let NAMES = ["help", "model", "resume", "clear", "compact", "undo", "cost", "ui"
              "commit", "commit-push", "merge", "plan", "improve", "refactor", "orchestrate", "review", "fix", "triage", "btw",
              "init", "memory", "permissions", "plan-mode",
              "export", "copy", "fallback", "mcp", "hooks",
-             "sandbox", "audit", "keys", "budget", "router", "effort", "local", "branch", "try", "compare",
+             "sandbox", "audit", "keys", "budget", "router", "effort", "thinking", "local", "branch", "try", "compare",
              "until", "guard", "rules", "receipt", "jobs", "version", "id", "quit", "exit"];
 let SHORT = ["Show commands, or /help <command>", "Pick a model (picker), or /model <id>[@provider]", "List or resume sessions (/resume <id>)",
              "Clear conversation and start a fresh session", "Summarize history to free context",
@@ -76,7 +76,7 @@ let SHORT = ["Show commands, or /help <command>", "Pick a model (picker), or /mo
              "Show MCP servers and tools", "Show configured tool hooks",
              "Sandbox for tools (/sandbox on|off|status)", "Tamper-evident activity log (/audit verify)", "Post-quantum keys (/keys init|show)",
              "Session spending cap (/budget <usd>|off)", "Pick cheap or strong model per turn (/router on|off)",
-             "How hard the model thinks (/effort low|medium|high|off)", "Use a local model (/local [model])",
+             "How hard the model thinks (/effort low|medium|high|off)", "How much reasoning to show (/thinking short|full)", "Use a local model (/local [model])",
              "Branch the session at a message (/branch [N])", "Try two approaches in parallel worktrees (/try a | b)", "Compare /try results",
              "A turn is done only when this command passes (/until <command>|off)", "Injection guard (/guard on|off|trust)",
              "Commands always allowed in this project (/rules remove <n>)", "Receipts of checked work (/receipt verify <file>)",
@@ -144,6 +144,7 @@ fn long_help(name: const u8[:], out: u8[>..]&) -> bool {
     else if name == "memory" { out.append("/memory\nShow the instruction files loaded into the system prompt (AGENTS.md, CLAUDE.md, JGOOSE.md) and the global memory path.\n\n#<note>\nAppend a project note to ./JGOOSE.md."); }
     else if name == "permissions" { out.append("/permissions\nShow the permission mode, --yes state and the tools allowed for this session.\n\n/permissions reset\nClear the session allow-list."); }
     else if name == "plan-mode" { out.append("/plan-mode\nToggle plan mode: read-only research and planning, write/edit/bash are refused."); }
+    else if name == "thinking" { out.append("/thinking\nShow the current setting.\n\n/thinking short\nShow reasoning as a 3-sentence summary (the default).\n\n/thinking full\nShow the whole reasoning text. Saved in config.json."); }
     else if name == "ui" { out.append("/ui [focus|minimal|swarm|light|dark]\nPreview with ↑↓, Enter to save, Esc to cancel. Press 1–3 to switch directly.\nFocus: quiet chat with clickable tool previews. Minimal: compact chat with optional edits and tests. Swarm: agents and tasks.\nCtrl+O toggles tool output. In Minimal and Swarm, Ctrl+B toggles the panel and Ctrl+N/P selects a row.\n/ui light and /ui dark switch the colours of the workspaces. Dark is the default."); }
     else if cmdsb::help(name, out) || cmdau::help(name, out) || cmdmd::help(name, out) || cmdbr::help(name, out) || cmdtr::help(name, out) {}
     else {
@@ -234,7 +235,7 @@ fn key_set(name: const u8[:]) -> bool { var k: u8[>..] = []; return ::env(name, 
 
 // Sections of /help: a title, a tab, then command names from NAMES. A name missing here is listed under "Other".
 let GROUPS = ["Session\tresume sessions clear compact rewind branch save unsave rename export copy cls info id quit",
-              "Model and cost\tmodel effort local router fallback cost budget usage context",
+              "Model and cost\tmodel effort thinking local router fallback cost budget usage context",
               "Changes and git\tundo git commit commit-push merge review try compare",
               "Agent tasks\tplan plan-mode orchestrate improve refactor fix triage btw until receipt jobs todos",
               "Safety\tpermissions rules sandbox guard hooks audit keys",
@@ -796,6 +797,15 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
         var un: u8[>..] = []; mcp::untrusted_notice(cfg, un);
         if un.len > 0 { out.push('\n'); out.append(un); }
         ui::info(trim_end(out)); return NONE;
+    }
+    if cmd == "thinking" {
+        if arg.len == 0 { ui::info(str("thinking: ", if look::think_full { "full" } else { "short" }, " · /thinking short|full")); return NONE; }
+        guard arg == "short" || arg == "full" else { ui::error("Use /thinking short or /thinking full."); return NONE; }
+        look::think_full = arg == "full";
+        tv::lc_dirty = true;   // rows already laid out hold the old summary
+        if config::save_thinking(cfg) { ui::hint(str("Thinking: ", arg)); }
+        else { ui::error("Thinking changed for this session only: cannot write config.json"); }
+        return NONE;
     }
     if cmd == "ui" {
         if arg.len == 0 { var out: u8[>..] = []; look::show(out); ui::info(out); }

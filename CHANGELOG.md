@@ -41,7 +41,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Symbols such as ✅ and ⭐ count as two columns, so table columns line up.
 - Plain mode respects `NO_COLOR`.
 - Files changed with `multiedit` are listed by name in the Minimal panel. Before, they shared one row called `multiedit`.
-- A model the OpenRouter catalog does not list yet uses the context window of the closest older version in its family, so automatic compaction and the context meter work for it. Before, its window counted as unknown and automatic compaction never ran. Its price stays unknown.
+- A model the OpenRouter catalog does not list yet uses the context window of the closest older version in its family, so automatic compaction and the context meter work for it. The Claude subscription's short names (`sonnet`, `opus`, `haiku`) use the window of the newest listed version, and names ending in `[1m]` use 1M tokens. Before, the window counted as unknown and automatic compaction never ran. The price of an unlisted model stays unknown.
 - With the Claude subscription (`/login claude`), input tokens include the cached part of the prompt, so `/cost`, `/context`, the context meter and automatic compaction use the real prompt size. Before, only the few uncached tokens were counted.
 
 ### Performance

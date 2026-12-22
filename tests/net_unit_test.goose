@@ -31,6 +31,11 @@ fn win(model: const u8[:], want: i64, what: const u8[:]) {
     let got = pricing::context_window(c);
     check(got == want, str("context_window ", model, " ", what, " (got ", got, ")"));
 }
+fn alias_win(model: const u8[:], want: i64) {
+    let c = mkcfg("claude", model, DIR);
+    let got = pricing::context_window(c);
+    check(got == want, str("context_window claude ", model, " (got ", got, ")"));
+}
 fn enc(s: const u8[:], want: const u8[:]) { var o: u8[>..] = []; websearch::url_encode(s, o); eq(o, want, str("url_encode ", s)); }
 fn dec(s: const u8[:], want: const u8[:]) { var o: u8[>..] = []; websearch::url_decode(s, o); eq(o, want, str("url_decode ", s)); }
 fn cln(s: const u8[:], want: const u8[:]) { var o: u8[>..] = []; websearch::clean(s, o); eq(o, want, str("clean ", s)); }
@@ -118,13 +123,21 @@ fn main() {
         check(pricing::version_num("") == -1 && pricing::version_num("5.") == -1 && pricing::version_num("1.2.3") == -1 && pricing::version_num("5.5:batch") == -1 && pricing::version_num("latest") == -1, "version_num rejects");
         var fam: u8[>..] = [];
         fam.append("{\"fetched_at\":"); json::format_int(fam, ::time() as i64);
-        fam.append(",\"models\":[[\"anthropic/claude-opus-6\",2000000,0.1,0.1],[\"anthropic/claude-opus-5.5:batch\",7,0.1,0.1],[\"anthropic/claude-opus-5\",900000,0.1,0.1],[\"anthropic/claude-opus-5.5\",1000000,0.1,0.1],[\"anthropic/claude-opus-4.5\",200000,0.1,0.1]]}");
+        fam.append(",\"models\":[[\"anthropic/claude-opus-6\",2000000,0.1,0.1],[\"anthropic/claude-opus-5.5:batch\",7,0.1,0.1],[\"anthropic/claude-opus-5\",900000,0.1,0.1],[\"anthropic/claude-opus-5.5\",1000000,0.1,0.1],[\"anthropic/claude-opus-4.5\",200000,0.1,0.1],[\"anthropic/claude-sonnet-4.5\",200000,0.1,0.1],[\"anthropic/claude-sonnet-5.5\",1000000,0.1,0.1],[\"anthropic/claude-haiku-4.5\",200000,0.1,0.1]]}");
         ::write_file(p, fam);
         win("claude-opus-5-5", 1000000, "listed");
         win("claude-opus-5-6", 1000000, "uses 5.5");
         win("claude-opus-4-6", 200000, "uses 4.5");
         win("claude-opus-4-1", 0, "only newer versions listed");
-        win("claude-haiku-5-5", 0, "family not listed");
+        win("claude-fable-5-2", 0, "family not listed");
+        // claude CLI names without a version: window of the newest listed version of the family; "[1m]" names its own window
+        alias_win("opus", 2000000);
+        alias_win("sonnet", 1000000);
+        alias_win("haiku", 200000);
+        alias_win("opus[1m]", 1000000);
+        alias_win("claude-opus-4-5[1m]", 1000000);
+        alias_win("nope", 0);
+        alias_win("claude", 0);
         let nw = mkcfg("anthropic", "claude-opus-5-6", DIR);
         check(pricing::cost(nw, 1000000, 1000000) == 0.0, "unlisted model price stays unknown");
         // stale cache + fetch disabled (no network): stale data is still used

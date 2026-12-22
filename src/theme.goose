@@ -75,7 +75,9 @@ let TOKEN_256 = [234, 236, 235, 237, 252, 247, 243, 80, 252, 183,
 var light: bool = false;   // use the light set
 
 // Appends the escape that selects a token, as the text colour or as the background.
+// In the dark set the window and the composer take the terminal's own background, as in jcode.
 fn token(id: i64, out: u8[>..]&, back: bool = false) {
+    if back && !light && (id == SURFACE || id == INPUT) { out.append("\x1b[49m"); return; }
     let i = if light { id + TOKENS } else { id };
     if truecolor {
         let v = TOKEN_RGB[i];

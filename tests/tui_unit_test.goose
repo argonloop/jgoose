@@ -420,9 +420,9 @@ fn main() {
         theme::truecolor = was; look::workspace = 0;
         check(starts_with(lf, "\x1b[48;5;231m\x1b[38;5;235m") && find(lf, "\x1b[38;5;90mfn\x1b[39;23m\x1b[38;5;235m") >= 0, "light frame: background, text and keyword");
         check(find(lf, "\x1b[48;5;255mx\x1b[0m\x1b[48;5;231m") >= 0 && find(lf, "\x1b[38;5;124mbad") >= 0, "light frame: code background, reset and error");
-        check(starts_with(df, "\x1b[48;5;234m\x1b[38;5;252m") && find(df, "\x1b[38;5;176mfn") >= 0 && find(df, "\x1b[48;5;235mx") >= 0 && find(df, "\x1b[38;5;210mbad") >= 0,
+        check(starts_with(df, "\x1b[49m\x1b[38;5;252m") && find(df, "\x1b[38;5;176mfn") >= 0 && find(df, "\x1b[48;5;235mx") >= 0 && find(df, "\x1b[38;5;210mbad") >= 0,
               "dark frame: markdown colours stay, raw red becomes the error colour");
-        check(find(di, "\x1b[48;5;235my") >= 0, "dark frame, 256 colours: the composer keeps its own background");
+        check(find(di, "\x1b[49my") >= 0 && find(df, "\x1b[48;5;234m") < 0, "dark frame: window and composer use the terminal background");
         check(find(dt, "\x1b[48;2;43;40;36mx") >= 0, "dark frame, 24-bit: code background follows the theme");
     }
     var o9: u8[>..] = []; sys::run(str("rm -rf ", T), "/tmp", 10000, o9);

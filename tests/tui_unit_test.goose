@@ -411,9 +411,9 @@ fn main() {
         theme::light = true;
         var lf: u8[>..] = []; tv::on_surface(frame, lf);
         theme::light = false;
-        var df: u8[>..] = []; tv::on_surface(frame, df);
+        var df:  u8[>..] = []; tv::on_surface(frame, df);
         var inp: u8[>..] = []; theme::token(theme::INPUT, inp, true); inp.append("y");
-        var di: u8[>..] = []; tv::on_surface(inp, di);
+        var di:  u8[>..] = []; tv::on_surface(inp, di);
         theme::truecolor = true;
         var dt: u8[>..] = []; tv::on_surface(frame, dt);
         theme::truecolor = was; look::workspace = 0;

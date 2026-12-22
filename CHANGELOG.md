@@ -12,6 +12,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Enter during a turn queues the message and sends it when the turn completes. After a cancel, an error or a denied tool call the text goes back into the composer.
 - `/ui light` and `/ui dark` switch the colors of the three workspaces. The choice is saved in `config.json` as `appearance`; dark is the default.
 - Focus and Swarm show a short start block until the first message.
+- `/effort low|medium|high|off` sets how hard the model thinks, for OpenRouter, OpenAI and Anthropic API models. The choice is saved in `config.json` as `effort`; without it the model's own default applies.
+- The model is told to keep a task list for work with 3 or more steps, and is reminded once after 5 tool calls in a turn without one.
 
 ### Changed
 - Approval boxes show the whole command, or the lines an edit removes and adds, and say how many rows are hidden when it does not fit. The choices state their scope ("allow ALL bash commands this session"). In the chat window, the title of a shell command names the folder it runs in.

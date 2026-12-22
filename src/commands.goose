@@ -52,7 +52,7 @@ let NAMES = ["help", "model", "resume", "clear", "compact", "undo", "cost", "ui"
              "commit", "commit-push", "merge", "plan", "improve", "refactor", "orchestrate", "review", "fix", "triage", "btw",
              "init", "memory", "permissions", "plan-mode",
              "export", "copy", "fallback", "mcp", "hooks",
-             "sandbox", "audit", "keys", "budget", "router", "local", "branch", "try", "compare",
+             "sandbox", "audit", "keys", "budget", "router", "effort", "local", "branch", "try", "compare",
              "until", "guard", "rules", "receipt", "jobs", "version", "id", "quit", "exit"];
 let SHORT = ["Show commands, or /help <command>", "Pick a model (picker), or /model <id>[@provider]", "List or resume sessions (/resume <id>)",
              "Clear conversation and start a fresh session", "Summarize history to free context",
@@ -74,13 +74,14 @@ let SHORT = ["Show commands, or /help <command>", "Pick a model (picker), or /mo
              "Show/set the fallback model (/fallback <model>|off)",
              "Show MCP servers and tools", "Show configured tool hooks",
              "Sandbox for tools (/sandbox on|off|status)", "Tamper-evident activity log (/audit verify)", "Post-quantum keys (/keys init|show)",
-             "Session spending cap (/budget <usd>|off)", "Pick cheap or strong model per turn (/router on|off)", "Use a local model (/local [model])",
+             "Session spending cap (/budget <usd>|off)", "Pick cheap or strong model per turn (/router on|off)",
+             "How hard the model thinks (/effort low|medium|high|off)", "Use a local model (/local [model])",
              "Branch the session at a message (/branch [N])", "Try two approaches in parallel worktrees (/try a | b)", "Compare /try results",
              "A turn is done only when this command passes (/until <command>|off)", "Injection guard (/guard on|off|trust)",
              "Commands always allowed in this project (/rules remove <n>)", "Receipts of checked work (/receipt verify <file>)",
              "Background runs (/jobs show|log|stop|resume <id>)",
              "Show jgoose version", "Show session ID and version", "Exit jgoose", "Exit jgoose"];
-let UNAVAILABLE = ["effort", "fast", "mobile", "cloud", "cache", "provider-test-coverage", "refresh-model-list", "agents", "swarm-prompt",
+let UNAVAILABLE = ["fast", "mobile", "cloud", "cache", "provider-test-coverage", "refresh-model-list", "agents", "swarm-prompt",
                    "subagent", "observe", "splitview", "merge-remote-release", "fast-release", "fast-macos-release", "remote-release",
                    "catchup", "back", "subagent-model", "autoreview", "autojudge", "judge", "log", "goals", "swarm", "loop",
                    "overnight", "jarvis", "voice", "dictate", "poke", "transfer", "reload", "restart", "rebuild", "selfdev", "fork",
@@ -232,7 +233,7 @@ fn key_set(name: const u8[:]) -> bool { var k: u8[>..] = []; return ::env(name, 
 
 // Sections of /help: a title, a tab, then command names from NAMES. A name missing here is listed under "Other".
 let GROUPS = ["Session\tresume sessions clear compact rewind branch save unsave rename export copy cls info id quit",
-              "Model and cost\tmodel local router fallback cost budget usage context",
+              "Model and cost\tmodel effort local router fallback cost budget usage context",
               "Changes and git\tundo git commit commit-push merge review try compare",
               "Agent tasks\tplan plan-mode orchestrate improve refactor fix triage btw until receipt jobs todos",
               "Safety\tpermissions rules sandbox guard hooks audit keys",
@@ -812,7 +813,7 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
     }
     if cmd == "sandbox" { return cmdsb::run(cfg, history, usage, cmd, arg, prompt); }
     if cmd == "audit" || cmd == "keys" { return cmdau::run(cfg, history, usage, cmd, arg, prompt); }
-    if cmd == "budget" || cmd == "router" || cmd == "local" { return cmdmd::run(cfg, history, usage, cmd, arg, prompt); }
+    if cmd == "budget" || cmd == "router" || cmd == "effort" || cmd == "local" { return cmdmd::run(cfg, history, usage, cmd, arg, prompt); }
     if cmd == "until" || cmd == "guard" || cmd == "rules" || cmd == "receipt" || cmd == "jobs" { return cmdtr::run(cfg, cmd, arg); }
     if cmd == "branch" || cmd == "try" || cmd == "compare" { return cmdbr::run(cfg, history, usage, cmd, arg, prompt); }
     if cmd == "hooks" {

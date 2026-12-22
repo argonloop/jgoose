@@ -31,6 +31,7 @@ var pending_note: u8[>..] = [];
 fn system_prompt(cfg: const jc::Config&, out: u8[>..]&) {
     out.append("You are jgoose, a helpful, proactive, persistent coding agent running in a terminal. ");
     out.append("Use the tools to inspect and change files and run commands. Be concise.");
+    out.append(" For work with 3 or more steps, first record the steps with the todo tool, then set each one to in_progress when you start it and to completed when it is done.");
     out.append(str("\n\nYou are running as model `", cfg.model, "` via ", config::provider_label(cfg), ". "));
     out.append("If asked which model you are, answer with exactly this model id; do not guess a different version from memory.");
     amem::env_info(cfg, out);
@@ -314,12 +315,18 @@ fn run_turn(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) -
     return ok;
 }
 
+// Models often start long work without a task list. After this many tool calls in a turn without one, the model is
+// reminded once, at the end of a tool result: that needs no extra request and does not count as a user message.
+let REMIND_AFTER: i64 = 5;
+let REMINDER = "\n\n[jgoose] No task list yet. If more than 2 steps are left, record them with the todo tool now and keep it current. Do not reply to this note.";
+
 fn steps_loop(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, label: const u8[:]) -> bool {
     flush_note(history);
     var system: u8[>..] = []; system_prompt(cfg, system);
     var schema: u8[>..] = []; tools::schema_json(schema);
     var steps = 0;
     var limit = STEP_LIMIT;
+    var calls = 0; var reminded = false;
     loop {
         steps++;
         if steps > limit {   // long tasks are normal: ask instead of dropping the turn
@@ -350,6 +357,12 @@ fn steps_loop(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&,
                 ok = exec_tool(cfg, b.name, b.text, out, denied);
                 ui::tool_end(b.name, out, !ok);
                 cancelled = sys::tool_cancelled;
+                calls++;
+                if !reminded && !cfg.headless && calls >= REMIND_AFTER {
+                    reminded = true;
+                    var list: u8[>..] = []; tools::todo_lines(list);
+                    if list.len == 0 { out.append(REMINDER); }
+                }
             }
             results.push(jc::Block { kind: jc::TOOL_RESULT, is_error: !ok, id: copy(b.id), name: copy(b.name), text: copy(out) });
         } }

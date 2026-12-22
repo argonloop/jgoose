@@ -58,6 +58,30 @@ typeahead_case() {
     for _ in $(seq 100); do [ -e "$work/ahead/proj/started" ] && break; sleep 0.1; done
     sleep 0.3; tmux -L "$sock" send-keys -t ahead -l "next question"
     wait_for ahead "bash said: fin42" 8 && cap ahead | grep -qF "next question"; report ahead $? "text typed while a command runs stays in the composer"; }
+# Typed text shows while the command still runs, not when it ends, and Enter queues it.
+echo_case() {
+    open_win echo "--allow bash"
+    say echo "BASHCMD: touch started; sleep 5; touch finished"
+    for _ in $(seq 100); do [ -e "$work/echo/proj/started" ] && break; sleep 0.1; done
+    sleep 0.3; tmux -L "$sock" send-keys -t echo -l "typed now"
+    wait_for echo "typed now" 1 && tmux -L "$sock" send-keys -t echo Enter && wait_for echo "queued: typed now" 1 \
+        && [ ! -e "$work/echo/proj/finished" ]; report echo $? "text typed while a command runs shows at once and can be queued"; }
+# A paste that arrives in pieces: control bytes in a later piece are still pasted text, and the text reaches the composer.
+split_paste_case() {
+    open_win split "--allow bash"
+    say split "BASHCMD: touch started; sleep 3; echo fin\$((40+2))"
+    for _ in $(seq 100); do [ -e "$work/split/proj/started" ] && break; sleep 0.1; done
+    sleep 0.3; hex split 1b 5b 32 30 30 7e 70 61 73; sleep 0.4; hex split 03 74 65; sleep 0.4; hex split 64 1b 5b 32 30 31 7e
+    wait_for split "bash said: fin42" 8 && cap split | grep -qE '❯ pas.?ted'; report split $? "a paste that arrives in pieces does not cancel and stays in the composer"; }
+# A paste that never ends must not hold up the command's own timeout.
+stalled_paste_case() { local i
+    open_win stall "--allow bash"
+    say stall 'SEQ: [["bash",{"command":"touch started; sleep 7; touch finished","timeout_ms":2000}]]'
+    for _ in $(seq 100); do [ -e "$work/stall/proj/started" ] && break; sleep 0.1; done
+    hex stall 1b 5b 32 30 30 7e 61
+    for i in $(seq 9); do sleep 0.9; hex stall 61; done &
+    wait_for stall "timed out after 2000" 5 && [ ! -e "$work/stall/proj/finished" ]; report stall $? "an unfinished paste does not delay the command timeout"
+    wait; }
 # Enter during a turn queues the message. It is sent when the turn completes, and a draft typed after it stays.
 queue_case() {
     open_win queue ""
@@ -178,6 +202,23 @@ prompt_case() { local s=$1 keys=$2 label=$3
     [ ! -e "$work/$s/proj/ran" ] && cap "$s" | grep -q "Enter confirm" \
         && tmux -L "$sock" send-keys -t "$s" 1 && wait_for "$s" "bash said:" 6 && [ -e "$work/$s/proj/ran" ]
     report "$s" $? "$label"; }
+# The box opens in the middle of a paste: the rest of the paste and the Enter typed after it must not answer it.
+prompt_paste_case() {
+    open_win ppaste ""
+    say ppaste "DELAY1 BASHCMD: touch ran"; sleep 0.4; hex ppaste 1b 5b 32 30 30 7e 70 61 73
+    wait_for ppaste "Run this command in" 5; sleep 0.8; hex ppaste 74 65 64 1b 5b 32 30 31 7e 0d; sleep 1
+    [ ! -e "$work/ppaste/proj/ran" ] && cap ppaste | grep -q "Enter confirm" \
+        && tmux -L "$sock" send-keys -t ppaste 1 && wait_for ppaste "bash said:" 6 && [ -e "$work/ppaste/proj/ran" ]
+    report ppaste $? "Enter after a paste that was still arriving does not approve a command"; }
+# Ctrl+C right after the last piece of a paste, while a check runs that does not read the keyboard: both count.
+paste_cancel_case() {
+    open_win pcancel "--allow write"
+    say pcancel "/until touch checking; sleep 5; touch checked"; sleep 0.5
+    say pcancel 'DELAY1 SEQ: [["write",{"file_path":"m.txt","content":"x"}]]'
+    sleep 0.4; hex pcancel 1b 5b 32 30 30 7e 70 61 73
+    for _ in $(seq 100); do [ -e "$work/pcancel/proj/checking" ] && break; sleep 0.1; done
+    sleep 0.3; hex pcancel 74 65 64 1b 5b 32 30 31 7e 03
+    wait_for pcancel "❯ pasted" 4 && [ ! -e "$work/pcancel/proj/checked" ]; report pcancel $? "Ctrl+C right after a paste cancels and keeps the whole paste"; }
 
 room() { while [ "$(jobs -rp | wc -l)" -gt 5 ]; do sleep 0.2; done; }   # too many windows at once make the waits run out on a small machine
 
@@ -195,6 +236,11 @@ room() { while [ "$(jobs -rp | wc -l)" -gt 5 ]; do sleep 0.2; done; }   # too ma
     compact_case &
     paid_case &
     trycheck_case &
+    echo_case &
+    split_paste_case &
+    stalled_paste_case &
+    prompt_paste_case &
+    paste_cancel_case &
     typeahead_case &
     queue_case &
     queue_esc_case &

@@ -261,7 +261,10 @@ fn t_bash(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
     let start = out.len;
     var code: i32 = -1; bash_exit = -1;
     if sys::run_start(cmd, cfg.cwd, to, out) == 0 {
-        while sys::run_step(50, out) != 0 { ui::tick(); }
+        // poll_cancel also passes typed keys to the composer and redraws. It consumes Esc, so the kill happens here.
+        while sys::run_step(50, out) != 0 {
+            if ui::poll_cancel() { sys::run_kill(); break; }
+        }
         code = sys::run_end(out);
     }
     if sys::run_cancelled() != 0 { sys::tool_cancelled = true; }

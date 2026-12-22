@@ -14,6 +14,7 @@ extern fn run(cmd: const u8[:], cwd: const u8[:], timeout_ms: i64, out: u8[>..]&
 // The same in steps, for a caller that redraws meanwhile: run_start (0 = started), run_step until it returns 0, run_end (exit code).
 extern fn run_start(cmd: const u8[:], cwd: const u8[:], timeout_ms: i64, out: u8[>..]&) -> i32 = "jc_run_start";
 extern fn run_step(wait_ms: i32, out: u8[>..]&) -> i32 = "jc_run_step";
+extern fn run_kill() = "jc_run_abort";   // the user cancelled: kills the running command, then call run_end
 extern fn run_end(out: u8[>..]&) -> i32 = "jc_run_end";
 extern fn run_cancelled() -> i32 = "jc_run_cancelled";  // 1 if the user cancelled the last run() command
 // Set by a tool when the user pressed Esc / Ctrl+C while it ran. agent::run_turn resets and reads it; tool output
@@ -26,6 +27,7 @@ extern fn isatty(fd: i32) -> i32 = "jc_isatty";
 extern fn term_raw(enable: i32) -> i32 = "jc_term_raw";        // 1 enter raw mode, 0 restore
 extern fn term_size() -> i32 = "jc_term_size";                 // rows * 65536 + cols
 extern fn read_byte(timeout_ms: i32) -> i32 = "jc_read_byte";  // byte, -1 timeout, -2 EOF
+extern fn paste_open(on: i32) = "jc_paste_open";               // 1 while a paste is partly read: its bytes are not keys
 extern fn term_write(s: const u8[:]) = "jc_term_write";        // unbuffered write to fd 1
 
 // Child processes with pipes (MCP stdio servers, parallel subagents).

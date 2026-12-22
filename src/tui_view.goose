@@ -84,9 +84,8 @@ var files_root:   u8[>..]; // cwd for @file completion
 var lanes:        u8[>..]; // subagent lanes for the live dashboard: "state\tdesc\tseconds\tcost_usd\n" per lane (state: run|ok|err|wait)
 
 // bracketed paste
-var paste_at: i64 = 0;
-var pastes:   u8[>..];    // collapsed pastes, each followed by 0x00
-var npastes:  i64 = 0;
+var pastes:  u8[>..];     // collapsed pastes, each followed by 0x00
+var npastes: i64 = 0;
 
 // modal picker (ui::choose, /resume, Ctrl+R)
 var pk_on:     bool = false;
@@ -868,20 +867,42 @@ fn edit_key(k: i32) -> bool {
 
 // ---------- bracketed paste ----------
 
-// Reads a bracketed paste literally up to ESC[201~ (no byte acts as a key), neutralizes
-// control bytes, and inserts it with one splice (big pastes collapse to a tag).
-fn paste_read() {
-    pasting = true; paste_at = cur;
-    var raw: u8[>..] = [];
-    let END = "\x1b[201~";
-    var m = 0;   // bytes of END matched so far
+// A bracketed paste is read literally up to ESC[201~ (no byte acts as a key). It can arrive in pieces, so read_key
+// takes what is there and returns: a slow paste must not hold up the command or the redraw that runs meanwhile.
+let PASTE_END = "\x1b[201~";
+let PASTE_IDLE = 2.0;          // seconds without a byte that end a broken paste
+var paste_raw: u8[>..] = [];   // body so far
+var paste_m = 0;               // bytes of PASTE_END matched so far
+var paste_last: f64 = 0.0;     // when the last byte came
+
+fn paste_open() {
+    pasting = true; sys::paste_open(1);
+    paste_raw.clear(); paste_m = 0; paste_last = ::clock();
+}
+
+// Reads what has arrived of the open paste. KEY_PASTED when it is complete, KEY_NONE while more is to come.
+fn paste_step(timeout_ms: i32) -> i32 {
+    var wait = timeout_ms;
     loop {
-        let b = sys::read_byte(if m > 0 { 100 } else { 2000 });
-        guard b >= 0 else { break; }   // timeout/EOF: end of a broken paste
-        if b == END[m] { m++; if m == END.len { break; } continue; }
-        if m > 0 { raw.append(END[..m]); m = 0; if b == END[0] { m = 1; continue; } }
-        raw.push(b as u8);
+        let b = sys::read_byte(wait);
+        if b == -2 { break; }
+        if b < 0 {
+            guard ::clock() - paste_last >= PASTE_IDLE else { return KEY_NONE; }
+            break;
+        }
+        wait = 0; paste_last = ::clock();
+        if b == PASTE_END[paste_m] { paste_m++; if paste_m == PASTE_END.len { break; } continue; }
+        if paste_m > 0 { paste_raw.append(PASTE_END[..paste_m]); paste_m = 0; if b == PASTE_END[0] { paste_m = 1; continue; } }
+        paste_raw.push(b as u8);
     }
+    pasting = false; sys::paste_open(0);
+    paste_insert(paste_raw);
+    paste_raw.clear();
+    return KEY_PASTED;
+}
+
+// Neutralizes control bytes and inserts the paste with one splice (big pastes collapse to a tag).
+fn paste_insert(raw: const u8[:]) {
     // \r\n and \r become \n
     var nl: u8[>..] = [];
     for k in 0..raw.len { let c = raw[k]; if c == 13 { if k + 1 < raw.len && raw[k + 1] == 10 { continue; } nl.push(10); } else { nl.push(c); } }
@@ -889,7 +910,6 @@ fn paste_read() {
     sanitize(nl, body);
     var t: u8[>..] = [];
     for c in body { if c != 0x1f { t.push(c); } }
-    pasting = false;
     guard t.len > 0;
     var lines = 1;
     let te = trim_end(t);
@@ -1021,10 +1041,12 @@ fn pick(title: const u8[:], items: const u8[:], sep: u8, filter: bool, numbered:
     var result = -1;
     // A question can open while the user is typing their next message. Keys already on their way must not answer it
     // (a typed '1' would approve a command), so they go to the composer until the keyboard is quiet for a moment.
+    // A paste that is still arriving is not quiet, however long its gaps are.
     if numbered && !pk_preview {
         draw();
         loop {
             let k = read_key(SETTLE_MS);
+            if k == KEY_NONE && pasting { continue; }
             guard k != KEY_NONE && k != KEY_EOF else { break; }
             if k == KEY_ESC || k == 3 { pk_on = false; draw(); return -1; }
             if k != 13 { edit_key(k); }
@@ -2182,6 +2204,7 @@ let ESC_WAIT: i32 = 100;
 
 // Decodes one key, waiting up to timeout_ms.
 fn read_key(timeout_ms: i32) -> i32 {
+    if pasting { return paste_step(timeout_ms); }
     let b = sys::read_byte(timeout_ms);
     if b == -2 { return KEY_EOF; }
     guard b >= 0 else { return KEY_NONE; }
@@ -2232,7 +2255,7 @@ fn read_key(timeout_ms: i32) -> i32 {
     if fin == '~' {
         if param == 1 || param == 7 { return KEY_HOME; } if param == 4 || param == 8 { return KEY_END; }
         if param == 3 { return KEY_DEL; } if param == 5 { return KEY_PGUP; } if param == 6 { return KEY_PGDN; }
-        if param == 200 { paste_read(); return KEY_PASTED; }
+        if param == 200 { paste_open(); return paste_step(0); }
     }
     return KEY_NONE;
 }

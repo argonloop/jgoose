@@ -537,6 +537,8 @@ static int32_t jc_run_cancelled(void) { return jc_run_cancel; }
    only when nothing follows it for this long (same wait as tv::read_key). */
 #define JC_ESC_WAIT_MS 100
 static int64_t jc_now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
+static int jc_in_paste = 0;   /* the TUI has read the start of a paste but not its end */
+static void jc_paste_open(int32_t on) { jc_in_paste = on; }
 /* Looks for Ctrl+C or a lone Esc in n pending input bytes. Returns the offset just after it, 0 if there is none,
    or -1 if the input ends in an Esc that may still turn out to be the start of a sequence. */
 static int jc_find_cancel(const unsigned char *b, int n) {
@@ -572,16 +574,25 @@ static int jc_input_cancel(void) {
         ssize_t n = read(0, jc_inbuf + jc_inlen, sizeof jc_inbuf - (size_t)jc_inlen);
         if (n > 0) { jc_inlen += (int)n; esc_at = 0; }
     }
-    int k = jc_find_cancel(jc_inbuf + jc_inpos, jc_inlen - jc_inpos);
+    /* The rest of an open paste is not keys and stays buffered: the TUI reads it even when a cancel follows it. */
+    int from = jc_inpos;
+    if (jc_in_paste) {
+        while (from + 6 <= jc_inlen && memcmp(jc_inbuf + from, "\x1b[201~", 6)) from++;
+        if (from + 6 > jc_inlen) { esc_at = 0; return 0; }
+        from += 6;
+    }
+    int k = jc_find_cancel(jc_inbuf + from, jc_inlen - from);
     if (k < 0) {
         int64_t now = jc_now_ms();
         if (!esc_at) esc_at = now;
         if (now - esc_at < JC_ESC_WAIT_MS) return 0;
-        k = jc_inlen - jc_inpos;
+        k = jc_inlen - from;
     }
     esc_at = 0;
     if (k <= 0) return 0;
-    jc_inpos += k;
+    if (from == jc_inpos) { jc_inpos += k; return 1; }
+    memmove(jc_inbuf + from, jc_inbuf + from + k, (size_t)(jc_inlen - from - k));
+    jc_inlen -= k;
     return 1;
 }
 
@@ -731,6 +742,9 @@ static int32_t jc_run_step(int32_t wait_ms, gs_rref out) {
     if (jc_r.timeout_ms > 0 && jc_ms_since(jc_r.t0) > jc_r.timeout_ms) { jc_run_kill(jc_r.pid); jc_r.timed_out = 1; return 0; }
     return 1;
 }
+
+/* Cancels the running command for a caller that reads the keyboard itself. Call jc_run_end next. */
+static void jc_run_abort(void) { jc_run_kill(jc_r.pid); jc_r.cancelled = 1; }
 
 /* Cleans up. Returns exit code, 124 on timeout, 130 when the user cancelled. */
 static int32_t jc_run_end(gs_rref out) {

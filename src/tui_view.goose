@@ -461,6 +461,8 @@ fn think_summary(text: const u8[:], live: bool, out: u8[>..]&) {
     if cut && !live { out.append(" …"); }
 }
 
+// Reasoning text: italic grey, as in jcode (rgb 100,100,100; 256-colour 241).
+fn think_style(out: u8[>..]&) { out.append("\x1b[3m"); tc(out, true, 100, 100, 100, 241); }
 // Rows a streaming reasoning summary always takes, so the transcript above it does not jump.
 let THINK_ROWS: i64 = 3;
 fn render_seg(kind: u8, text: const u8[:], width: i64, live: bool, prev: u8 = 0, next: u8 = 0) {
@@ -533,7 +535,8 @@ fn render_styled(kind: u8, text: const u8[:], width: i64, live: bool, prev: u8, 
         var p1: u8[>..] = []; p1.append(lead); p1.append("\x1b[2m✻\x1b[0m ");
         var p2: u8[>..] = []; p2.append(lead); p2.append("  ");
         var n = 0;
-        for k in k0..a.len { emit(if n == 0 { p1[..] } else { p2[..] }, "\x1b[2;3m", s[a[k]..b[k]]); n++; }
+        var ts: u8[>..] = []; think_style(ts);
+        for k in k0..a.len { emit(if n == 0 { p1[..] } else { p2[..] }, ts, s[a[k]..b[k]]); n++; }
         if n == 0 { emit(p1, "", ""); n++; }
         if live { while n < THINK_ROWS { emit("", "", ""); n++; } }
         return;
@@ -648,7 +651,8 @@ fn render_body(kind: u8, text: const u8[:], width: i64, live: bool) {
         wrap_spans(s, max(width - 3, 10), a, b);
         let k0 = if live { max(a.len - THINK_ROWS, 0) } else { 0 };
         var n = 0;
-        for k in k0..a.len { emit(if n == 0 { "\x1b[2m✻\x1b[0m " } else { "  " }, "\x1b[2;3m", s[a[k]..b[k]]); n++; }
+        var ts: u8[>..] = []; think_style(ts);
+        for k in k0..a.len { emit(if n == 0 { "\x1b[2m✻\x1b[0m " } else { "  " }, ts, s[a[k]..b[k]]); n++; }
         if n == 0 { emit("\x1b[2m✻\x1b[0m ", "", ""); n++; }
         if live { while n < THINK_ROWS { emit("  ", "", ""); n++; } }
         return;

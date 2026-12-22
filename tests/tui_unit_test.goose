@@ -135,6 +135,7 @@ fn main() {
     tv::vl.clear(); tv::vo.clear(); tv::vg.clear();
     tv::render_seg(tv::K_THINK, "One two three four five six seven. Eight nine ten eleven twelve thirteen. Fourteen fifteen sixteen seventeen eighteen. Nineteen twenty twenty-one twenty-two.", 30, true);
     check(tv::vo.len == tv::THINK_ROWS, "live reasoning capped to 3 rows");
+    check(find(tv::vl, "\x1b[3m\x1b[38;5;241m") >= 0 && find(tv::vl, "\x1b[2;3m") < 0, "reasoning is italic grey like jcode, not dim");
     // reasoning summaries: at most 3 sentences in the flow
     var ts: u8[>..] = [];
     tv::think_summary("One. Two! Three? Four. Five.", false, ts); check(ts == "One. Two! Three? …", str("think final: first 3 sentences (", ts, ")"));

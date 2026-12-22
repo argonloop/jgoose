@@ -19,7 +19,7 @@ fn color_err() -> bool { return sys::isatty(2) != 0 && !no_color(); }
 fn esc(code: const u8[:]) { if color_out() { ::write_stdout(code); } }
 
 let RESET = "\x1b[0m"; let DIM = "\x1b[2m"; let RED = "\x1b[31m"; let CYAN = "\x1b[36m";
-let GREEN = "\x1b[32m"; let BOLD = "\x1b[1m"; let ITAL = "\x1b[2;3m";
+let GREEN = "\x1b[32m"; let BOLD = "\x1b[1m"; let THINK = "\x1b[3;38;5;241m";   // reasoning: italic grey, as in jcode
 
 // One line, at most n bytes, newlines shown as spaces.
 fn oneline(out: u8[>..]&, s: const u8[:], n: i64) {
@@ -131,7 +131,7 @@ fn stream_thinking(s: const u8[:]) {
     if tv::active { tlane::answering = false; tv::append(tv::K_THINK, s); tv::draw_soon(); return; }
     if headless { return; }
     if !in_thinking { in_thinking = true; esc(DIM); ::write_stdout("thinking: "); esc(RESET); }
-    esc(ITAL); ::write_stdout(s); esc(RESET); ::flush_stdout(); }
+    esc(THINK); ::write_stdout(s); esc(RESET); ::flush_stdout(); }
 
 // Paths inside the project folder shown from it: "out.txt" for "<cwd>/out.txt". Chat window only.
 fn path_char(c: u8) -> bool {

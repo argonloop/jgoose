@@ -58,7 +58,7 @@ fn add_restored(after: u8[>..]&) {
 
 fn begin(cfg: const jc::Config&, label: const u8[:]) {
     tries = 0; passed = false; receipt.clear();
-    guard !carried(cfg) else { return; }
+    if carried(cfg) { task.append(str("\n\n", label)); return; }   // the receipt covers both turns
     carry_for.clear(); task.clear(); task.append(label); before.clear(); top.clear(); start_head.clear();
     started = ::time_ns() / 1000000;
     guard check.len > 0 else { return; }
@@ -75,7 +75,7 @@ fn has_line(text: const u8[:], line: const u8[:]) -> bool {
 
 // Runs the check once. Returns its exit code; on failure msg gets what to tell the model.
 fn run(cfg: const jc::Config&, out: u8[>..]&, msg: u8[>..]&) -> i32 {
-    tries++; carry_for.clear();
+    tries++;
     let code = sys::run(check, cfg.cwd, CHECK_MS, out);
     if code != 0 {
         var from = max(0, out.len - OUT_MAX);
@@ -88,7 +88,7 @@ fn run(cfg: const jc::Config&, out: u8[>..]&, msg: u8[>..]&) -> i32 {
 
 // Returns what went wrong, empty when the receipt is saved (and signed, when there are keys).
 fn write_receipt(cfg: const jc::Config&, task: const u8[:], output: const u8[:], cost: f64) -> u8[>..] {
-    passed = true;
+    passed = true; carry_for.clear();
     let dir = str(cfg.home, "/receipts");
     ::make_dir(cfg.home); ::make_dir(dir);
     var n = 1;

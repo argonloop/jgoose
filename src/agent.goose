@@ -358,7 +358,7 @@ fn steps_loop(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&,
                 ui::tool_start(b.name, b.text);
                 sys::tool_cancelled = false;
                 ok = exec_tool(cfg, b.name, b.text, out, denied);
-                ui::tool_end(b.name, out, !ok);
+                ui::tool_end(b.name, out, !ok, tools::bash_exit);
                 cancelled = sys::tool_cancelled;
                 calls++;
                 if admitted && mutating(b.name) { owed = true; }   // a failed command can have changed files too

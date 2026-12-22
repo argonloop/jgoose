@@ -252,13 +252,14 @@ fn walk_files<F>(root: const u8[:]) {
 
 // ---- tools ----
 
+var bash_exit: i32 = -1;   // exit code of the last bash call, -1 before it is known
 fn t_bash(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
     let cmd, ok = json::as_string(json::member(root, "command"));
     if !ok || cmd.len == 0 { out.append("missing 'command'"); return false; }
     var to, has = json::as_i64(json::member(root, "timeout_ms"));
     if !has || to <= 0 { to = 120000; }
     let start = out.len;
-    var code: i32 = -1;
+    var code: i32 = -1; bash_exit = -1;
     if sys::run_start(cmd, cfg.cwd, to, out) == 0 {
         while sys::run_step(50, out) != 0 { ui::tick(); }
         code = sys::run_end(out);
@@ -266,6 +267,7 @@ fn t_bash(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
     if sys::run_cancelled() != 0 { sys::tool_cancelled = true; }
     truncate(out, start);
     if code == 124 { out.append("\n[timed out after "); format(out, to); out.append(" ms]"); return false; }
+    bash_exit = code;
     if code != 0 { out.append("\n[exit code "); format(out, code); out.push(']'); }
     if out.len == start { out.append("(no output)"); }
     return true;

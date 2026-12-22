@@ -1397,12 +1397,12 @@ fn base_of(p: const u8[:]) -> i64 {
 }
 // The file name of edit i, with its parent folder when another changed file has the same name.
 fn edit_name(i: i64, out: u8[>..]&) {
-    var p: u8[>..] = []; p.append(desk::edits[i].label);
+    var p: u8[>..] = []; p.append(desk::edits[i].path);
     var b = base_of(p);
     var clash = false;
     for j in 0..desk::edits.len {
         if j != i {
-            var q: u8[>..] = []; q.append(desk::edits[j].label);
+            var q: u8[>..] = []; q.append(desk::edits[j].path);
             if q[base_of(q)..] == p[b..] { clash = true; }
         }
     }

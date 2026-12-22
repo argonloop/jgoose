@@ -384,6 +384,8 @@ fn main() {
             desk::record("edit", cut, "", true, false, 1, 0, "a/very/long/name_one"); desk::record("edit", cut, "", true, false, 2, 0, "a/very/long/name_two");
             desk::record("edit", cut, "", true, false, 4, 0, "a/very/long/name_one");
             check(desk::edits.len == 2 && desk::edits[1].plus == 5, "files with the same cut label stay apart, edits of one file add up");
+            var n0: u8[>..] = []; tv::edit_name(0, n0); var n1: u8[>..] = []; tv::edit_name(1, n1);
+            check(n0 == "name_two" && n1 == "name_one", "and are shown by their own names");
             desk::clear();
         }
         check(tv::edits_empty(), "the Minimal panel is empty without edits and test runs");

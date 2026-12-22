@@ -140,7 +140,8 @@ fn unqueue() {
     for c in tv::queued { t.push(if c == 0 { '\n' } else { c }); }
     if tv::inp.len > 0 { t.append(tv::inp); } else { t.pop(); }   // no line break after the last message
     tv::queued.clear();
-    tv::set_input(t);
+    let back = tv::inp.len - tv::cur;   // the cursor stays where it is in the draft
+    tv::set_input(t); tv::cur -= back;
     tv::note.clear(); tv::note.append("Queued text not sent");
 }
 

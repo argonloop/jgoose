@@ -75,8 +75,8 @@ queue_esc_case() {
 queue_empty_case() {
     open_win qempty ""
     say qempty "PAIDSLOW"; sleep 0.5; say qempty "next question"
-    wait_for qempty "queued: next question" 2 && tmux -L "$sock" send-keys -t qempty -l "my " && wait_for qempty "empty reply" 6 && unsent qempty \
-        && tmux -L "$sock" send-keys -t qempty -l "draft" && wait_for qempty "my draft" 2; report qempty $? "an empty reply puts a queued message back into the composer"; }
+    wait_for qempty "queued: next question" 2 && tmux -L "$sock" send-keys -t qempty -l "my t" && tmux -L "$sock" send-keys -t qempty Left && wait_for qempty "empty reply" 6 && unsent qempty \
+        && tmux -L "$sock" send-keys -t qempty -l "draf" && wait_for qempty "my draft" 2; report qempty $? "an empty reply puts a queued message back into the composer"; }
 queue_deny_case() {
     open_win qdeny ""
     say qdeny "DELAY1 BASHCMD: touch ran"; say qdeny "next question"
@@ -179,6 +179,8 @@ prompt_case() { local s=$1 keys=$2 label=$3
         && tmux -L "$sock" send-keys -t "$s" 1 && wait_for "$s" "bash said:" 6 && [ -e "$work/$s/proj/ran" ]
     report "$s" $? "$label"; }
 
+room() { while [ "$(jobs -rp | wc -l)" -gt 5 ]; do sleep 0.2; done; }   # too many windows at once make the waits run out on a small machine
+
 {
     survives wheel  "mouse wheel does not cancel"        1b 5b 3c 36 34 3b 31 30 3b 31 30 4d &
     survives arrow  "arrow key does not cancel"          1b 5b 41 &
@@ -188,6 +190,7 @@ prompt_case() { local s=$1 keys=$2 label=$3
     cancels  esc    "Esc cancels"                        1b &
     cancels  ctrlc  "Ctrl+C cancels"                     03 &
     cancels  mixed  "Esc after a wheel event cancels"    1b 5b 3c 36 34 3b 31 30 3b 31 30 4d 1b &
+    room
     marker_case &
     compact_case &
     paid_case &
@@ -195,12 +198,14 @@ prompt_case() { local s=$1 keys=$2 label=$3
     typeahead_case &
     queue_case &
     queue_esc_case &
+    room
     queue_deny_case &
     queue_empty_case &
     pending_case &
     until_case &
     until_late_case &
     queue_slash_case &
+    room
     mode_case &
     long_edit_case &
     clear_case &

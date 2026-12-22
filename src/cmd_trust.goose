@@ -52,9 +52,9 @@ fn words(s: const u8[:], out: const u8[:][>..]&) {
 fn run(cfg: jc::Config&, cmd: const u8[:], arg: const u8[:]) -> i32 {
     var out: u8[>..] = []; var ok = true;
     if cmd == "until" {
-        if arg == "off" { proof::check.clear(); out.append("check off"); }
+        if arg == "off" { proof::check.clear(); proof::carry_for.clear(); out.append("check off"); }
         else if arg.len > 2048 { ok = false; out.append("the command is too long"); }
-        else if arg.len > 0 { proof::check.clear(); proof::check.append(arg); out.append(str("from now on a turn is done only when this passes: ", arg, "\n(up to ", proof::max_tries, " attempts, /until off stops it)")); }
+        else if arg.len > 0 { proof::check.clear(); proof::carry_for.clear(); proof::check.append(arg); out.append(str("from now on a turn is done only when this passes: ", arg, "\n(up to ", proof::max_tries, " attempts, /until off stops it)")); }
         else { out.append(if proof::check.len > 0 { str("check: ", proof::check) } else { str("no check set (/until <command>)") }); }
     } else if cmd == "guard" {
         if arg == "off" { inj::off = true; sys::setenv("JGOOSE_GUARD", "off"); inj::harden(cfg); }

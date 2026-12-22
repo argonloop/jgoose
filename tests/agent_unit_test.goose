@@ -12,6 +12,8 @@ import src.agent_memory;
 import src.undo;
 import src.hooks;
 import src.subagent;
+import src.cmd_trust;
+import src.proof;
 
 var fails = 0;
 fn check(ok: bool, what: const u8[:]) { ::write_stdout("\n"); if !ok { print("FAIL ", what); fails++; } else { print("ok   ", what); } }
@@ -309,6 +311,17 @@ fn main() {
     ::delete_file(str(D, "/home/hooks.json"));
     st.clear(); hooks::status(cfg, st);
     check(starts_with(st, "no hooks configured"), "status none");
+
+    // ================= proof: a check held back by plan mode =================
+    proof::check.append("true");
+    proof::begin(cfg, "first"); proof::carry(cfg); proof::begin(cfg, "second");
+    check(proof::carried(cfg) && proof::task == "first\n\nsecond", str("a held-back check goes on in the next turn: ", proof::task));
+    var pv: u8[>..] = []; var pw: u8[>..] = [];
+    check(proof::run(cfg, pv, pw) == 0 && proof::carried(cfg), "it stays owed until its receipt is written");
+    cmdtr::run(cfg, "until", "false");
+    check(!proof::carried(cfg), "/until with another command drops it");
+    proof::begin(cfg, "third"); check(proof::task == "third", "the next turn starts afresh");
+    proof::check.clear();
 
     // ================= subagent =================
     var pd: u8[..200000] = [];

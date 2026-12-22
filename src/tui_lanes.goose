@@ -161,8 +161,8 @@ fn tool_start(name: const u8[:], about: const u8[:]) {
     set_step(v, if v == "Using" { name } else if name == "todo" { "" } else { about });
 }
 
-// A bash run counts as failed when the tool reports a non-zero exit: an "[exit code N]" line that ends its output. The
-// text of hooks and reminders comes after that. The same words elsewhere in the output are not the result.
+// For a result from a saved session, where only the text is left: an "[exit code N]" line that ends the output. The text
+// of hooks and reminders comes after that.
 fn exit_reported(output: const u8[:]) -> bool {
     var own = output[..];
     for mark in ["\n[PostToolUse hook", "\n\n[jgoose] "] { let k = find(own, mark); if k >= 0 { own = own[..k]; } }
@@ -171,11 +171,12 @@ fn exit_reported(output: const u8[:]) -> bool {
     while from > 0 && own[from] != '\n' { from--; }
     return starts_with(own[from..], "\n[exit code ");
 }
-fn tool_failed(name: const u8[:], output: const u8[:], is_error: bool) -> bool {
-    return is_error || (name == "bash" && exit_reported(output));
+// exit: the exit code of a bash call, -1 when it is not known.
+fn tool_failed(name: const u8[:], output: const u8[:], is_error: bool, exit: i32 = -1) -> bool {
+    return is_error || (name == "bash" && (if exit >= 0 { exit != 0 } else { exit_reported(output) }));
 }
-fn tool_end(name: const u8[:], output: const u8[:], is_error: bool, now: f64) {
-    let failed = tool_failed(name, output, is_error);
+fn tool_end(name: const u8[:], output: const u8[:], is_error: bool, now: f64, exit: i32 = -1) {
+    let failed = tool_failed(name, output, is_error, exit);
     if failed || testing {
         event.clear();
         if name != "bash" { event.append(name); }

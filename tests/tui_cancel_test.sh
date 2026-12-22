@@ -58,6 +58,14 @@ typeahead_case() {
     for _ in $(seq 100); do [ -e "$work/ahead/proj/started" ] && break; sleep 0.1; done
     sleep 0.3; tmux -L "$sock" send-keys -t ahead -l "next question"
     wait_for ahead "bash said: fin42" 8 && cap ahead | grep -qF "next question"; report ahead $? "text typed while a command runs stays in the composer"; }
+# Typed text shows while the command still runs, not when it ends, and Enter queues it.
+echo_case() {
+    open_win echo "--allow bash"
+    say echo "BASHCMD: touch started; sleep 5; touch finished"
+    for _ in $(seq 100); do [ -e "$work/echo/proj/started" ] && break; sleep 0.1; done
+    sleep 0.3; tmux -L "$sock" send-keys -t echo -l "typed now"
+    wait_for echo "typed now" 1 && tmux -L "$sock" send-keys -t echo Enter && wait_for echo "queued: typed now" 1 \
+        && [ ! -e "$work/echo/proj/finished" ]; report echo $? "text typed while a command runs shows at once and can be queued"; }
 # Enter during a turn queues the message. It is sent when the turn completes, and a draft typed after it stays.
 queue_case() {
     open_win queue ""
@@ -153,6 +161,7 @@ prompt_case() { local s=$1 keys=$2 label=$3
     compact_case &
     paid_case &
     trycheck_case &
+    echo_case &
     typeahead_case &
     queue_case &
     queue_esc_case &

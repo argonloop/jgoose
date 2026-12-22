@@ -732,6 +732,9 @@ static int32_t jc_run_step(int32_t wait_ms, gs_rref out) {
     return 1;
 }
 
+/* Cancels the running command for a caller that reads the keyboard itself. Call jc_run_end next. */
+static void jc_run_abort(void) { jc_run_kill(jc_r.pid); jc_r.cancelled = 1; }
+
 /* Cleans up. Returns exit code, 124 on timeout, 130 when the user cancelled. */
 static int32_t jc_run_end(gs_rref out) {
     if (jc_r.fd >= 0) close(jc_r.fd);

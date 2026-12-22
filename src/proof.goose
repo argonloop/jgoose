@@ -88,7 +88,7 @@ fn run(cfg: const jc::Config&, out: u8[>..]&, msg: u8[>..]&) -> i32 {
 
 // Returns what went wrong, empty when the receipt is saved (and signed, when there are keys).
 fn write_receipt(cfg: const jc::Config&, task: const u8[:], output: const u8[:], cost: f64) -> u8[>..] {
-    passed = true; carry_for.clear();
+    passed = true;
     let dir = str(cfg.home, "/receipts");
     ::make_dir(cfg.home); ::make_dir(dir);
     var n = 1;
@@ -129,7 +129,7 @@ fn write_receipt(cfg: const jc::Config&, task: const u8[:], output: const u8[:],
     };
     o.append("]\n}\n");
     guard ::write_file_atomic(path, o) else { return str("its receipt could not be saved: ", path); }
-    receipt.append(path);
+    receipt.append(path); carry_for.clear();
     if !pq::sign_file(cfg, o, str(path, ".sig")) && pq::have_keys(cfg) { return str("its receipt could not be signed: ", path); }
     return [];
 }

@@ -318,6 +318,10 @@ fn main() {
     check(proof::carried(cfg) && proof::task == "first\n\nsecond", str("a held-back check goes on in the next turn: ", proof::task));
     var pv: u8[>..] = []; var pw: u8[>..] = [];
     check(proof::run(cfg, pv, pw) == 0 && proof::carried(cfg), "it stays owed until its receipt is written");
+    var nowhere = copy(cfg); nowhere.home.clear(); nowhere.home.append(str(D, "/stub-file/home")); ::write_file(str(D, "/stub-file"), "x");
+    check(proof::write_receipt(nowhere, proof::task, pv, 0.0).len > 0 && proof::carried(cfg), "and when the receipt could not be saved");
+    check(proof::write_receipt(cfg, proof::task, pv, 0.0).len == 0 && !proof::carried(cfg), "a saved receipt settles it");
+    proof::carry(cfg);
     cmdtr::run(cfg, "until", "false");
     check(!proof::carried(cfg), "/until with another command drops it");
     proof::begin(cfg, "third"); check(proof::task == "third", "the next turn starts afresh");

@@ -29,6 +29,7 @@ import src.router;
 import src.look;
 import src.cmd_branch;
 import src.cmd_trust;
+import src.proof;
 import src.branch_tree;
 
 // What the caller (TUI or plain REPL) does after dispatch.
@@ -497,6 +498,7 @@ fn rewind(history: jc::Msg[>..]&, arg: const u8[:]) -> i32 {
     rewound.clear(); for m in drop { rewound.push(copy(m)); }
     rewound_at = keep.len;
     ui::info(str("rewound to message ", n, " (", rewound.len, " messages removed, /rewind undo restores)"));
+    proof::carry_for.clear();   // a check held back for a removed task is no longer owed
     return RELOAD_VIEW;
 }
 

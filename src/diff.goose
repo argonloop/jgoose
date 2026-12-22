@@ -99,19 +99,25 @@ fn trunc_line(l: const u8[:], width: i64, out: u8[>..]&) {
     }
 }
 
-// The number written at s[i], or -1 when there is none.
-fn number_at(s: const u8[:], i: i64) -> i64 {
+// "a" or "a,b" at s[i]: the number a and where the text goes on, or -1, -1 when there is none.
+fn span_at(s: const u8[:], i: i64) -> i64, i64 {
     var j: i64 = i; var n: i64 = 0;
     while j < s.len && j < i + 9 && s[j] >= '0' && s[j] <= '9' { n = n * 10 + (s[j] - '0'); j++; }
-    return if j == i { -1 } else { n };
+    if j == i { return -1, -1; }
+    if j < s.len && s[j] == ',' {
+        let from = j + 1; j = from;
+        while j < s.len && s[j] >= '0' && s[j] <= '9' { j++; }
+        if j == from { return -1, -1; }
+    }
+    return n, j;
 }
-// First old and new line number of a "@@ -a,b +c,d @@" header, or -1, -1 for any other line.
+// First old and new line number of a "@@ -a,b +c,d @@" header (",b" and ",d" are optional), or -1, -1 for any other line.
 fn hunk_at(l: const u8[:]) -> i64, i64 {
     guard starts_with(l, "@@ -") else { return -1, -1; }
-    let p = find(l, " +");
-    guard p >= 0 else { return -1, -1; }
-    let a = number_at(l, 4); let b = number_at(l, p + 2);
-    if a < 0 || b < 0 { return -1, -1; }
+    let a, p = span_at(l, 4);
+    guard a >= 0 && starts_with(l[p..], " +") else { return -1, -1; }
+    let b, q = span_at(l, p + 2);
+    guard b >= 0 && starts_with(l[q..], " @@") else { return -1, -1; }
     return a, b;
 }
 
@@ -135,8 +141,9 @@ fn numbered(text: const u8[:], width: i64, out: u8[>..]&) {
             o = a; n = b; inside = true; seen = true;
         } else {
             let c: u8 = if it.len > 0 { it[0] } else { 0 };
-            if c != ' ' && c != '+' && c != '-' { inside = false; }   // the text after the diff
-            if inside {
+            let marker = inside && c == '\\';   // "\ No newline at end of file" belongs to the hunk but is not a line
+            if c != ' ' && c != '+' && c != '-' && !marker { inside = false; }   // the text after the diff
+            if inside && !marker {
                 let num = str(if c == '-' { o } else { n });
                 out.append("\x1b[2m");
                 var k = gutter - num.len;

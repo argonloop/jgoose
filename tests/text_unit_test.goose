@@ -86,6 +86,7 @@ fn main() {
         let s = strip(o);
         check(nlines(s) == 5 && maxw(o) <= 20 && find(s, "…") < 0 && find(s, "ui.goose │ strips\n         │ leading\n         │ spaces\n") >= 0,
               str("render_table wraps long cells:\n", s)); }
+    { var o: u8[>..] = []; md::render_table(["| Code | N |", "|---|---|", "| `a   b` | x |"], 40, o); check(find(strip(o), "a   b") >= 0, "a table cell that fits keeps the spaces in its code"); }
     { var o: u8[>..] = []; md::render_table(["| S | N |", "|---|---|", "| ✅ | a |", "| x | b |"], 40, o);
         let s = strip(o);
         check(find(s, "✅ │ a\n") >= 0 && find(s, "x  │ b\n") >= 0, str("render_table aligns emoji cells:\n", s)); }
@@ -163,6 +164,12 @@ fn main() {
     { var o: u8[>..] = []; diff::numbered("@@ -1,1 +1,1 @@\n-x\n+y\n@@ -8,1 +8,1 @@\n-p\n+q\n", 40, o);
         let s = strip(o);
         check(s[..] == " 1 -x\n 1 +y\n⋯\n 8 -p\n 8 +q\n", str("numbered: a later hunk starts with a separator:\n", s)); }
+    { var o: u8[>..] = []; diff::numbered("@@ -1 +1 @@\n-x\n\\ No newline at end of file\n+y\n", 40, o);
+        let s = strip(o);
+        check(s[..] == "1 -x\n\\ No newline at end of file\n1 +y\n", str("numbered: a no-newline marker does not end the hunk:\n", s)); }
+    { var o: u8[>..] = []; diff::numbered("@@ -1 +2 invalid\n+ item\n", 40, o);
+        check(o[..] == "@@ -1 +2 invalid\n+ item\n", "numbered: an incomplete hunk header is ordinary text"); }
+    { let a, b = diff::hunk_at("@@ -3,4 +5,6 @@ fn f()"); let c, d = diff::hunk_at("@@ -1, +2 @@"); check(a == 3 && b == 5 && c == -1 && d == -1, "hunk_at"); }
     { var o: u8[>..] = []; diff::numbered("-rw-r--r-- a\n+ item\n", 40, o);
         check(o[..] == "-rw-r--r-- a\n+ item\n", "numbered: output that is not a diff stays plain"); }
     { var o: u8[>..] = []; diff::numbered("created 3 bytes\n@@ -0,0 +1,1 @@\n+x\n... (9 lines, 80 bytes)\n", 40, o);

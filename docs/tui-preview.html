@@ -1029,7 +1029,13 @@ ${agents.map(([name, state, t, c, n], i) => `<button class="agent ${agent === i 
         if (mode === "minimal" && e.ctrlKey && e.key === "b") {
           e.preventDefault();
           editsOpen = !editsOpen;
+          const typing = e.target.tagName === "INPUT";
+          const { selectionStart: from, selectionEnd: to } = e.target;
           render(true);
+          if (typing) {
+            $(".composer input").focus({ preventScroll: true });
+            $(".composer input").setSelectionRange(from, to);
+          }
           return;
         }
         if (e.key === "Escape") {

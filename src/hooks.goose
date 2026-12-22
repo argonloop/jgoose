@@ -82,13 +82,6 @@ fn trust_text(cfg: const jc::Config&, text: const u8[:]) -> bool {
     return ::append_file(str(cfg.home, "/trusted_hooks"), line);
 }
 
-// Tools that plan mode refuses anyway; their hooks are skipped there.
-fn plan_blocked(cfg: const jc::Config&, tool: const u8[:]) -> bool {
-    // The same live mode as agent::gate: a tool allowed by Shift+Tab during the turn must not skip its hooks.
-    let mode = if tv::active { tv::mode } else { cfg.mode };
-    return mode == jc::MODE_PLAN && (tool == "bash" || tool == "write" || tool == "edit" || tool == "multiedit" || tool == "subagent");
-}
-
 // True if matcher ("" / "*" / "a|b" / exact tool name) matches tool.
 fn matches(matcher: const u8[:], tool: const u8[:]) -> bool {
     let m = trim(matcher);
@@ -160,9 +153,9 @@ fn payload(event: const u8[:], tool: const u8[:], input: const u8[:], output: co
     out.push('}');
 }
 
+// Both run for calls that agent::gate let through, whatever the mode is by then: plan mode refuses a call before its hooks.
 // Runs PreToolUse hooks matching `tool`. Returns false (and appends the reason) if a hook blocks the call.
 fn pre_tool(cfg: const jc::Config&, tool: const u8[:], input: const u8[:], reason: u8[>..]&) -> bool {
-    guard !plan_blocked(cfg, tool) else { return true; }
     var p: u8[>..] = [];   // built for the first hook that runs: most calls match none
     var ok = true;
     each_command(cfg, "PreToolUse", tool) { c =>
@@ -180,7 +173,6 @@ fn pre_tool(cfg: const jc::Config&, tool: const u8[:], input: const u8[:], reaso
 
 // Runs PostToolUse hooks matching `tool`; may append hook output to `output`.
 fn post_tool(cfg: const jc::Config&, tool: const u8[:], input: const u8[:], output: u8[>..]&, ok: bool) {
-    guard !plan_blocked(cfg, tool) else { return; }
     var p:     u8[>..] = [];
     var extra: u8[>..] = [];
     each_command(cfg, "PostToolUse", tool) { c =>

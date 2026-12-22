@@ -106,7 +106,7 @@ fn collect(body: const u8[:], arr: const u8[:], field: const u8[:], out: u8[>..]
 }
 
 fn help(name: const u8[:], out: u8[>..]&) -> bool {
-    if name == "effort" { out.append("/effort low | medium | high | off\nHow hard the model thinks. More effort costs more tokens. off = the model's own default. Sent to OpenRouter, OpenAI and Anthropic API models; other providers ignore it. Also \"effort\" in config.json."); return true; }
+    if name == "effort" { out.append("/effort low | medium | high | off\nHow hard the model thinks. More effort costs more tokens. off = the model's own default. Only OpenRouter and OpenAI get it; other providers, the Anthropic API included, do not. Also \"effort\" in config.json."); return true; }
     if name == "budget" { out.append("/budget <usd> | off | status\nCap this session's spend. Once the session cost reaches the cap, jgoose stops before sending another model request. Also --budget <usd>, JGOOSE_BUDGET, or \"budget\" in config.json. /cost shows what is left."); return true; }
     if name == "router" { out.append("/router on | off | status\nPer request, use a cheap model for short simple prompts and the strong model (the current one) after tool errors, for long contexts, or for prompts about plan/design/debug/refactor. Also JGOOSE_ROUTER=1; config.json keys router, router_cheap, router_strong."); return true; }
     if name == "local" { out.append("/local [model]\nList the models of the local server (Ollama at http://localhost:11434, or JGOOSE_BASE_URL with --provider local), or switch to one. Local models need no API key and cost nothing."); return true; }

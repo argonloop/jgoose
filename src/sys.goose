@@ -14,6 +14,7 @@ extern fn run(cmd: const u8[:], cwd: const u8[:], timeout_ms: i64, out: u8[>..]&
 // The same in steps, for a caller that redraws meanwhile: run_start (0 = started), run_step until it returns 0, run_end (exit code).
 extern fn run_start(cmd: const u8[:], cwd: const u8[:], timeout_ms: i64, out: u8[>..]&) -> i32 = "jc_run_start";
 extern fn run_step(wait_ms: i32, out: u8[>..]&) -> i32 = "jc_run_step";
+extern fn run_kill() = "jc_run_abort";   // the user cancelled: kills the running command, then call run_end
 extern fn run_end(out: u8[>..]&) -> i32 = "jc_run_end";
 extern fn run_cancelled() -> i32 = "jc_run_cancelled";  // 1 if the user cancelled the last run() command
 // Set by a tool when the user pressed Esc / Ctrl+C while it ran. agent::run_turn resets and reads it; tool output

@@ -10,6 +10,7 @@ import src.ui;
 import src.pricing;
 import src.config;
 import src.router;
+import src.effort;
 
 // Appends the header lines that authenticate a request to cfg.provider. A local model without a key gets none.
 fn auth_headers(cfg: const jc::Config&, out: u8[>..]&) {
@@ -149,6 +150,7 @@ fn anthropic_body(cfg: const jc::Config&, system: const u8[:], tools_json: const
     out.push(','); json::format_key(out, "max_tokens"); json::format_int(out, out_limit(cfg));
     out.append(",\"stream\":true");
     if system.len > 0 { out.push(','); json::format_key(out, "system"); json::format_string(out, system); }
+    effort::anthropic(cfg, out);
     if trim(tools_json).len > 2 { out.append(",\"tools\":"); out.append(tools_json); }
     out.append(",\"messages\":[");
     var first_msg = true;
@@ -261,6 +263,7 @@ fn openai_body(cfg: const jc::Config&, system: const u8[:], tools_json: const u8
     }
     out.append(",\"stream\":true,\"stream_options\":{\"include_usage\":true}");
     if find(cfg.base_url, "openrouter.ai") >= 0 { out.append(",\"usage\":{\"include\":true}"); }
+    effort::openai(cfg, out);
     if trim(tools_json).len > 2 {
         out.append(",\"tools\":");
         guard openai_tools(tools_json, out, err) else { return false; }

@@ -1,13 +1,9 @@
-// Layout of the chat window, chosen with /ui. Saved in config.json as "ui". Colours come from /themes.
+// /ui presets. Index zero preserves the renderer for pre-preset config files.
 namespace look;
 import std;
+import src.theme;
 
 let NAMES = ["classic", "airy", "compact", "cards", "focus"];
-let ABOUT = ["The original look: a mark on every block and tinted rows, the default",
-             "More space, fewer marks: your messages get a bar, answers are plain text",
-             "One line per tool call and short output, the most history on screen",
-             "Each tool call in its own frame, every speaker named",
-             "Almost no frames, a narrow column like a document"];
 let CLASSIC: i64 = 0;
 let AIRY:    i64 = 1;
 let COMPACT: i64 = 2;
@@ -18,26 +14,38 @@ var cur: i64 = 0;
 
 fn index(name: const u8[:]) -> i64 { for i in 0..NAMES.len { if NAMES[i] == name { return i; } } return -1; }
 
-// Applies a /ui word ("default" means classic). Changes nothing and returns false on an unknown one.
-fn choose(word: const u8[:]) -> bool {
-    let w = trim(word);
-    if w == "default" { cur = CLASSIC; return true; }
-    let i = index(w);
-    guard i >= 0 else { return false; }
-    cur = i;
-    return true;
+let VIEWS = ["default", "focus", "minimal", "swarm"];
+let LABELS = ["Focus", "Minimal", "Swarm"];
+let DESCRIPTIONS = ["Quiet chat  ·  Expand tools as needed", "Compact chat  ·  Edits and tests on demand", "Parallel agents  ·  Live progress and tasks"];
+let QUIET:   i64 = 1;
+let MINIMAL: i64 = 2;
+let SWARM:   i64 = 3;
+var workspace: i64 = 0;
+
+fn view_index(word: const u8[:]) -> i64 {
+    for i in 1..VIEWS.len { if word == VIEWS[i] { return i; } }
+    return -1;
 }
-
-// Picker rows, "name\tabout" each.
-fn rows(out: u8[>..]&) { for i in 0..NAMES.len { if i > 0 { out.push('\n'); } out.append(str(NAMES[i], "\t", ABOUT[i])); } }
-
-// Plain list with the current choice marked.
+fn apply(view: i64) {
+    workspace = view;
+    cur = if view == MINIMAL { COMPACT } else { AIRY };
+    theme::color = theme::index_color(if view == QUIET { "mint" } else if view == MINIMAL { "mist" } else { "lavender" });
+    theme::shape = theme::index_shape(if view == QUIET { "arc" } else if view == MINIMAL { "breathing" } else { "ring" });
+}
+fn rows(out: u8[>..]&) {
+    for i in 0..LABELS.len {
+        if i > 0 { out.push('\n'); }
+        out.append(str(LABELS[i], "\t", DESCRIPTIONS[i]));
+    }
+}
 fn show(out: u8[>..]&) {
-    out.append("chat layouts:");
-    for i in 0..NAMES.len { out.append(str("\n  ", if i == cur { "* " } else { "  " }, NAMES[i], " - ", ABOUT[i])); }
-    out.append("\nswitch with /ui <name>, for example /ui airy");
+    out.append("/ui  focus | minimal | swarm");
+    for i in 0..LABELS.len { out.append(str("\n  ", if workspace == i + 1 { "* " } else { "  " }, LABELS[i], "  ", DESCRIPTIONS[i])); }
 }
-
-// Columns the text of a block starts at, and the widest a line of prose may be.
-fn indent() -> i64 { return if cur == FOCUS { 4 } else if cur == CLASSIC { 0 } else { 2 }; }
-fn text_width(width: i64) -> i64 { return if cur == FOCUS { min(width, 92) } else { width }; }
+fn style() -> i64 { return if workspace == 0 { cur } else if workspace == MINIMAL { COMPACT } else { AIRY }; }
+fn indent() -> i64 { return if style() == FOCUS { 4 } else if style() == CLASSIC { 0 } else { 2 }; }
+fn text_width(width: i64) -> i64 {
+    if workspace == QUIET { return min(width - 2, 96); }
+    if workspace != 0 { return min(width, 96); }   // long lines are hard to read in a wide window
+    return if style() == FOCUS { min(width, 92) } else { width };
+}

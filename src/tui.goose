@@ -6,6 +6,7 @@ import os;
 import src.types;
 import src.config;
 import src.sys;
+import src.gitinfo;
 import src.ui;
 import src.agent;
 import src.tools;
@@ -122,6 +123,27 @@ fn hist_search() {
 
 // ---------- turns ----------
 
+// Takes the oldest message queued during a turn. False when there is none.
+fn next_queued(out: u8[>..]&) -> bool {
+    guard tv::queued.len > 0 else { return false; }
+    var i = 0;
+    while tv::queued[i] != 0 { i++; }   // every message ends with 0x00
+    out.append(tv::queued[..i]);
+    var rest: u8[>..] = []; rest.append(tv::queued[i + 1..]);
+    tv::queued.clear(); tv::queued.append(rest);
+    return true;
+}
+// Puts queued messages back into the composer, before what is being typed there.
+fn unqueue() {
+    guard tv::queued.len > 0;
+    var t: u8[>..] = [];
+    for c in tv::queued { t.push(if c == 0 { '\n' } else { c }); }
+    t.append(tv::inp);
+    tv::queued.clear();
+    tv::set_input(trim_end(t));
+    tv::note.clear(); tv::note.append("Queued text not sent");
+}
+
 // One agent turn on `msg`. keep=false (/btw) drops the exchange afterwards.
 fn turn(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, msg: const jc::Msg&, keep: bool) {
     let n0 = history.len;
@@ -131,19 +153,40 @@ fn turn(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, msg: const 
     tv::tok_in = tv::ctx_tokens; tv::tok_out = usage.output_tokens; tv::stream_bytes = 0; tv::turn_t0 = ::clock();
     tv::live = usage;
     tlane::turn_start();
+    sys::tool_cancelled = false; tv::turn_failed = false;   // a cancel of an earlier turn must not hide an error of this one
     tv::busy = true; tv::scroll = 0; tv::draw();
     let finished = agent::run_turn(cfg, history, tv::live);
+    tv::turn_failed = !finished && !sys::tool_cancelled;   // stopped by the user is not failed
     usage = tv::live;
     tv::busy = false;
+    refresh_location(cfg);
     tlane::turn_end((::clock() - tv::turn_t0) as i64, !finished);
     tv::lc_dirty = true;   // segments rendered as "live" (streaming reasoning) get their final form
     cfg.mode = tv::mode;   // Shift+Tab pressed during the turn
+    // Queued messages were written for a turn that completes. After a cancel, an error or a denied tool call (the
+    // history then ends with tool results, not with a reply) the user decides again.
+    var answered = false;
+    for m in history { answered = m.role != jc::USER; }
+    if !finished || !answered { unqueue(); }
     if keep { session::save(cfg, history); return; }
     var kept: jc::Msg[>..] = [];
     var i = 0;
     for m in history { if i < n0 { kept.push(copy(m)); } i++; }
     history.clear();
     for m in kept { history.push(copy(m)); }
+}
+
+// Sends one message that is not a slash command: !shell and #memory lines are handled here, the rest starts a turn.
+fn send(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, text: const u8[:]) {
+    var p: u8[>..] = [];
+    tv::draw();
+    if agent::preprocess(cfg, text, p) == 1 { return; }
+    var notes: u8[>..] = [];
+    let msg = att::build(cfg, p, notes);
+    if notes.len > 0 { ui::error(trim_end(notes)); }
+    var nimg = 0; for b in msg.blocks { if b.kind == jc::IMAGE { nimg++; } }
+    if nimg > 0 { ui::info(str("  attached ", nimg, " image", if nimg > 1 { "s" } else { "" })); }
+    turn(cfg, history, usage, msg, true);
 }
 
 // /model with no argument: searchable picker over every model (all of OpenRouter + direct APIs).
@@ -161,34 +204,18 @@ fn model_picker(cfg: jc::Config&) {
     tv::mode = cfg.mode;
 }
 
-// /themes with no argument: pick the colours, then the moving shape. The status line previews the highlighted one.
-// Esc on the colours changes nothing, Esc on the shapes keeps the old shape.
-fn theme_picker(cfg: jc::Config&) {
-    let c0 = theme::color; let s0 = theme::shape;
-    tv::turn_t0 = ::clock(); tlane::set_step("Running", "npm test");
-    var rows: u8[>..] = []; theme::color_rows(rows);
-    tv::pk_preview = 1;
-    let c = tv::pick("Colors", rows, '\n', false, true);
-    theme::color = if c >= 0 { c } else { c0 };
-    if c >= 0 {
-        rows.clear(); theme::shape_rows(rows);
-        tv::pk_preview = 2;
-        let s = tv::pick("Moving shape", rows, '\n', false, true);
-        theme::shape = if s >= 0 { s } else { s0 };
-    }
-    tv::pk_preview = 0; tlane::set_step("", "");
-    if c >= 0 { commands::save_theme(cfg); }
-}
-
-// /ui with no argument: pick the chat layout. The chat above the list redraws in the highlighted one; Esc keeps the old one.
+// Preview a complete workspace, including its palette and activity indicator.
 fn ui_picker(cfg: jc::Config&) {
-    let u0 = look::cur;
+    let old = look::workspace; let layout = look::cur;
+    let color = theme::color; let shape = theme::shape;
     var rows: u8[>..] = []; look::rows(rows);
-    tv::pk_preview = 3;
-    let u = tv::pick("Chat layout", rows, '\n', false, true);
-    tv::pk_preview = 0;
-    look::cur = if u >= 0 { u } else { u0 };
-    if u >= 0 { commands::save_theme(cfg); } else { tv::draw(); }
+    tv::pk_preview = true;
+    let n = tv::pick("Workspace", rows, '\n', false, true);
+    tv::pk_preview = false;
+    if n < 0 {
+        look::workspace = old; look::cur = layout; theme::color = color; theme::shape = shape;
+    } else { look::apply(n + 1); commands::save_theme(cfg); }
+    tv::draw();
 }
 
 // /resume with no argument: interactive session picker.
@@ -209,6 +236,11 @@ fn resume_picker(cfg: jc::Config&, history: jc::Msg[>..]&) {
     ui::info(str("resumed ", id, " (", history.len, " messages)"));
 }
 
+fn refresh_location(cfg: const jc::Config&) {
+    tv::bn_cwd.clear(); short_cwd(cfg, tv::bn_cwd);
+    tv::branch.clear(); gitinfo::branch_of(cfg.cwd, tv::branch);
+}
+
 // Runs the interactive window until the user quits. Saves the session after each turn.
 fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
     var cl: u8[>..] = []; commands::list(cl); commands::list_custom(cfg, cl); tv::set_cmds(cl);
@@ -216,6 +248,7 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
     hist_path.clear(); hist_path.append(cfg.home); hist_path.append("/history");
     hist.clear(); ::read_file(hist_path, hist);
     if hist.len > 0 && hist[hist.len - 1] != 0 { hist.push(0); }
+    refresh_location(cfg);
     tv::enter();
     render_history(history);
     if history.len == 0 { banner(cfg); }
@@ -228,6 +261,14 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
     var last_size = 0;
     loop {
         update_status(cfg, history, usage);
+        var waiting: u8[>..] = [];
+        if next_queued(waiting) {   // the composer is left alone: it may hold the next message
+            hist_push(waiting);
+            tv::add(tv::K_USER, waiting);
+            var full: u8[>..] = []; tv::expand_pastes(waiting, full);
+            send(cfg, history, usage, full);
+            continue;
+        }
         tv::draw();
         last_size = sys::term_size();
         var k = tv::KEY_NONE;
@@ -263,44 +304,53 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
         if k == tv::KEY_UP || k == tv::KEY_DOWN {
             let dir = if k == tv::KEY_DOWN { 1 } else { -1 };
             if has_pop { tv::pop_sel += dir; continue; }
+            if tv::edit_key(k) { continue; }   // Swarm: selects an agent while the prompt is empty
             if tv::multiline() && hist_idx < 0 { if tv::move_vert(dir) { continue; } }
             hist_nav(dir);
             continue;
         }
         if k == 13 && !tv::pasting {
             if has_pop && tv::file_popup() { tv::accept_popup(); continue; }
-            if has_pop && tv::inp[..] != popup[..] { tv::set_input(popup); }
+            if has_pop && tv::inp[..] != popup[..] {
+                tv::set_input(popup);
+                if commands::completes_first(popup) {   // too costly to run on a slip: the next Enter runs it
+                    tv::pop_sel = 0;   // the completed name is the first match now
+                    tv::note.clear(); tv::note.append(str("Enter again to run ", popup));
+                    continue;
+                }
+            }
             var shown: u8[>..] = []; shown.append(trim(tv::inp));
             guard shown.len > 0 else { continue; }
             hist_push(shown);
             tv::clear_input(); tv::scroll = 0;
             var text: u8[>..] = []; tv::expand_pastes(shown, text);
-            tv::add(tv::K_USER, shown);
+            let tc = trim(text);
+            if tc != "/ui" && !starts_with(tc, "/ui ") { tv::add(tv::K_USER, shown); }   // /ui leaves no row in the chat
             if text[0] == '/' {
-                let tc = trim(text);
                 if tc == "/resume" { resume_picker(cfg, history); continue; }
                 if tc == "/ui" { ui_picker(cfg); continue; }
-                if tc == "/themes" || tc == "/theme" { theme_picker(cfg); continue; }
                 if tc == "/model" { model_picker(cfg); update_status(cfg, history, usage); continue; }
                 var p: u8[>..] = [];
                 tv::draw();
+                let before = tv::last_total;
+                let mark = tv::tr.len;   // rows from here on come from the command
                 let act = commands::dispatch(cfg, history, usage, text, p);
                 tv::mode = cfg.mode;
+                // The command list is longer than most windows: open it at its first line, not its last.
+                if trim(text) == "/help" || trim(text) == "/?" { tv::scroll = max(tv::last_total - tv::d_rows - before, 0); }
                 if act == commands::QUIT { break; }
                 if act == commands::CLEAR_VIEW { tv::clear_transcript(); }
-                if act == commands::RELOAD_VIEW { render_history(history); }
+                if act == commands::RELOAD_VIEW {
+                    // The reload clears the transcript, so the command's last message (what it did) is added again below it.
+                    var told: u8[>..] = [];   // one row as stored: 0x01, kind, text
+                    if tv::tr.len > mark { for c in tv::tr[mark..] { if c == 1 { told.clear(); } told.push(c); } }
+                    render_history(history);
+                    if told.len > 2 { tv::add(told[1], told[2..]); }
+                }
                 if act == commands::SEND { let um = user_msg(p); turn(cfg, history, usage, um, true); }
                 if act == commands::SIDE { let um = user_msg(p); turn(cfg, history, usage, um, false); }
             } else {
-                var p: u8[>..] = [];
-                tv::draw();
-                if agent::preprocess(cfg, text, p) == 1 { continue; }
-                var notes: u8[>..] = [];
-                let msg = att::build(cfg, p, notes);
-                if notes.len > 0 { ui::error(trim_end(notes)); }
-                var nimg = 0; for b in msg.blocks { if b.kind == jc::IMAGE { nimg++; } }
-                if nimg > 0 { ui::info(str("  attached ", nimg, " image", if nimg > 1 { "s" } else { "" })); }
-                turn(cfg, history, usage, msg, true);
+                send(cfg, history, usage, text);
             }
             continue;
         }

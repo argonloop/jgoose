@@ -26,7 +26,6 @@ import src.cmd_sandbox;
 import src.cmd_audit;
 import src.cmd_models;
 import src.router;
-import src.theme;
 import src.look;
 import src.cmd_branch;
 import src.cmd_trust;
@@ -46,38 +45,43 @@ var rewound: jc::Msg[>..] = [];
 var rewound_at: i64 = 0;
 
 // ---- command table: name, short description (for /help and autocomplete) ----
-let NAMES = ["help", "quit", "exit", "version", "id", "info", "context", "usage", "config", "model", "auth", "login", "logout",
-             "clear", "cls", "rewind", "resume", "sessions", "save", "unsave", "rename", "todos", "git",
-             "commit", "commit-push", "merge", "plan", "improve", "refactor", "orchestrate", "review", "fix", "triage", "btw", "compact",
-             "effort", "fast", "init", "memory", "permissions", "plan-mode",
-             "export", "copy", "undo", "cost", "fallback", "mcp", "hooks",
-             "sandbox", "audit", "keys", "budget", "router", "local", "branch", "try", "compare", "themes", "ui",
-             "until", "guard", "rules", "receipt", "jobs"];
-let SHORT = ["Show commands, or /help <command>", "Exit jgoose", "Exit jgoose", "Show jgoose version", "Show session ID and version",
+// Everyday commands first: autocomplete shows the first eight. SHORT is in the same order.
+let NAMES = ["help", "model", "resume", "clear", "compact", "undo", "cost", "ui",
+             "info", "context", "usage", "config", "auth", "login", "logout",
+             "cls", "rewind", "sessions", "save", "unsave", "rename", "todos", "git",
+             "commit", "commit-push", "merge", "plan", "improve", "refactor", "orchestrate", "review", "fix", "triage", "btw",
+             "init", "memory", "permissions", "plan-mode",
+             "export", "copy", "fallback", "mcp", "hooks",
+             "sandbox", "audit", "keys", "budget", "router", "effort", "local", "branch", "try", "compare",
+             "until", "guard", "rules", "receipt", "jobs", "version", "id", "quit", "exit"];
+let SHORT = ["Show commands, or /help <command>", "Pick a model (picker), or /model <id>[@provider]", "List or resume sessions (/resume <id>)",
+             "Clear conversation and start a fresh session", "Summarize history to free context",
+             "Restore files changed by the last turn (/undo list)", "Show session cost, tokens and context use",
+             "Preview or switch workspace, or /ui light|dark",
              "Show session metadata and token usage", "Show provider/model/cwd and context size", "Show session token usage",
-             "Show config, /config init, /config edit", "Pick a model (picker), or /model <id>[@provider]",
-             "Show API key and OAuth status", "Sign in (/login claude|azure|oauth)", "Sign out (/logout [provider])", "Clear conversation and start a fresh session", "Clear the rendered view only",
-             "Rewind conversation (/rewind N, /rewind undo)", "List or resume sessions (/resume <id>)", "List saved sessions",
+             "Show config, /config init, /config edit",
+             "Show API key and OAuth status", "Sign in (/login claude|azure|oauth)", "Sign out (/logout [provider])", "Clear the rendered view only",
+             "Rewind conversation (/rewind N, /rewind undo)", "List saved sessions",
              "Bookmark this session (/save [label])", "Remove this session's bookmark", "Name this session (/rename <name>)",
              "Show the todo list", "Show git status", "Make logical commits", "Commit then push", "Merge branch into main/master",
              "Draft a plan without implementing (/plan [goal])", "Autonomous improvement loop (/improve [focus])",
              "Refactor loop (/refactor [focus])", "Split a task across parallel subagents (/orchestrate <task>)", "Review current changes", "Recover when the model cannot continue",
-             "Triage GitHub issues (/triage [focus])", "Ask a side question (/btw <question>)", "Summarize history to free context",
-             "Show/set reasoning effort", "Toggle fast mode", "Analyse the repo and write JGOOSE.md",
+             "Triage GitHub issues (/triage [focus])", "Ask a side question (/btw <question>)",
+             "Analyse the repo and write JGOOSE.md",
              "Show loaded instruction files (AGENTS.md, CLAUDE.md, JGOOSE.md)", "Show permission mode and session allow-list",
              "Toggle plan mode (read-only research and planning)",
-             "Write the session as markdown (/export [path])", "Copy the last answer to the clipboard", "Restore files changed by the last turn (/undo list)",
-             "Show session cost, tokens and context use", "Show/set the fallback model (/fallback <model>|off)",
+             "Write the session as markdown (/export [path])", "Copy the last answer to the clipboard",
+             "Show/set the fallback model (/fallback <model>|off)",
              "Show MCP servers and tools", "Show configured tool hooks",
              "Sandbox for tools (/sandbox on|off|status)", "Tamper-evident activity log (/audit verify)", "Post-quantum keys (/keys init|show)",
-             "Session spending cap (/budget <usd>|off)", "Pick cheap or strong model per turn (/router on|off)", "Use a local model (/local [model])",
+             "Session spending cap (/budget <usd>|off)", "Pick cheap or strong model per turn (/router on|off)",
+             "How hard the model thinks (/effort low|medium|high|off)", "Use a local model (/local [model])",
              "Branch the session at a message (/branch [N])", "Try two approaches in parallel worktrees (/try a | b)", "Compare /try results",
-             "Colors and moving shape of the status line (/themes [color] [shape])",
-             "Layout of the chat (/ui classic|airy|compact|cards|focus)",
              "A turn is done only when this command passes (/until <command>|off)", "Injection guard (/guard on|off|trust)",
              "Commands always allowed in this project (/rules remove <n>)", "Receipts of checked work (/receipt verify <file>)",
-             "Background runs (/jobs show|log|stop|resume <id>)"];
-let UNAVAILABLE = ["mobile", "cloud", "cache", "provider-test-coverage", "refresh-model-list", "agents", "swarm-prompt",
+             "Background runs (/jobs show|log|stop|resume <id>)",
+             "Show jgoose version", "Show session ID and version", "Exit jgoose", "Exit jgoose"];
+let UNAVAILABLE = ["fast", "mobile", "cloud", "cache", "provider-test-coverage", "refresh-model-list", "agents", "swarm-prompt",
                    "subagent", "observe", "splitview", "merge-remote-release", "fast-release", "fast-macos-release", "remote-release",
                    "catchup", "back", "subagent-model", "autoreview", "autojudge", "judge", "log", "goals", "swarm", "loop",
                    "overnight", "jarvis", "voice", "dictate", "poke", "transfer", "reload", "restart", "rebuild", "selfdev", "fork",
@@ -129,7 +133,6 @@ fn long_help(name: const u8[:], out: u8[>..]&) -> bool {
     else if name == "triage" { out.append("/triage [focus]\nTriage open GitHub issues for the current repo, then autonomously fix the safe ones.\n\nOptional focus text narrows the triage, for example /triage only crash reports."); }
     else if name == "btw" { out.append("/btw <question>\nAsk a side question without derailing the current session. The question and answer are not kept in history."); }
     else if name == "compact" { out.append("/compact\nForce context compaction now: summarizes the conversation into one exchange."); }
-    else if name == "effort" { out.append("/effort\nShow/set reasoning effort. Not supported by this provider yet."); }
     else if name == "export" { out.append("/export\nWrite this session as markdown to ./jgoose-<session>.md: user and assistant text, tool calls as collapsed details with input and output (thinking omitted).\n\n/export <path>\nWrite to <path> instead."); }
     else if name == "undo" { out.append("/undo\nRestore the files changed in the most recent turn that changed files.\n\n/undo list\nList the checkpoints, newest first."); }
     else if name == "cost" { out.append("/cost\nShow the session cost in USD, input/output tokens, and the last request's context use against the model's context window."); }
@@ -140,9 +143,7 @@ fn long_help(name: const u8[:], out: u8[>..]&) -> bool {
     else if name == "memory" { out.append("/memory\nShow the instruction files loaded into the system prompt (AGENTS.md, CLAUDE.md, JGOOSE.md) and the global memory path.\n\n#<note>\nAppend a project note to ./JGOOSE.md."); }
     else if name == "permissions" { out.append("/permissions\nShow the permission mode, --yes state and the tools allowed for this session.\n\n/permissions reset\nClear the session allow-list."); }
     else if name == "plan-mode" { out.append("/plan-mode\nToggle plan mode: read-only research and planning, write/edit/bash are refused."); }
-    else if name == "ui" { out.append("/ui\nPick the layout of the chat, with a live preview (plain mode: prints the list).\n\n/ui <name>\nSet it by name: classic, airy, compact, cards or focus. /ui default goes back to classic.\n\nThe colors still come from /themes."); }
-    else if name == "themes" || name == "theme" { out.append("/themes\nPick the colors and the moving shape of the status line, with a live preview (plain mode: prints the list).\n\n/themes <color> <shape>\nSet one or both by name, for example /themes lavender breathing.\n\n/themes default\nGo back to gold and square."); }
-    else if name == "fast" { out.append("/fast\nToggle fast mode. Not supported by this provider yet."); }
+    else if name == "ui" { out.append("/ui [focus|minimal|swarm|light|dark]\nPreview with ↑↓, Enter to save, Esc to cancel. Press 1–3 to switch directly.\nFocus: quiet chat with clickable tool previews. Minimal: compact chat with optional edits and tests. Swarm: agents and tasks.\nCtrl+O toggles tool output. In Minimal and Swarm, Ctrl+B toggles the panel and Ctrl+N/P selects a row.\n/ui light and /ui dark switch the colours of the workspaces. Dark is the default."); }
     else if cmdsb::help(name, out) || cmdau::help(name, out) || cmdmd::help(name, out) || cmdbr::help(name, out) || cmdtr::help(name, out) {}
     else {
         for u in UNAVAILABLE { if u == name { out.append(str("/", name, "\nNot available in jgoose.")); return true; } }
@@ -162,6 +163,15 @@ fn first_text(m: const jc::Msg&, out: u8[>..]&, n: i64) {
 }
 
 fn count_prompts(history: const jc::Msg[:]) -> i64 { return brtree::count_prompts(history); }
+
+// Commands that change the conversation, files, git or sign-in, or quit. In the chat window, Enter on a partial name
+// only completes these, and a second Enter runs them: "/c" must not clear the conversation.
+fn completes_first(name: const u8[:]) -> bool {
+    let names = ["/clear", "/compact", "/undo", "/rewind", "/logout", "/unsave", "/export", "/init", "/commit", "/commit-push",
+                 "/merge", "/improve", "/refactor", "/fix", "/triage", "/quit", "/exit"];
+    for n in names { if n == name { return true; } }
+    return false;
+}
 
 fn new_session(cfg: jc::Config&) {
     var id: u8[>..] = []; session::new_id(id); cfg.session_id.clear(); cfg.session_id.append(id);
@@ -221,19 +231,52 @@ fn bookmark_index(cfg: const jc::Config&, bms: Bm[>..]&) -> i64 {
 
 fn key_set(name: const u8[:]) -> bool { var k: u8[>..] = []; return ::env(name, k) && k.len > 0; }
 
+// Sections of /help: a title, a tab, then command names from NAMES. A name missing here is listed under "Other".
+let GROUPS = ["Session\tresume sessions clear compact rewind branch save unsave rename export copy cls info id quit",
+              "Model and cost\tmodel effort local router fallback cost budget usage context",
+              "Changes and git\tundo git commit commit-push merge review try compare",
+              "Agent tasks\tplan plan-mode orchestrate improve refactor fix triage btw until receipt jobs todos",
+              "Safety\tpermissions rules sandbox guard hooks audit keys",
+              "Setup\thelp ui config auth login logout init memory mcp version"];
+fn help_row(out: u8[>..]&, name: const u8[:]) {
+    for i in 0..NAMES.len {
+        if NAMES[i] == name {
+            out.append("  /"); out.append(name);
+            var w = 14 - name.len; while w > 0 { out.push(32); w--; }
+            out.append(SHORT[i]);
+            if name == "quit" { out.append(" (also /exit)"); }
+            out.push('\n');
+        }
+    }
+}
+fn in_group(name: const u8[:]) -> bool {
+    if name == "exit" { return true; }   // shown on the /quit row
+    var hit = false;
+    for g in GROUPS {
+        let _title, names, _f = split_once(g, '\t');
+        each_split(names, ' ') { if it == name { hit = true; } };
+    }
+    return hit;
+}
 fn show_help(cfg: const jc::Config&, out: u8[>..]&) {
     out.append("Commands (type /help <command> for details):\n");
-    var i = 0;
-    while i < NAMES.len {
-        out.append("  /"); out.append(NAMES[i]);
-        var w = 14 - NAMES[i].len; while w > 0 { out.push(32); w--; }
-        out.append(SHORT[i]); out.push('\n'); i++;
+    for g in GROUPS {
+        let title, names, _f = split_once(g, '\t');
+        out.push('\n'); out.append(title); out.push('\n');
+        each_split(names, ' ') { help_row(out, it); };
+    }
+    var other = false;
+    for i in 0..NAMES.len {
+        if !in_group(NAMES[i]) {
+            if !other { out.append("\nOther\n"); other = true; }
+            help_row(out, NAMES[i]);
+        }
     }
     var cl: u8[>..] = []; list_custom(cfg, cl);
     if cl.len > 0 {
-        out.append("Custom commands (.jgoose/commands, .claude/commands, ~/.jgoose/commands):\n");
+        out.append("\nCustom commands (.jgoose/commands, .claude/commands, ~/.jgoose/commands)\n");
         each_split(cl, '\n') { guard it.len > 0; let n, d, _h = split_once(it, '\t');
-            out.append(str("  ", n)); var w = 14 - n.len; while w > 0 { out.push(32); w--; } out.append(d); out.push('\n'); };
+            out.append(str("  ", n)); var w = 15 - n.len; while w > 0 { out.push(32); w--; } out.append(d); out.push('\n'); };
     }
 }
 
@@ -280,8 +323,9 @@ fn claude_ids(ids: u8[>..]&) -> bool {
 // all answer {"data":[{"id":...}]}), in the provider's order (newest first on OpenRouter/Anthropic).
 fn fetch_models(cfg: const jc::Config&, ids: u8[>..]&) -> bool {
     if cfg.provider == "claude" || oauth::supported(cfg.provider) { return false; }
+    let anthropic = cfg.provider == "anthropic";
     var url: u8[>..] = []; url.append(cfg.base_url);
-    if cfg.provider == "anthropic" { url.append("/v1/models?limit=100"); } else { url.append("/models"); }
+    if anthropic { url.append("/v1/models?limit=100"); } else { url.append("/models"); }
     var h: u8[>..] = [];
     provider::auth_headers(cfg, h);
     var body: u8[>..] = [];
@@ -395,10 +439,9 @@ fn model_items(cfg: const jc::Config&, out: u8[>..]&) -> bool {
 // Public wrapper so the TUI picker can switch to "id@provider".
 fn select_model(cfg: jc::Config&, spec: const u8[:]) { switch_model(cfg, spec); }
 
-// Saves the current /themes choice and says what it is.
 fn save_theme(cfg: const jc::Config&) {
-    let saved = config::save_theme(cfg);
-    ui::info(str("theme: ", theme::COLORS[theme::color], " · ", theme::SHAPES[theme::shape], " · layout: ", look::NAMES[look::cur], if saved { "  (saved)" } else { "  (this session only: cannot write config.json)" }));
+    if config::save_theme(cfg) { ui::hint(str("Workspace: ", look::LABELS[look::workspace - 1])); }
+    else { ui::error("Workspace changed for this session only: cannot write config.json"); }
 }
 
 fn switch_model(cfg: jc::Config&, arg: const u8[:]) {
@@ -525,7 +568,7 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
         ui::info(str("provider: ", config::provider_label(cfg), " @ ", cfg.base_url, "\nmodel:    ", cfg.model, "\ncwd:      ", cfg.cwd,
                      "\nmessages: ", history.len, ", blocks: ", blocks, " (", tu, " tool calls, ", tr, " tool results)",
                      "\ncontext:  ~", chars, " chars (~", chars / 4, " tokens)",
-                     "\nlast input tokens reported: ", usage.input_tokens));
+                     "\nlast input tokens reported: ", usage.last_input_tokens));
         return NONE;
     }
     if cmd == "usage" {
@@ -598,8 +641,10 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
         return NONE;
     }
     if cmd == "clear" {
+        var msg: u8[>..] = []; msg.append("Started a new session.");
+        if history.len > 0 { msg.append(str(" Return to the previous one with /resume ", cfg.session_id)); }
         history.clear(); rewound.clear(); new_session(cfg);
-        ui::info(str("cleared; new session ", cfg.session_id));
+        ui::info(msg);
         return RELOAD_VIEW;
     }
     if cmd == "cls" { return CLEAR_VIEW; }
@@ -752,19 +797,23 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
     }
     if cmd == "ui" {
         if arg.len == 0 { var out: u8[>..] = []; look::show(out); ui::info(out); }
-        else if look::choose(arg) { save_theme(cfg); }
-        else { ui::error(str("unknown layout: ", arg, " (/ui lists them)")); }
-        return NONE;
-    }
-    if cmd == "themes" || cmd == "theme" {
-        if arg.len == 0 { var out: u8[>..] = []; theme::show(out); ui::info(out); }
-        else if theme::choose(arg) { save_theme(cfg); }
-        else { ui::error(str("unknown theme: ", arg, " (/help themes; /themes lists them)")); }
+        else if arg == "light" || arg == "dark" {
+            guard look::workspace != 0 else { ui::error("Light and dark need a workspace. Choose one first with /ui focus, /ui minimal or /ui swarm."); return NONE; }
+            theme::light = arg == "light";
+            tv::lc_dirty = true;   // rows already laid out hold the old colours
+            if config::save_theme(cfg) { ui::hint(str("Appearance: ", arg)); }
+            else { ui::error("Appearance changed for this session only: cannot write config.json"); }
+        }
+        else {
+            let view = look::view_index(arg);
+            if view < 0 { ui::error("Unknown workspace. Use /ui focus, /ui minimal or /ui swarm, or /ui light and /ui dark for the colours."); }
+            else { look::apply(view); save_theme(cfg); }
+        }
         return NONE;
     }
     if cmd == "sandbox" { return cmdsb::run(cfg, history, usage, cmd, arg, prompt); }
     if cmd == "audit" || cmd == "keys" { return cmdau::run(cfg, history, usage, cmd, arg, prompt); }
-    if cmd == "budget" || cmd == "router" || cmd == "local" { return cmdmd::run(cfg, history, usage, cmd, arg, prompt); }
+    if cmd == "budget" || cmd == "router" || cmd == "effort" || cmd == "local" { return cmdmd::run(cfg, history, usage, cmd, arg, prompt); }
     if cmd == "until" || cmd == "guard" || cmd == "rules" || cmd == "receipt" || cmd == "jobs" { return cmdtr::run(cfg, cmd, arg); }
     if cmd == "branch" || cmd == "try" || cmd == "compare" { return cmdbr::run(cfg, history, usage, cmd, arg, prompt); }
     if cmd == "hooks" {
@@ -775,7 +824,6 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
         }
         hooks::status(cfg, out); hooks::untrusted_notice(cfg, out); ui::info(trim_end(out)); return NONE;
     }
-    if cmd == "effort" || cmd == "fast" { ui::info(str("/", cmd, " is not supported by this provider yet")); return NONE; }
     block {
         var cd: u8[>..] = []; var cb: u8[>..] = [];
         guard cmdx::find_cmd(cfg, cmd, cd, cb) else { break; }
@@ -793,7 +841,7 @@ fn list(out: u8[>..]&) {
     while i < NAMES.len { out.push('/'); out.append(NAMES[i]); out.push('\t'); out.append(SHORT[i]); out.push('\n'); i++; }
 }
 
-fn is_builtin(name: const u8[:]) -> bool { for n in NAMES { if n == name { return true; } } return name == "q" || name == "?" || name == "theme"; }
+fn is_builtin(name: const u8[:]) -> bool { for n in NAMES { if n == name { return true; } } return name == "q" || name == "?"; }
 
 // Appends "/name\tdescription\n" for every custom command whose name is not a built-in, for TUI autocomplete.
 fn list_custom(cfg: const jc::Config&, out: u8[>..]&) {

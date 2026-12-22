@@ -12,3 +12,4 @@ tests/*_test
 tests/swarm_bench
 tests/tmp_agent/
 tests/tests/
+/jgoose_system_prompt.md

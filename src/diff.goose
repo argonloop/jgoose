@@ -99,6 +99,59 @@ fn trunc_line(l: const u8[:], width: i64, out: u8[>..]&) {
     }
 }
 
+// The number written at s[i], or -1 when there is none.
+fn number_at(s: const u8[:], i: i64) -> i64 {
+    var j: i64 = i; var n: i64 = 0;
+    while j < s.len && j < i + 9 && s[j] >= '0' && s[j] <= '9' { n = n * 10 + (s[j] - '0'); j++; }
+    return if j == i { -1 } else { n };
+}
+// First old and new line number of a "@@ -a,b +c,d @@" header, or -1, -1 for any other line.
+fn hunk_at(l: const u8[:]) -> i64, i64 {
+    guard starts_with(l, "@@ -") else { return -1, -1; }
+    let p = find(l, " +");
+    guard p >= 0 else { return -1, -1; }
+    let a = number_at(l, 4); let b = number_at(l, p + 2);
+    if a < 0 || b < 0 { return -1, -1; }
+    return a, b;
+}
+
+// Like colorize, with line numbers instead of the hunk headers: the old number for removed lines, the new one for the
+// others. Only lines inside a hunk are numbered and coloured, so other output that starts with '-' or '+' stays plain.
+// The first header is dropped, later ones become a "⋯" row.
+fn numbered(text: const u8[:], width: i64, out: u8[>..]&) {
+    let body = if text.len > 0 && text[text.len - 1] == '\n' { text[..text.len - 1] } else { text };
+    // gutter: room for the largest number that can occur
+    var most: i64 = 0; var rows: i64 = 0;
+    each_split(body, '\n') { let a, b = hunk_at(it); most = max(most, max(a, b)); rows++; };
+    let widest = str(most + rows);
+    let gutter: i64 = widest.len;
+    let w = max(width - gutter - 1, 1);
+    var o: i64 = 0; var n: i64 = 0;   // next old and new line
+    var inside = false; var seen = false;
+    each_split(body, '\n') {
+        let a, b = hunk_at(it);
+        if a >= 0 {
+            if seen { out.append("\x1b[2m⋯\x1b[0m\n"); }
+            o = a; n = b; inside = true; seen = true;
+        } else {
+            let c: u8 = if it.len > 0 { it[0] } else { 0 };
+            if c != ' ' && c != '+' && c != '-' { inside = false; }   // the text after the diff
+            if inside {
+                let num = str(if c == '-' { o } else { n });
+                out.append("\x1b[2m");
+                var k = gutter - num.len;
+                while k > 0 { out.push(' '); k--; }
+                out.append(num); out.push(' ');
+                if c == '+' { out.append("\x1b[0m\x1b[32m"); } else if c == '-' { out.append("\x1b[0m\x1b[31m"); }
+                trunc_line(it, w, out);
+                out.append("\x1b[0m\n");
+                if c != '+' { o++; }
+                if c != '-' { n++; }
+            } else { trunc_line(it, max(width, 1), out); out.push('\n'); }
+        }
+    };
+}
+
 // Colorizes tool-output lines that look like a unified diff ('+' green, '-' red, '@@' cyan),
 // truncating each to `width` columns. Appends lines ending in '\n'. Used by the TUI tool preview.
 fn colorize(text: const u8[:], width: i64, out: u8[>..]&) {

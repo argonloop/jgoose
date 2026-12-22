@@ -1,4 +1,4 @@
-// Colours and moving shape of the status line, chosen with /themes. Saved in config.json as "theme" and "spinner".
+// Colours and moving shape of the status line, selected by /ui presets or legacy config.
 namespace theme;
 import std;
 
@@ -45,8 +45,56 @@ fn fg(out: u8[>..]&, r: i64, g: i64, b: i64) {
     if truecolor { out.append(str("\x1b[38;2;", r, ";", g, ";", b, "m")); }
     else { out.append(str("\x1b[38;5;", 16 + 36 * level(r) + 6 * level(g) + level(b), "m")); }
 }
+// ---------- tokens ----------
+// Colours by meaning, for the whole chat window. A workspace only changes the accent; the status colours stay the same.
+// Every token has its RGB value and the 256-colour index used without 24-bit colour: first the dark set, then the light one.
+let SURFACE:        i64 = 0;    // window background
+let RAISED:         i64 = 1;    // header
+let INPUT:          i64 = 2;    // inside of the composer
+let SELECTION:      i64 = 3;    // selected row, always together with a marker
+let TEXT:           i64 = 4;
+let MUTED:          i64 = 5;    // secondary text
+let BORDER:         i64 = 6;    // rules, box edges, free cells of a meter
+let ACCENT_FOCUS:   i64 = 7;
+let ACCENT_MINIMAL: i64 = 8;
+let ACCENT_SWARM:   i64 = 9;
+let INFO:           i64 = 10;
+let SUCCESS:        i64 = 11;
+let WARNING:        i64 = 12;
+let ERROR:          i64 = 13;
+let CODE:           i64 = 14;
+let TOKENS:         i64 = 15;
+let TOKEN_RGB = [0x12161c, 0x1d222b, 0x161b22, 0x163331, 0xe3e8ee, 0x98a4b4, 0x687486, 0x62ded1, 0xcfd3de, 0xcdb8f5,
+                 0x95bcff, 0x83dba8, 0xefc27c, 0xff929a, 0xffaf87,
+                 0xfafaf8, 0xeef0f3, 0xf4f5f7, 0xd0ece8, 0x1f242c, 0x525b69, 0x76808c, 0x00625c, 0x3d4450, 0x6b3fa0,
+                 0x1950aa, 0x0f622d, 0x7d4800, 0xaa1928, 0x873714];
+let TOKEN_256 = [233, 235, 234, 236, 254, 248, 243, 80, 252, 183,
+                 111, 115, 222, 210, 216,
+                 231, 255, 255, 254, 235, 240, 244, 23, 238, 55,
+                 25, 22, 94, 124, 88];
+var light: bool = false;   // use the light set
+
+// Appends the escape that selects a token, as the text colour or as the background.
+fn token(id: i64, out: u8[>..]&, back: bool = false) {
+    let i = if light { id + TOKENS } else { id };
+    if truecolor {
+        let v = TOKEN_RGB[i];
+        out.append(str(if back { "\x1b[48;2;" } else { "\x1b[38;2;" }, v / 65536, ";", v / 256 % 256, ";", v % 256, "m"));
+    } else { out.append(str(if back { "\x1b[48;5;" } else { "\x1b[38;5;" }, TOKEN_256[i], "m")); }
+}
+
 // The colour of a role, faded towards a dark background when bright is below 100.
+// The light set has no pastel palettes: there every role takes its token, faded towards the light background.
 fn paint(role: i64, out: u8[>..]&, bright: i64 = 100) {
+    if light {
+        let id = if role == FILE { INFO } else if role == DONE { SUCCESS } else if role == FAILED { ERROR } else if role == ASKS { WARNING }
+                 else if COLORS[color] == "lavender" { ACCENT_SWARM } else if COLORS[color] == "mist" { ACCENT_MINIMAL } else { ACCENT_FOCUS };
+        if bright >= 100 { token(id, out); return; }
+        let c = TOKEN_RGB[id + TOKENS]; let s = TOKEN_RGB[SURFACE + TOKENS];
+        let m = 100 - bright;
+        fg(out, (c / 65536 * bright + s / 65536 * m) / 100, (c / 256 % 256 * bright + s / 256 % 256 * m) / 100, (c % 256 * bright + s % 256 * m) / 100);
+        return;
+    }
     let v = RGB[color * ROLES + role];
     let r = v / 65536; let g = v / 256 % 256; let b = v % 256;
     let d = 100 - bright;
@@ -66,7 +114,7 @@ fn spin(t: f64, out: u8[>..]&) {
                else { BRAILLE[ms / 100 % BRAILLE.len] });
 }
 
-// Applies "/themes" words: a colour, a shape, both, or "default". Changes nothing and returns false on an unknown word.
+// Applies legacy theme words: a colour, a shape, both, or "default". Changes nothing and returns false on an unknown word.
 fn choose(words: const u8[:]) -> bool {
     var c = color; var s = shape; var ok = true;
     each_split(words, ' ') {
@@ -78,17 +126,4 @@ fn choose(words: const u8[:]) -> bool {
     };
     if ok { color = c; shape = s; }
     return ok;
-}
-
-// Picker rows, "name\tabout\n" each.
-fn color_rows(out: u8[>..]&) { for i in 0..COLORS.len { if i > 0 { out.push('\n'); } out.append(str(COLORS[i], "\t", COLORS_ABOUT[i])); } }
-fn shape_rows(out: u8[>..]&) { for i in 0..SHAPES.len { if i > 0 { out.push('\n'); } out.append(str(SHAPES[i], "\t", SHAPES_ABOUT[i])); } }
-
-// Plain list with the current choice marked.
-fn show(out: u8[>..]&) {
-    out.append("colors:");
-    for i in 0..COLORS.len { out.append(str("\n  ", if i == color { "* " } else { "  " }, COLORS[i], " - ", COLORS_ABOUT[i])); }
-    out.append("\nmoving shapes:");
-    for i in 0..SHAPES.len { out.append(str("\n  ", if i == shape { "* " } else { "  " }, SHAPES[i], " - ", SHAPES_ABOUT[i])); }
-    out.append("\nswitch with /themes <color> <shape>, for example /themes lavender breathing");
 }

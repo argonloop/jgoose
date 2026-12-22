@@ -5,7 +5,7 @@ import src.theme;
 
 let MAX_ROWS: i64 = 8;
 
-// Counts lanes in tv::lanes text ("state\tdesc\tseconds\tcost_usd\n" per lane) by state.
+// Counts lanes in tv::lanes text ("state\tdesc\tseconds\tcost_usd\ttools\tevents\n" per lane) by state.
 fn counts(text: const u8[:]) -> i64, i64, i64, i64 {
     var run = 0; var ok = 0; var err = 0; var wait = 0;
     each_split(text, '\n') {
@@ -14,11 +14,26 @@ fn counts(text: const u8[:]) -> i64, i64, i64, i64 {
     };
     return run, ok, err, wait;
 }
+// Lanes the user cancelled before they finished. Only desk::publish sets this state, when a batch ends early.
+fn stopped(text: const u8[:]) -> i64 {
+    var n = 0;
+    each_split(text, '\n') { if starts_with(it, "stop\t") { n++; } };
+    return n;
+}
+
+// Splits what follows the seconds of a lane: cost, tool calls, recent calls (0x1f between them).
+// The last two are empty when the lane does not carry them.
+fn extras(rest: const u8[:]) -> const u8[:], const u8[:], const u8[:] {
+    let cost, more, _a = split_once(rest, '\t');
+    let tools, events, _b = split_once(more, '\t');
+    return cost, tools, events;
+}
 
 fn row(out: u8[>..]&, line: const u8[:], w: i64, t: f64) {
     let st, r1, _a = split_once(line, '\t');
     let desc, r2, _b = split_once(r1, '\t');
-    let secs, cost, _c = split_once(r2, '\t');
+    let secs, r3, _c = split_once(r2, '\t');
+    let cost, _tools, _events = extras(r3);
     out.append("  ");
     if st == "run" { theme::spin(t, out); }
     else if st == "ok" { out.append("\x1b[32m✓"); }
@@ -130,7 +145,7 @@ fn verb_for(tool: const u8[:]) -> const u8[:] {
     if tool == "bash" { return "Running"; }
     if tool == "read" { return "Reading"; }
     if tool == "write" { return "Writing"; }
-    if tool == "edit" { return "Editing"; }
+    if tool == "edit" || tool == "multiedit" { return "Editing"; }
     if tool == "ls" { return "Listing"; }
     if tool == "grep" || tool == "glob" || tool == "websearch" { return "Searching"; }
     if tool == "webfetch" { return "Fetching"; }
@@ -147,8 +162,11 @@ fn tool_start(name: const u8[:], about: const u8[:]) {
 }
 
 // A bash run counts as failed when the tool reports a non-zero exit ("[exit code N]" suffix) or a timeout.
+fn tool_failed(name: const u8[:], output: const u8[:], is_error: bool) -> bool {
+    return is_error || (name == "bash" && (find(output, "\n[exit code ") >= 0 || find(output, "\n[timed out after ") >= 0));
+}
 fn tool_end(name: const u8[:], output: const u8[:], is_error: bool, now: f64) {
-    let failed = is_error || (name == "bash" && (find(output, "\n[exit code ") >= 0 || find(output, "\n[timed out after ") >= 0));
+    let failed = tool_failed(name, output, is_error);
     if failed || testing {
         event.clear();
         if name != "bash" { event.append(name); }

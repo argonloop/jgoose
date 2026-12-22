@@ -132,16 +132,24 @@ jgoose ssh --forward-keys devbox                    # also sends your API key en
 
 **Models.** `/model` opens a searchable picker over every OpenRouter model (context size and price per model) plus direct Anthropic and OpenAI models. Your choice is saved. Failed requests retry with backoff, and `/fallback` names a second model to switch to when the first keeps failing.
 
-**Themes.** `/themes` changes the colors (`gold`, `lavender`, `sky`, `mint`, `peach`, `mist`) and the moving shape (`square`, `breathing`, `arc`, `moon`, `filling`, `pulse`, `ring`) of the status line, with a live preview. `/themes lavender breathing` sets both by name. The choice is saved in `config.json` as `theme` and `spinner`.
+**Workspace.** Type `/ui` to preview all three workspaces with ↑/↓. Enter saves the selection, Esc cancels, and `1`–`3` switch directly. Each preset pairs a layout, palette and activity indicator. In plain mode `/ui` lists the choices.
 
-**Layouts.** `/ui` changes how the chat is laid out, with a live preview: `classic` (the default), `airy` (more space, your messages get a bar, answers are plain text), `compact` (one line per tool call, the most history on screen), `cards` (each tool call framed, every speaker named) and `focus` (almost no frames, a narrow column). `/ui airy` sets it by name. The choice is saved in `config.json` as `ui`.
+| Shortcut | Workspace | Best for |
+|---|---|---|
+| `1` · `/ui focus` | Focus · mint | Quiet reading, a bounded text column, clickable tool previews and a context meter. Default for new users. |
+| `2` · `/ui minimal` | Minimal · mist | Compact chat and one-line tool calls. `Ctrl+B` opens recent edits, diffs and tests. |
+| `3` · `/ui swarm` | Swarm · lavender | Parallel agents, progress, costs and a checklist alongside chat. |
+
+`Ctrl+O` toggles successful tool previews; failures stay visible. In Minimal and Swarm, click a row or press `Ctrl+N` / `Ctrl+P` to select an edit or agent. `Ctrl+B` toggles the panel. Below 96 columns the panel stacks above chat; below 18 rows it hides. Edits show the last 32 successful writes and edits, not a Git working tree diff. In Minimal the panel appears once there is an edit or a test run to show. The selection is saved as `tui` in `config.json`. Older chat layouts still load until you choose a preset.
+
+`/ui light` and `/ui dark` switch the colors of the three workspaces. Dark is the default, and light is saved as `"appearance": "light"` in `config.json`. The older layouts are always dark.
 
 **Tools.** `bash`, `read`, `write`, `edit`, `multiedit`, `grep`, `glob`, `ls`, `todo`, `webfetch`, `websearch`, `subagent` (up to 6 parallel child agents) and any tools from your MCP servers.
 
-**Input.** `@file` attaches files and images, Ctrl+V pastes a clipboard image, `!cmd` runs a shell command and keeps its output as context, `#note` saves a memory to `JGOOSE.md`. Large pastes collapse to a single tag. Ctrl+R searches prompt history. The transcript scrolls with the mouse wheel, PgUp/PgDn and Shift+↑↓. Home and End on an empty prompt jump to the top and bottom, and a scrolled view stays put while new output streams in. Drag over any text with the mouse to copy it (it goes to the clipboard when you let go), or use `/copy` for the last answer. Shift+drag (Option+drag in iTerm2) still uses the terminal's own selection, and `JGOOSE_MOUSE=0` turns mouse capture off. Messages, reasoning, tool calls, notes and errors sit on their own pastel backgrounds, and model reasoning is shown as a fixed-height 3-sentence summary so the text above it stays still.
+**Input.** `@file` attaches files and images, Ctrl+V pastes a clipboard image, `!cmd` runs a shell command and keeps its output as context, `#note` saves a memory to `JGOOSE.md`. Large pastes collapse to a single tag. Enter during a turn queues the message and sends it when the turn completes; after a cancel, an error or a denied tool call it goes back into the composer. Slash commands can't be queued. Ctrl+R searches prompt history. The transcript scrolls with the mouse wheel, PgUp/PgDn and Shift+↑↓. Home and End on an empty prompt jump to the top and bottom, and a scrolled view stays put while new output streams in. Drag over any text with the mouse to copy it (it goes to the clipboard when you let go), or use `/copy` for the last answer. Shift+drag (Option+drag in iTerm2) still uses the terminal's own selection, and `JGOOSE_MOUSE=0` turns mouse capture off. Messages, reasoning, tool calls, notes and errors sit on their own pastel backgrounds, and model reasoning is shown as a fixed-height 3-sentence summary so the text above it stays still.
 
 **Safety.**
-- Three modes, cycled with Shift+Tab: *normal* asks before shell commands and edits, *accept edits* allows file edits, *plan* is read-only.
+- Three modes, cycled with Shift+Tab: *normal* asks before shell commands and edits, *accept edits* allows file edits, *plan* is read-only. A change during a turn applies from the next tool call on; subagents that are already running keep their mode.
 - Reading outside the working directory (`read`, `grep`, `glob`, `ls`) and `webfetch` ask in every mode. You can allow a folder or a site for the session. A redirect to another site asks again. `--yes` skips these questions, and `-p` runs refuse unless `--allow` covers them.
 - File tools only write inside the working directory, and never to jgoose's own config or hooks.
 - `/undo` restores every file the last turn changed.
@@ -170,8 +178,8 @@ Type `/help` for the full list, or `/help <command>` for details.
 | | |
 |---|---|
 | Session | `/clear` `/resume` `/sessions` `/rewind` `/save` `/rename` `/export` `/copy` `/compact` `/info` `/cost` `/usage` |
-| Model | `/model` `/fallback` `/effort` `/fast` `/auth` `/login` `/logout` `/config` |
-| Look | `/themes`, `/ui` |
+| Model | `/model` `/fallback` `/auth` `/login` `/logout` `/config` |
+| Workspace | `/ui` |
 | Work | `/plan` `/plan-mode` `/review` `/commit` `/commit-push` `/fix` `/improve` `/refactor` `/orchestrate` `/btw` `/todos` `/git` |
 | Safety | `/undo` `/permissions` `/guard` `/rules` `/hooks` `/hooks trust` |
 | Unattended | `/until` `/receipt` `/jobs` |
@@ -252,7 +260,7 @@ Not covered: reads (secrets in `~/.ssh` etc. are readable), MCP servers, hooks a
 
 ## Configuration
 
-`~/.jgoose/config.json` (written by `/model` and `/fallback`):
+`~/.jgoose/config.json` (written by `/model`, `/fallback` and `/ui`):
 
 ```json
 {
@@ -265,7 +273,7 @@ Not covered: reads (secrets in `~/.ssh` etc. are readable), MCP servers, hooks a
 
 `max_tokens` is the reply limit a session starts with. When a reply is cut off at it, which is common with models that think first, jgoose raises the limit (up to 65,536) for the rest of the session and repeats or continues the reply.
 
-Environment variables: `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` for keys. `JGOOSE_PROVIDER`, `JGOOSE_MODEL` and `JGOOSE_BASE_URL` override the config file, with any OpenAI-compatible endpoint accepted as the base URL. `JGOOSE_HOME` changes the data directory, which defaults to `~/.jgoose`. `SSL_CERT_FILE` points to a custom CA bundle. `JGOOSE_PQ_TLS` sets the post-quantum TLS policy (see below).
+Environment variables: `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` for keys. `JGOOSE_PROVIDER`, `JGOOSE_MODEL` and `JGOOSE_BASE_URL` override the config file, with any OpenAI-compatible endpoint accepted as the base URL. `JGOOSE_HOME` changes the data directory, which defaults to `~/.jgoose`. `SSL_CERT_FILE` points to a custom CA bundle. `JGOOSE_PQ_TLS` sets the post-quantum TLS policy (see below). `NO_COLOR`, set to any non-empty value, turns colors off in the chat window and in plain mode.
 
 ### Local models, spend cap and model router
 

@@ -4,15 +4,18 @@ import std;
 import os;
 import src.sys;
 import src.tui_view;
+import src.tui_workspace;
 import src.tui_lanes;
 import src.tools;
 
 // Headless (-p): the final answer alone goes to stdout (printed by the caller); streamed text is
 // suppressed, tool rows and info go to stderr, and interactive questions are denied.
 var headless = false;
-fn color_out() -> bool { return !headless && sys::isatty(1) != 0; }
+// NO_COLOR (https://no-color.org): set and not empty means plain text here. The chat window has its own check in tv::enter.
+fn no_color() -> bool { var v: u8[>..] = []; return ::env("NO_COLOR", v) && v.len > 0; }
+fn color_out() -> bool { return !headless && sys::isatty(1) != 0 && !no_color(); }
 fn w(s: const u8[:]) { if headless { ::write_stderr(s); } else { ::write_stdout(s); } }
-fn color_err() -> bool { return sys::isatty(2) != 0; }
+fn color_err() -> bool { return sys::isatty(2) != 0 && !no_color(); }
 fn esc(code: const u8[:]) { if color_out() { ::write_stdout(code); } }
 
 let RESET = "\x1b[0m"; let DIM = "\x1b[2m"; let RED = "\x1b[31m"; let CYAN = "\x1b[36m";
@@ -173,7 +176,12 @@ fn tool_end(name: const u8[:], output: const u8[:], is_error: bool) {
         if lines == 0 && tools::is_edit(name) { rel(it, r); } else { r.append(it); }
         prev.append("  "); oneline(prev, r, 120); prev.push('\n'); lines++; } total++; };
     if tv::active {
-        tv::finish_tool(!is_error);
+        let failed = tlane::tool_failed(name, output, is_error);
+        var label:   u8[>..] = []; tv::sanitize(tlane::what, label);
+        var preview: u8[>..] = []; tv::sanitize(prev, preview);
+        let plus, minus = desk::delta(output);   // counted on the full output: the preview is cut
+        desk::record(name, label, preview, !failed, name == "bash" && tlane::testing, plus, minus);
+        tv::finish_tool(!failed);
         tlane::tool_end(name, output, is_error, ::clock());
         if name == "todo" { tv::todo.clear(); tools::todo_lines(tv::todo); }
         if name == "subagent" && find(output, "## Subagent ") >= 0 {
@@ -183,7 +191,8 @@ fn tool_end(name: const u8[:], output: const u8[:], is_error: bool) {
         if total > lines + 1 { prev.append(str("... (", total, " lines, ", output.len, " bytes)\n")); }
         if is_error && output.len == 0 { prev.append(str(name, " failed\n")); }
         var t: u8[>..] = [];
-        each_split(prev, '\n') { if it.len > 0 { t.append(trim_start(it)); t.push('\n'); } };
+        // Only the two-space prefix added above goes: the rest is the indentation of the output, which a diff needs to line up.
+        each_split(prev, '\n') { if it.len > 0 { t.append(if starts_with(it, "  ") { it[2..] } else { it[..] }); t.push('\n'); } };
         tv::add(tv::K_PREV, trim_end(t)); tv::draw(); return;
     }
     if is_error { esc(RED); } else { esc(DIM); }
@@ -193,6 +202,11 @@ fn tool_end(name: const u8[:], output: const u8[:], is_error: bool) {
     esc(RESET); ::flush_stdout();
 }
 
+// Transient UI feedback should not become part of the conversation.
+fn hint(s: const u8[:]) {
+    if tv::active { tv::note.clear(); tv::note.append(s); tv::draw(); }
+    else { info(s); }
+}
 fn info(s: const u8[:]) {
     if tv::active { tv::add(tv::K_INFO, s); tv::draw(); return; }
     if headless { w(s); w("\n"); return; }
@@ -215,10 +229,18 @@ fn confirm(q: const u8[:]) -> bool {
 }
 // Read one user prompt. Returns false at EOF.
 fn prompt(out: u8[>..]&) -> bool { ::write_stdout("\n"); esc(GREEN); esc(BOLD); ::write_stdout("> "); esc(RESET); ::flush_stdout(); return ::read_line(out); }
+// Ask for one line of text (OAuth code paste). TUI: modal prompt; plain: the line on stdin.
+// Returns false on Esc/Ctrl+C/EOF or when headless.
+fn ask_line(q: const u8[:], out: u8[>..]&) -> bool {
+    if tv::active { return tv::ask_line(q, out); }
+    if headless { return false; }
+    esc(BOLD); ::write_stdout(q); esc(RESET); ::flush_stdout();
+    return ::read_line(out);
+}
 
 // Subagent lanes for the live dashboard (see tv::lanes for the format); empty clears it.
 // OWNER: tui-swarm lane. Plain/headless mode ignores it.
-fn lanes_set(text: const u8[:]) { if tv::active { tv::lanes.clear(); tv::lanes.append(text); tv::draw_soon(); } }
+fn lanes_set(text: const u8[:]) { if tv::active { desk::publish(text); tv::lanes.clear(); tv::lanes.append(text); tv::draw_soon(); } }
 
 // Keeps the chat window moving during a long wait.
 fn tick() { if tv::active { tv::draw_soon(); } }
@@ -235,17 +257,21 @@ fn poll_cancel() -> bool {
 // Ask the user to pick one of `options` ("\n"-separated labels, e.g. "Yes\nYes, always this session\nNo").
 // Returns the chosen index, or -1 if cancelled (Esc). Plain mode: numbered prompt on stdin.
 // OWNER: chatbox lane (TUI version: arrow-key selectable box).
-fn choose(q: const u8[:], options: const u8[:]) -> i64 {
+// body: the full text to approve. The chat window shows it inside the box, plain mode prints it under the question.
+fn choose(q: const u8[:], options: const u8[:], body: const u8[:] = "") -> i64 {
     if tv::active {
-        let r = tv::pick(q, options, '\n', false, true);
+        let r = tv::pick(q, options, '\n', false, true, body);
         var label: u8[>..] = [];
         var i = 0;
         each_split(options, '\n') { if i == r { label.append(it); } i++; };
-        tv::add(tv::K_INFO, str("  ", q, " → ", if r < 0 { "cancelled" } else { label[..] })); tv::draw();
+        var about: u8[>..] = [];   // the box is gone after the answer, so the transcript keeps a short form of the body
+        if body.len > 0 { about.push(' '); oneline(about, body, 100); }
+        tv::add(tv::K_INFO, str("  ", q, about, " → ", if r >= 0 { label[..] } else if body.len > 0 { "denied" } else { "cancelled" })); tv::draw();
         return r;
     }
     if headless { w(str(q, " -> denied (headless; pass --yes to allow)\n")); return -1; }
     ::write_stdout(q); ::write_stdout("\n");
+    if body.len > 0 { ::write_stdout(body); ::write_stdout("\n"); }
     var i = 0;
     each_split(options, '\n') { i++; ::write_stdout(str("  ", i, ") ", it, "\n")); };
     ::write_stdout("> "); ::flush_stdout();

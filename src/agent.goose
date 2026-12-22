@@ -31,6 +31,7 @@ var pending_note: u8[>..] = [];
 fn system_prompt(cfg: const jc::Config&, out: u8[>..]&) {
     out.append("You are jgoose, a helpful, proactive, persistent coding agent running in a terminal. ");
     out.append("Use the tools to inspect and change files and run commands. Be concise.");
+    out.append(" For work with 3 or more steps, first record the steps with the todo tool, then set each one to in_progress when you start it and to completed when it is done.");
     out.append(str("\n\nYou are running as model `", cfg.model, "` via ", config::provider_label(cfg), ". "));
     out.append("If asked which model you are, answer with exactly this model id; do not guess a different version from memory.");
     amem::env_info(cfg, out);
@@ -64,7 +65,9 @@ let GATE_DENY:   i32 = 2;   // user said no: error result, turn ends
 // Permission check for one tool call. May ask the user via ui::choose. On refuse/deny, out holds the message.
 fn gate(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>..]&) -> i32 {
     guard mutating(name) else { return gate_reach(cfg, name, input, out); }
-    if cfg.mode == jc::MODE_PLAN {
+    // Shift+Tab during a turn counts from the next call on: cfg.mode is only updated when the turn ends.
+    let mode = if tv::active { tv::mode } else { cfg.mode };
+    if mode == jc::MODE_PLAN {
         out.append(str("refused: jgoose is in plan mode (read-only), so '", name, "' is not allowed. Research with read-only tools and present a plan instead; the user will switch modes to implement it."));
         return GATE_REFUSE;
     }
@@ -72,7 +75,7 @@ fn gate(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>
     if !held && (cfg.auto_approve || is_allowed(name)) { return GATE_RUN; }
     var cmd: u8[>..] = []; if name == "bash" { command_of(input, cmd); }
     if !held && rules::has(cfg, cmd) { return GATE_RUN; }
-    if cfg.mode == jc::MODE_AUTO_EDIT && is_edit(name) { return GATE_RUN; }
+    if mode == jc::MODE_AUTO_EDIT && is_edit(name) { return GATE_RUN; }
     if cfg.headless && held {
         out.append(str("refused: this session has read untrusted content (", inj::source, "), so '", name, "' needs a person's approval and this run is non-interactive. "));
         out.append(if name == "bash" || name == "subagent" { "With --sandbox it would run contained. --no-guard turns this check off." } else { "--no-guard turns this check off." });
@@ -82,15 +85,24 @@ fn gate(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>
         out.append(str("refused: '", name, "' needs approval and this run is non-interactive (no --yes, not in --allow)."));
         return GATE_REFUSE;
     }
-    var s: u8[>..] = []; ui::summarize(s, input);
-    show_full(name, input, s);
+    var s:    u8[>..] = []; ui::summarize(s, input);
+    var body: u8[>..] = []; approval_text(name, input, s, body);
+    show_full(name, body);
     if held { ui::info(str("guard: this session has read untrusted content (", inj::source, "). Check that this is something you asked for.")); }
     let earned = !held && cmd.len > 0 && rules::streak(cfg, cmd) >= rules::EARNED;
-    var opts: u8[>..] = []; opts.append("Yes\n");
-    if held { opts.append("Yes, and trust this session again\n"); } else { opts.append(str("Yes, and don't ask again for ", name, " this session\n")); }
+    var opts: u8[>..] = []; opts.append("Yes, once\n");
+    if held { opts.append("Yes, and trust this session again\n"); } else { opts.append(str("Yes, and allow ALL ", name, if name == "bash" { " commands" } else { " calls" }, " this session\n")); }
     if earned { opts.append("Yes, always allow exactly this command in this project\n"); }
-    opts.append("No, tell jgoose what to do differently");
-    let c = ui::choose(str("Allow ", name, ": ", s, "?"), opts);
+    opts.append("No, stop and tell jgoose what to change");
+    // The chat window names the folder a command runs in. It is part of the title, so a command cannot fake it.
+    var title: u8[>..] = [];
+    if tv::active && name == "bash" {
+        var folder: u8[>..] = []; tv::sanitize(tv::bn_cwd, folder);
+        title.append("Run this command");
+        if folder.len > 0 { title.append(" in "); for ch in folder { if ch >= 32 { title.push(ch); } } }
+        title.push('?');
+    } else { title.append(str("Allow ", name, "?")); }
+    let c = ui::choose(title, opts, body);
     let last: i64 = if earned { 3 } else { 2 };
     if c >= 0 && c < last {
         rules::note(cfg, cmd, true);
@@ -138,9 +150,9 @@ fn gate_reach(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out
     else { q.append(str(what, ": ", t, "?")); }
     // Grants travel to subagents as a comma-separated list, so a scope that would not survive that is never remembered.
     let keep = scope.len > 0 && find(scope, ",") < 0 && find(scope, "\n") < 0 && trim(scope) == scope;
-    var opts: u8[>..] = []; opts.append("Yes\n");
+    var opts: u8[>..] = []; opts.append("Yes, once\n");
     if keep { opts.append(str("Yes, and don't ask again for ", scope, " this session\n")); }
-    opts.append("No, tell jgoose what to do differently");
+    opts.append("No, stop and tell jgoose what to change");
     let c = ui::choose(q, opts);
     if c == 0 { return GATE_RUN; }
     if keep && c == 1 { if search { allow(name); return GATE_RUN; } allow(str(if site { "webfetch:" } else { "read:" }, scope)); return GATE_RUN; }
@@ -152,18 +164,56 @@ fn printable(s: const u8[:], t: u8[>..]&) {
     for ch in s { t.push(if (ch < 32 && ch != '\n' && ch != '\t') || ch == 127 { '?' } else { ch }); }
 }
 
-// The question shows about 100 bytes of a command. When there is more, print all of it first, so nobody approves
-// a part they could not see.
-fn show_full(name: const u8[:], input: const u8[:], shown: const u8[:]) {
-    guard name == "bash" || mcp::owns(name) else { return; }
+// One side of an edit, every line marked as in a diff. Nothing is left out: the user approves all of it.
+fn marked(out: u8[>..]&, mark: const u8[:], text: const u8[:]) {
+    guard text.len > 0 else { return; }
+    each_split(text, '\n') { out.push('\n'); out.append(mark); out.append(it); };
+}
+// What the user is asked to approve: the whole command or MCP input, the lines an edit removes and adds,
+// or the short summary for other tools.
+fn approval_text(name: const u8[:], input: const u8[:], short: const u8[:], out: u8[>..]&) {
     var doc: json::Node[>..] = []; var dec: u8[>..] = [];
     let root, _e = json::parse(input, doc, dec);
-    let c, ok = json::as_string(json::member(root, "command"));
-    let full = if name == "bash" && ok { c } else { input[..] };
-    guard full != shown else { return; }
     var t: u8[>..] = [];
-    printable(full, t);
-    ui::info(str(name, " wants to run (", full.len, " bytes):\n", t));
+    if name == "bash" {
+        let c, ok = json::as_string(json::member(root, "command"));
+        t.append(if ok { c } else { input[..] });
+    } else if mcp::owns(name) { t.append(input); }
+    else if is_edit(name) {
+        let path, has_path = json::as_string(json::member(root, "file_path"));
+        t.append(if has_path { path } else { short[..] });
+        let content, has_content = json::as_string(json::member(root, "content"));
+        if has_content { marked(t, "+ ", content); }
+        let all, _all = json::as_bool(json::member(root, "replace_all"));
+        if all { t.append("\n(replaces every occurrence)"); }
+        let old, has_old = json::as_string(json::member(root, "old_string"));
+        if has_old { marked(t, "- ", old); }
+        let new, has_new = json::as_string(json::member(root, "new_string"));
+        if has_new { marked(t, "+ ", new); }
+        let edits = json::member(root, "edits");
+        if edits {
+            json::each(edits) { e =>
+                let every, _every = json::as_bool(json::member(e, "replace_all"));
+                if every { t.append("\n(replaces every occurrence)"); }
+                let a, ha = json::as_string(json::member(e, "old_string"));
+                if ha { marked(t, "- ", a); }
+                let b, hb = json::as_string(json::member(e, "new_string"));
+                if hb { marked(t, "+ ", b); }
+            };
+        }
+    } else { t.append(short); }
+    printable(t, out);
+}
+
+// The approval box shows the whole command or edit when it fits. When it does not, print all of it first, so nobody
+// approves a part they could not see. Plain mode always prints it under the question.
+fn show_full(name: const u8[:], body: const u8[:]) {
+    guard tv::active && (name == "bash" || mcp::owns(name) || is_edit(name)) else { return; }
+    let sz = sys::term_size();
+    tv::pk_body.clear(); tv::pk_body.append(body);
+    var rows: u8[>..] = [];
+    guard tv::body_rows(sz % 65536, rows) > tv::body_cap(sz / 65536) else { return; }
+    ui::info(str(name, if is_edit(name) { " wants to change (" } else { " wants to run (" }, body.len, " bytes):\n", body));
 }
 
 // Tells the injection guard when a call brought in text from outside the project.
@@ -265,18 +315,24 @@ fn run_turn(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) -
     return ok;
 }
 
+// Models often start long work without a task list. After this many tool calls in a turn without one, the model is
+// reminded once, at the end of a tool result: that needs no extra request and does not count as a user message.
+let REMIND_AFTER: i64 = 5;
+let REMINDER = "\n\n[jgoose] No task list yet. If more than 2 steps are left, record them with the todo tool now and keep it current. Do not reply to this note.";
+
 fn steps_loop(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, label: const u8[:]) -> bool {
     flush_note(history);
     var system: u8[>..] = []; system_prompt(cfg, system);
     var schema: u8[>..] = []; tools::schema_json(schema);
     var steps = 0;
     var limit = STEP_LIMIT;
+    var calls = 0; var reminded = false;
     loop {
         steps++;
         if steps > limit {   // long tasks are normal: ask instead of dropping the turn
             if cfg.headless { ui::error(str("agent: step limit reached (", limit, ")")); return false; }
             let c = ui::choose(str("jgoose has taken ", limit, " steps in this turn. Keep going?"), "Yes, keep going\nNo, stop here");
-            if c != 0 { ui::error(str("stopped after ", limit, " steps")); return false; }
+            if c != 0 { sys::tool_cancelled = true; ui::error(str("stopped after ", limit, " steps")); return false; }   // the user's choice, not a failure
             limit += STEP_LIMIT;
         }
         compact_stopped = false;
@@ -301,6 +357,12 @@ fn steps_loop(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&,
                 ok = exec_tool(cfg, b.name, b.text, out, denied);
                 ui::tool_end(b.name, out, !ok);
                 cancelled = sys::tool_cancelled;
+                calls++;
+                if !reminded && !cfg.headless && calls >= REMIND_AFTER {
+                    reminded = true;
+                    var list: u8[>..] = []; tools::todo_lines(list);
+                    if list.len == 0 { out.append(REMINDER); }
+                }
             }
             results.push(jc::Block { kind: jc::TOOL_RESULT, is_error: !ok, id: copy(b.id), name: copy(b.name), text: copy(out) });
         } }
@@ -315,7 +377,7 @@ fn steps_loop(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&,
             ui::info(str("checking: ", proof::check));
             var o: u8[>..] = []; var why: u8[>..] = [];
             let code = proof::run(cfg, o, why);
-            if sys::run_cancelled() != 0 { ui::error("cancelled"); return false; }
+            if sys::run_cancelled() != 0 { sys::tool_cancelled = true; ui::error("cancelled"); return false; }
             if code == 0 {
                 let bad = proof::write_receipt(cfg, label, o, usage.cost_usd);
                 ui::info(str("check passed (attempt ", proof::tries, ")", if proof::receipt.len > 0 { ", receipt: " } else { "" }, proof::receipt));

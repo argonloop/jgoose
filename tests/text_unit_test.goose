@@ -29,6 +29,8 @@ fn main() {
     { let n, w = md::char_at("é", 0); check(n == 2 && w == 1, "char_at 2-byte"); }
     { let n, w = md::char_at("日", 0); check(n == 3 && w == 2, "char_at CJK"); }
     { let n, w = md::char_at("🦆", 0); check(n == 4 && w == 2, "char_at emoji"); }
+    for m in ["✅", "❌", "⭐", "⚡"] { check(md::vis_width(m) == 2, str("emoji symbol is two columns wide: ", m)); }
+    for m in ["✓", "✗", "❯", "■", "⧗"] { check(md::vis_width(m) == 1, str("text symbol is one column wide: ", m)); }
     { let n, w = md::char_at("\xcc\x81", 0); check(n == 2 && w == 0, "char_at combining"); }
     { let n, w = md::char_at("\xe6\x97", 0); check(n == 2 && w == 1, "char_at truncated seq"); }
     { let n, w = md::char_at("\x80", 0); check(n == 1 && w == 1, "char_at stray continuation"); }
@@ -80,6 +82,13 @@ fn main() {
         let s = strip(o);
         check(nlines(s) == 3 && starts_with(s, "a   │ bb\n") && find(s, "ccc │ d") >= 0, "render_table layout"); }
     { var o: u8[>..] = []; md::render_table(["| aaaaaaaaaa | bbbbbbbbbb |", "|-|-|"], 12, o); check(maxw(o) <= 12, "render_table fits width"); }
+    { var o: u8[>..] = []; md::render_table(["| File | Reason |", "|---|---|", "| ui.goose | strips leading spaces |"], 20, o);
+        let s = strip(o);
+        check(nlines(s) == 5 && maxw(o) <= 20 && find(s, "…") < 0 && find(s, "ui.goose │ strips\n         │ leading\n         │ spaces\n") >= 0,
+              str("render_table wraps long cells:\n", s)); }
+    { var o: u8[>..] = []; md::render_table(["| S | N |", "|---|---|", "| ✅ | a |", "| x | b |"], 40, o);
+        let s = strip(o);
+        check(find(s, "✅ │ a\n") >= 0 && find(s, "x  │ b\n") >= 0, str("render_table aligns emoji cells:\n", s)); }
     // ---- md::render ----
     { var o: u8[>..] = []; md::render("# Hi", 20, o); check(strip(o)[..] == "Hi\n", "render heading"); }
     { var o: u8[>..] = []; md::render("a\n\n\n\nb", 20, o); check(strip(o)[..] == "a\n\nb\n", "render collapses blanks"); }
@@ -146,6 +155,20 @@ fn main() {
     { var o: u8[>..] = []; diff::trunc_line("日本語", 4, o); check(md::vis_width(o) <= 4, "trunc_line wide chars"); }
     { var o: u8[>..] = []; diff::colorize("+++ f\n@@ x\n+a\n-b\n c\n", 80, o);
         check(o[..] == "\x1b[1m+++ f\x1b[0m\n\x1b[36m@@ x\x1b[0m\n\x1b[32m+a\x1b[0m\n\x1b[31m-b\x1b[0m\n c\n", "colorize"); }
+    // ---- diff::numbered ----
+    { var o: u8[>..] = []; diff::numbered("@@ -9,2 +9,3 @@\n a\n-b\n+B\n+c\n", 40, o);
+        let s = strip(o);
+        check(s[..] == " 9  a\n10 -b\n10 +B\n11 +c\n", str("numbered: old and new line numbers, aligned:\n", s));
+        check(find(o, "\x1b[31m-b") >= 0 && find(o, "\x1b[32m+B") >= 0, "numbered: removed and added lines are coloured"); }
+    { var o: u8[>..] = []; diff::numbered("@@ -1,1 +1,1 @@\n-x\n+y\n@@ -8,1 +8,1 @@\n-p\n+q\n", 40, o);
+        let s = strip(o);
+        check(s[..] == " 1 -x\n 1 +y\n⋯\n 8 -p\n 8 +q\n", str("numbered: a later hunk starts with a separator:\n", s)); }
+    { var o: u8[>..] = []; diff::numbered("-rw-r--r-- a\n+ item\n", 40, o);
+        check(o[..] == "-rw-r--r-- a\n+ item\n", "numbered: output that is not a diff stays plain"); }
+    { var o: u8[>..] = []; diff::numbered("created 3 bytes\n@@ -0,0 +1,1 @@\n+x\n... (9 lines, 80 bytes)\n", 40, o);
+        let s = strip(o);
+        check(s[..] == "created 3 bytes\n1 +x\n... (9 lines, 80 bytes)\n", str("numbered: text around the diff has no number:\n", s)); }
+    { var o: u8[>..] = []; diff::numbered("@@ -1,1 +1,1 @@\n+a very long added line here\n", 12, o); check(maxw(o) <= 12, "numbered fits width"); }
 
     if fails == 0 { print("ALL PASS"); } else { print(fails, " FAILED"); exit(1); }
 }

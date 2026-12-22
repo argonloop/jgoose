@@ -8,6 +8,7 @@ import src.sys;
 import src.oauth;
 import src.sandbox;
 import src.router;
+import src.effort;
 import src.theme;
 import src.look;
 import src.inj;
@@ -168,7 +169,8 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
         flag_model.resize(at);
     }
 
-    // config file
+    // Resolve the preset after reading all keys, independent of JSON member order.
+    var preset:        i64     = look::QUIET; var legacy = false; var explicit_view = false;
     var file_provider: u8[>..] = []; var file_model: u8[>..] = []; var file_url: u8[>..] = [];
     var file_max:      i64     = 0; var file_fb: u8[>..] = [];
     var text:          u8[>..] = [];
@@ -185,13 +187,24 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
             else if key == "router_strong" { router::strong.clear(); router::strong.append(json::read_string(r, scratch)); }
             else if key == "router" { router::on = json::read_bool(r); }
             else if key == "budget" { router::budget_usd = json::read_number(r); }
-            else if key == "theme" { theme::color = max(theme::index_color(json::read_string(r, scratch)), 0); }
-            else if key == "spinner" { theme::shape = max(theme::index_shape(json::read_string(r, scratch)), 0); }
-            else if key == "ui" { look::cur = max(look::index(json::read_string(r, scratch)), 0); }
+            else if key == "effort" { effort::set(json::read_string(r, scratch)); }
+            else if key == "appearance" { theme::light = json::read_string(r, scratch) == "light"; }
+            else if key == "theme" { legacy = true; theme::color = max(theme::index_color(json::read_string(r, scratch)), 0); }
+            else if key == "spinner" { legacy = true; theme::shape = max(theme::index_shape(json::read_string(r, scratch)), 0); }
+            else if key == "tui" {
+                let word = json::read_string(r, scratch);
+                explicit_view = true;
+                preset = if word == "studio" { look::MINIMAL } else if word == "mission" { look::SWARM } else { max(look::view_index(word), 0) };
+            }
+            else if key == "ui" { legacy = true; look::cur = max(look::index(json::read_string(r, scratch)), 0); }
             else { json::skip(r); }
         };
         if !json::finish(r) { err.append(str("config.json: ", json::message(r))); return false; }
     }
+
+    if legacy && !explicit_view { preset = 0; }
+    if preset > 0 { look::apply(preset); } else { look::workspace = 0; }
+    if look::workspace == 0 { theme::light = false; }   // the older layouts do not paint their own background
 
     var prov:  u8[>..] = [];
     var env_p: u8[>..] = []; ::env("JGOOSE_PROVIDER", env_p);
@@ -317,14 +330,14 @@ fn save_default(cfg: const jc::Config&) -> bool {
     return ::write_file_atomic(path, out);
 }
 
-// Re-emits the models-lane keys (budget, router, router_cheap, router_strong) and the /themes keys of an existing
+// Re-emits the models-lane keys (budget, router, router_cheap, router_strong) and the /ui keys of an existing
 // config.json as ",\n  "key": <raw value>" so save_default/save_fallback do not drop them.
 fn keep_router_keys(text: const u8[:], out: u8[>..]&) {
     guard text.len > 0 else { return; }
     var r = json::reader(text);
     json::each_member(r) { key =>
-        let keep = key == "budget" || key == "router" || key == "router_cheap" || key == "router_strong"
-            || key == "theme" || key == "spinner" || key == "ui";
+        let keep = key == "budget" || key == "effort" || key == "router" || key == "router_cheap" || key == "router_strong"
+            || key == "theme" || key == "spinner" || key == "ui" || key == "tui" || key == "appearance";
         var k: u8[>..] = []; k.append(key);
         let a = r.pos;
         json::skip(r);
@@ -332,7 +345,29 @@ fn keep_router_keys(text: const u8[:], out: u8[>..]&) {
     };
 }
 
-// Writes the /themes choice into <home>/config.json and keeps every other key as it is. False when the file is broken.
+// Writes the /effort choice into <home>/config.json and keeps every other key as it is. False when the file is broken.
+fn save_effort(cfg: const jc::Config&) -> bool {
+    let path = str(cfg.home, "/config.json");
+    var text: u8[>..] = [];
+    var body: u8[>..] = [];   // every member as ",\n  key: value"; the leading comma is dropped below
+    if ::read_file(path, text) && trim(text).len > 0 {
+        var r = json::reader(text);
+        json::each_member(r) { key =>
+            var k: u8[>..] = []; k.append(key);
+            let a = r.pos;
+            json::skip(r);
+            if k != "effort" && r.pos > a { body.append(",\n  "); json::format_key(body, k); body.append(trim(text[a..r.pos])); }
+        };
+        if !json::finish(r) { return false; }
+    }
+    if effort::at >= 0 { body.append(",\n  "); json::format_key(body, "effort"); json::format_string(body, effort::level()); }
+    var out: u8[>..] = []; out.push('{');
+    if body.len > 0 { out.append(body[1..]); }
+    out.append("\n}\n");
+    return ::write_file_atomic(path, out);
+}
+
+// Writes the /ui choice into <home>/config.json and keeps every other key as it is. False when the file is broken.
 fn save_theme(cfg: const jc::Config&) -> bool {
     let path = str(cfg.home, "/config.json");
     var text: u8[>..] = [];
@@ -343,13 +378,16 @@ fn save_theme(cfg: const jc::Config&) -> bool {
             var k: u8[>..] = []; k.append(key);
             let a = r.pos;
             json::skip(r);
-            if k != "theme" && k != "spinner" && k != "ui" && r.pos > a { json::format_key(out, k); out.append(trim(text[a..r.pos])); out.append(",\n  "); }
+            if k != "appearance" && k != "theme" && k != "spinner" && k != "ui" && k != "tui" && r.pos > a { json::format_key(out, k); out.append(trim(text[a..r.pos])); out.append(",\n  "); }
         };
         if !json::finish(r) { return false; }
     }
-    json::format_key(out, "theme"); json::format_string(out, theme::COLORS[theme::color]);
-    out.append(",\n  "); json::format_key(out, "spinner"); json::format_string(out, theme::SHAPES[theme::shape]);
-    out.append(",\n  "); json::format_key(out, "ui"); json::format_string(out, look::NAMES[look::cur]);
+    if theme::light && look::workspace != 0 { json::format_key(out, "appearance"); json::format_string(out, "light"); out.append(",\n  "); }   // dark is the default
+    if look::workspace == 0 {
+        json::format_key(out, "theme"); json::format_string(out, theme::COLORS[theme::color]);
+        out.append(",\n  "); json::format_key(out, "spinner"); json::format_string(out, theme::SHAPES[theme::shape]);
+        out.append(",\n  "); json::format_key(out, "ui"); json::format_string(out, look::NAMES[look::cur]);
+    } else { json::format_key(out, "tui"); json::format_string(out, look::VIEWS[look::workspace]); }
     out.append("\n}\n");
     return ::write_file_atomic(path, out);
 }

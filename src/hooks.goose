@@ -10,6 +10,7 @@ import json;
 import src.types;
 import src.sys;
 import src.tools_path;
+import src.tui_view;
 
 let TIMEOUT_MS: i64 = 60000;
 
@@ -83,7 +84,9 @@ fn trust_text(cfg: const jc::Config&, text: const u8[:]) -> bool {
 
 // Tools that plan mode refuses anyway; their hooks are skipped there.
 fn plan_blocked(cfg: const jc::Config&, tool: const u8[:]) -> bool {
-    return cfg.mode == jc::MODE_PLAN && (tool == "bash" || tool == "write" || tool == "edit" || tool == "multiedit" || tool == "subagent");
+    // The same live mode as agent::gate: a tool allowed by Shift+Tab during the turn must not skip its hooks.
+    let mode = if tv::active { tv::mode } else { cfg.mode };
+    return mode == jc::MODE_PLAN && (tool == "bash" || tool == "write" || tool == "edit" || tool == "multiedit" || tool == "subagent");
 }
 
 // True if matcher ("" / "*" / "a|b" / exact tool name) matches tool.

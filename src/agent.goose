@@ -249,11 +249,14 @@ fn exec_tool(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out:
     if g == GATE_DENY { denied = true; return false; }
     if g == GATE_REFUSE { return false; }
     var reason: u8[>..] = [];
-    if !hooks::pre_tool(cfg, name, input, reason) { out.append(reason); return false; }
+    let allowed_by_hooks = hooks::pre_tool(cfg, name, input, reason);
+    if hooks::warn.len > 0 { ui::error(hooks::warn); hooks::warn.clear(); }
+    if !allowed_by_hooks { out.append(reason); return false; }
     admitted = true;
     let ok = tools::exec(cfg, name, input, out);
     mark_untrusted(cfg, name, input);
     hooks::post_tool(cfg, name, input, out, ok);
+    if hooks::warn.len > 0 { ui::error(hooks::warn); hooks::warn.clear(); }
     audit::record(cfg, name, input, out, !ok);   // O6 hash-chained audit log
     return ok;
 }

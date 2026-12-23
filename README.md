@@ -178,7 +178,7 @@ jgoose ssh --forward-keys devbox                    # also sends your API key en
 - MCP servers over stdio or HTTP: `.mcp.json` or `.jgoose/mcp.json` in the project, or `~/.jgoose/mcp.json`. Project files start only after you review them and run `/mcp trust` (again after any change).
   When their descriptions are large (over about 6 KB), they are not sent with every request: the model sees a list of the servers and loads one with `load_tools` when it needs it. `JGOOSE_TOOLS=all` sends everything, `JGOOSE_TOOLS=lazy` always loads on demand.
 - Custom slash commands: `.jgoose/commands/<name>.md`, using `$ARGUMENTS`, `$1`, `$2`, ...
-- Hooks in Claude Code format: `.jgoose/hooks.json` or `~/.jgoose/hooks.json`, with `PreToolUse` and `PostToolUse` events.
+- Hooks in Claude Code format: `.jgoose/hooks.json` or `~/.jgoose/hooks.json`, with `PreToolUse` and `PostToolUse` events. A hook that cannot start, times out (60 s) or exits with another code than 0 or 2 is reported, and the call goes ahead. Add `"required": true` to a `PreToolUse` hook to block the call instead.
 - Project instructions from `AGENTS.md`, `CLAUDE.md` and `JGOOSE.md`. `/init` writes one for you.
 
 ## How it works

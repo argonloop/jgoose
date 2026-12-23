@@ -18,6 +18,10 @@ import src.pqcrypto;
 // allow: comma-separated tools pre-approved for the session (--allow, used by subagents to inherit grants).
 struct Args { resume: u8[..64], allow: u8[..512] = "", list_sessions: bool, help: bool, version: bool, tls_info: bool = false, plain: bool, print: bool = false, json: bool = false, stream: bool = false, stdin_read: bool = false, session: u8[..64] = "", go_on: bool = false, prompt: u8[>..] }
 fn new_args() -> Args { return Args { resume: [], list_sessions: false, help: false, version: false, plain: false, prompt: [] }; }
+// Context window in tokens set by the user ("context_window" in config.json or JGOOSE_CONTEXT_WINDOW), 0 = not set.
+// For models whose window jgoose cannot look up, above all local ones.
+var context_window: i64 = 0;
+
 fn new_config() -> jc::Config { return jc::Config { provider: [], model: [], api_key: [], base_url: [], max_tokens: 8192, cwd: [], home: [], session_id: [], auto_approve: false, mode: 0, verbose: false }; }
 
 // The jgoose home directory, into an empty out: JGOOSE_HOME, else $HOME/.jgoose.
@@ -174,6 +178,7 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
     var preset:        i64     = look::QUIET; var legacy = false; var explicit_view = false;
     var file_provider: u8[>..] = []; var file_model: u8[>..] = []; var file_url: u8[>..] = [];
     var file_max:      i64     = 0; var file_fb: u8[>..] = [];
+    var file_ctx:      i64     = 0;
     var text:          u8[>..] = [];
     if ::read_file(str(home, "/config.json"), text) {
         var r = json::reader(text);
@@ -183,6 +188,7 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
             else if key == "model" { file_model.append(json::read_string(r, scratch)); }
             else if key == "base_url" { file_url.append(json::read_string(r, scratch)); }
             else if key == "max_tokens" { file_max = json::read_int(r); }
+            else if key == "context_window" { file_ctx = json::read_int(r); }
             else if key == "fallback_model" { file_fb.append(json::read_string(r, scratch)); }
             else if key == "router_cheap" { router::cheap.clear(); router::cheap.append(json::read_string(r, scratch)); }
             else if key == "router_strong" { router::strong.clear(); router::strong.append(json::read_string(r, scratch)); }
@@ -230,6 +236,12 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
     if file_applies && file_model.len > 0 { cfg.model.clear(); cfg.model.append(file_model); }
     if file_applies && file_url.len > 0 { cfg.base_url.clear(); cfg.base_url.append(file_url); }
     if file_max > 0 { cfg.max_tokens = file_max; }
+    context_window = if file_ctx > 0 { file_ctx } else { 0 };
+    var ecw: u8[>..] = [];
+    if ::env("JGOOSE_CONTEXT_WINDOW", ecw) {
+        let n, okn = parse_int(trim(ecw));
+        if okn && n > 0 { context_window = n; }
+    }
     if file_fb.len > 0 && file_fb.len <= 128 { cfg.fallback_model.clear(); cfg.fallback_model.append(file_fb); }
 
     var em: u8[>..] = []; var eu: u8[>..] = [];
@@ -297,9 +309,9 @@ fn usage() {
     print("  bg -p TASK [options]               run in the background; jobs [show|log|stop|resume] [ID] manages the runs");
     print("  fleet --hosts A,B (--task T ... | --split N -p TASK) [--forward-keys] [options]   share a job between machines");
     print("env: ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY JGOOSE_PROVIDER JGOOSE_MODEL JGOOSE_BASE_URL JGOOSE_HOME JGOOSE_SANDBOX=on|off|net JGOOSE_GUARD=off");
-    print("     JGOOSE_BUDGET=<usd>  spend cap   JGOOSE_ROUTER=1  cheap/strong model router");
+    print("     JGOOSE_BUDGET=<usd>  spend cap   JGOOSE_ROUTER=1  cheap/strong model router   JGOOSE_CONTEXT_WINDOW=<tokens>");
     print("     JGOOSE_PQ_TLS=require|prefer|off  post-quantum (ML-KEM) TLS key exchange, default require");
-    print("config: ~/.jgoose/config.json {provider, model, base_url, max_tokens, fallback_model, budget, router, router_cheap, router_strong}");
+    print("config: ~/.jgoose/config.json {provider, model, base_url, max_tokens, context_window, fallback_model, budget, router, router_cheap, router_strong}");
 }
 
 // User-facing provider name: OpenRouter runs on the OpenAI-compatible client, so derive it from the URL.

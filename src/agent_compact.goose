@@ -42,7 +42,44 @@ fn append_block(tr: u8[>..]&, role: u8, b: const jc::Block&, cap: i64) {
 // Byte budget for the summary request's transcript: about half the context window (4 bytes/token).
 fn transcript_budget(cfg: const jc::Config&) -> i64 {
     let win = if window_override > 0 { window_override } else { pricing::context_window(cfg) };
-    return if win > 0 { win * 2 } else { 200000 };
+    let b = if win > 0 { win * 2 } else { 200000 };
+    return if budget_cap > 0 && budget_cap < b { budget_cap } else { b };
+}
+// Upper limit in bytes for the summary request's transcript, 0 = none. Set while compacting after the provider said
+// the context is full: the window jgoose assumed was then too large, or unknown.
+var budget_cap: i64 = 0;
+
+// True if a provider error says that the request did not fit the model's context window.
+fn context_overflow(err: const u8[:]) -> bool {
+    var low: u8[>..] = [];
+    for c in err { low.push(if c >= 'A' && c <= 'Z' { c + 32 } else { c }); }
+    for s in ["context length", "context_length", "context window", "context size", "context_size", "maximum context",
+              "prompt is too long", "too many tokens", "input is too long", "exceeds the available context"] {
+        if find(low, s) >= 0 { return true; }
+    }
+    return false;
+}
+
+// History must end in a user message for the turn to go on after a compaction.
+fn resume_after_compact(history: jc::Msg[>..]&) {
+    var last_user = false;
+    for m in history { last_user = m.role == jc::USER; }
+    if !last_user { history.push(ctext_msg(jc::USER, "Context was compacted automatically. Continue the current task from the summary above.")); }
+    compact_len = history.len;
+}
+
+// The provider refused a request because the context is full. Summarizes the conversation so the request can be sent
+// again. False if there is nothing to summarize or the summary failed (err then says why).
+fn compact_overflow(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, err: u8[>..]&) -> bool {
+    guard history.len > 2 else { return false; }
+    ui::info("⟳ the model says its context is full, compacting…");
+    budget_cap = max(history_bytes(history) / 2, 4000);   // half of what did not fit
+    var cerr: u8[>..] = [];
+    let ok = compact(cfg, history, usage, cerr);
+    budget_cap = 0;
+    guard ok else { err.append(str(" (compacting did not help: ", cerr, ")")); return false; }
+    resume_after_compact(history);
+    return true;
 }
 
 // Summarizes history into one user/assistant exchange. The most recent user turn is kept verbatim
@@ -120,9 +157,6 @@ fn maybe_compact(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usag
         ui::error(str("auto-compact failed: ", err, " (will retry in 10 steps)"));
         return false;
     }
-    var last_user = false;
-    for m in history { last_user = m.role == jc::USER; }
-    if !last_user { history.push(ctext_msg(jc::USER, "Context was compacted automatically. Continue the current task from the summary above.")); }
-    compact_len = history.len;
+    resume_after_compact(history);
     return true;
 }

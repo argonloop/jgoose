@@ -15,6 +15,7 @@ struct Info { context: i64, prompt: f64, completion: f64 }
 // the closest older version in its family, and a Claude CLI name without a version ("sonnet") that of the newest
 // listed one; their prices stay unknown.
 fn context_window(cfg: const jc::Config&) -> i64 {
+    if config::context_window > 0 { return config::context_window; }   // the user's own figure wins
     if cfg.provider == "claude" && ends_with(cfg.model, "[1m]") { return 1000000; }   // the CLI's name for the 1M window
     let win = lookup(cfg).context;
     if win > 0 { return win; }

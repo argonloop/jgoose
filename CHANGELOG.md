@@ -21,6 +21,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - An overload or rate-limit error that arrives inside a reply stream is retried like an HTTP 429 or 5xx. Retries wait at least as long as `Retry-After` asks (up to a minute), with a little jitter.
 - The output of a bash command is kept small while it is read (the first and last 15 KB), so a command that prints hundreds of megabytes no longer uses that much memory. The result now shows the end of the output as well as the start.
 - `read` now says how many lines the file has and where to read on when it did not show all of it. `grep` says when a file was larger than 4 MB and only its start was searched.
+- With OpenAI-compatible providers, stored tool arguments that are not valid JSON are sent as `{}`, as with Anthropic, so one cut-off tool call no longer breaks every later request of the session.
 
 ## [0.6.0] - 2026-12-23
 

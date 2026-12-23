@@ -812,7 +812,7 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
         if arg.len == 0 { var out: u8[>..] = []; look::show(out); ui::info(out); }
         else if arg == "light" || arg == "dark" {
             guard look::workspace != 0 else { ui::error("Light and dark need a workspace. Choose one first with /ui focus, /ui minimal or /ui swarm."); return NONE; }
-            theme::light = arg == "light";
+            theme::light = arg == "light"; theme::chosen = true;
             tv::lc_dirty = true;   // rows already laid out hold the old colours
             if config::save_theme(cfg) { ui::hint(str("Appearance: ", arg)); }
             else { ui::error("Appearance changed for this session only: cannot write config.json"); }

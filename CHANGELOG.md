@@ -10,7 +10,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - OAuth sign-in: `/login claude` uses your Claude subscription through the installed Claude Code CLI, `/login azure` and `/login oauth` use the device flow with tokens in the macOS Keychain. `/logout`, and `/auth` shows the status. The Claude CLI ignores the project's `.claude` settings and does not expand `@path` text into files. See `docs/oauth.md`.
 - Tool rows show how long the tool took, in every layout but `classic`.
 - Enter during a turn queues the message and sends it when the turn completes. After a cancel, an error, an empty reply or a denied tool call the text goes back into the composer.
-- `/ui light` and `/ui dark` switch the colors of the three workspaces. The choice is saved in `config.json` as `appearance`; dark is the default.
+- `/ui light` and `/ui dark` switch the colors of the three workspaces. The choice is saved in `config.json` as `appearance`. Without one, jgoose asks the terminal for its background and picks the matching colors, or dark when it gets no answer.
 - Focus and Swarm show a short start block until the first message.
 - `/effort low|medium|high|off` sets how hard the model thinks, for models on OpenRouter and OpenAI. Other providers, the Anthropic API included, do not get it, and `/effort` says so. The choice is saved in `config.json` as `effort`; without it the model's own default applies.
 - The model is told to keep a task list for work with 3 or more steps, and is reminded once after 5 tool calls in a turn without one.

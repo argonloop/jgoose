@@ -122,8 +122,10 @@ fn main() {
     check(tlane::tool_failed("bash", "log\n[PostToolUse hook] ordinary output\n[exit code 1]", false, 1) && !tlane::tool_failed("bash", "x\n[exit code 1]", false, 0), "a known exit code decides, whatever the command printed");
     tlane::tool_end("read", "no such file", true, 40.0); check(tlane::event == "read failed", "a failing tool is mentioned");
     tlane::tool_start("mcp_files_list", "x"); check(tlane::verb == "Using" && tlane::what == "mcp_files_list", "unknown tools show their name");
-    tlane::turn_end(48, false); check(tlane::done == "Done in 48s" && tlane::event_ok, "done line");
-    tlane::turn_end(125, true); check(tlane::done == "Stopped after 2m 5s" && !tlane::event_ok, "stopped line");
+    tlane::turn_end(48, tlane::DONE); check(tlane::done == "Done in 48s" && tlane::event_ok, "done line");
+    tlane::turn_end(125, tlane::STOPPED); check(tlane::done == "Stopped after 2m 5s" && !tlane::event_ok, "stopped line");
+    tlane::turn_end(3, tlane::DENIED); check(tlane::done == "Denied" && !tlane::event_ok, "denied line");
+    tlane::turn_end(14, tlane::FAILED); check(tlane::done == "Failed after 14s" && !tlane::event_ok, "failed line");
     check(progress("[x] a\n[~] bb\n[ ] c\n") == "[2/3] " && progress("[x] a\n") == "" && progress("") == "", "todo progress");
 
     if fails == 0 { print("ALL PASS"); } else { print(fails, " FAILED"); exit(1); }

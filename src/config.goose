@@ -189,7 +189,7 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
             else if key == "budget" { router::budget_usd = json::read_number(r); }
             else if key == "effort" { effort::set(json::read_string(r, scratch)); }
             else if key == "thinking" { look::think_full = json::read_string(r, scratch) == "full"; }
-            else if key == "appearance" { theme::light = json::read_string(r, scratch) == "light"; }
+            else if key == "appearance" { let word = json::read_string(r, scratch); theme::light = word == "light"; theme::chosen = word == "light" || word == "dark"; }
             else if key == "theme" { legacy = true; theme::color = max(theme::index_color(json::read_string(r, scratch)), 0); }
             else if key == "spinner" { legacy = true; theme::shape = max(theme::index_shape(json::read_string(r, scratch)), 0); }
             else if key == "tui" {
@@ -387,7 +387,7 @@ fn save_theme(cfg: const jc::Config&) -> bool {
         };
         if !json::finish(r) { return false; }
     }
-    if theme::light && look::workspace != 0 { json::format_key(out, "appearance"); json::format_string(out, "light"); out.append(",\n  "); }   // dark is the default
+    if theme::chosen && look::workspace != 0 { json::format_key(out, "appearance"); json::format_string(out, if theme::light { "light" } else { "dark" }); out.append(",\n  "); }   // without it the terminal decides
     if look::workspace == 0 {
         json::format_key(out, "theme"); json::format_string(out, theme::COLORS[theme::color]);
         out.append(",\n  "); json::format_key(out, "spinner"); json::format_string(out, theme::SHAPES[theme::shape]);

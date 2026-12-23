@@ -11,6 +11,7 @@ import src.tui_attach;
 import src.tui;
 import src.ui;
 import src.look;
+import src.theme;
 import src.tui_workspace;
 
 var fails = 0;
@@ -116,6 +117,22 @@ fn main() {
     tv::set_input("abc"); tv::cur = 1; tv::edit_key(11); check(tv::inp[..] == "a", "edit_key ctrl-k");
     tv::set_input("abc"); tv::edit_key(21); check(tv::inp.len == 0, "edit_key ctrl-u");
     check(!tv::edit_key(tv::KEY_UP), "edit_key unhandled");
+    {   // Swarm: the arrows select an agent during a turn, and recall messages at an idle prompt
+        let was = look::workspace; let n = tv::panel_count;
+        look::workspace = look::SWARM; tv::panel_count = 2; tv::clear_input();
+        check(!tv::edit_key(tv::KEY_UP), "Swarm: up at an idle prompt is left to the message history");
+        tv::busy = true; check(tv::edit_key(tv::KEY_UP), "Swarm: up selects an agent during a turn"); tv::busy = false;
+        look::workspace = was; tv::panel_count = n;
+    }
+    {
+        var p: u8[>..] = []; tv::trunc_path(p, "~/dev/lab/clients/ledger", 30); check(p == "~/dev/lab/clients/ledger", "a short path stays whole");
+        p.clear(); tv::trunc_path(p, "~/dev/lab/clients/ledger", 16); check(p == "~/dev/…/ledger", str("a long path loses its middle (", p, ")"));
+        p.clear(); tv::trunc_path(p, "~/dev/lab/clients/ledger", 8); check(p == "…/ledger", str("the last folder stays (", p, ")"));
+        p.clear(); tv::trunc_path(p, "/a-very-long-folder-name", 8); check(tv::cols(p) <= 8 && find(p, "a-very") >= 0, str("one long folder is cut (", p, ")"));
+    }
+    check(theme::background("11;rgb:ffff/ffff/ffff") == 1 && theme::background("11;rgb:1e1e/1e1e/1e1e") == 0, "terminal background: light and dark");
+    check(theme::background("11;rgb:f/f/e") == 1 && theme::background("11;rgba:00/00/00/ff") == 0, "terminal background: short and rgba forms");
+    check(theme::background("11;?") == -1 && theme::background("52;c;eA==") == -1 && theme::background("11;rgb:zz/00/00") == -1 && theme::background("11;rgb:ff/ff") == -1, "terminal background: other messages are ignored");
     tv::scroll = 0; tv::edit_key(tv::KEY_PGUP); check(tv::scroll >= 1, "edit_key pgup"); tv::edit_key(tv::KEY_PGDN); check(tv::scroll == 0, "edit_key pgdn");
     tv::edit_key(tv::KEY_WHEEL_UP); check(tv::scroll == 3, "wheel up scrolls 3 lines"); tv::edit_key(tv::KEY_SHIFT_DOWN); check(tv::scroll == 2, "shift+down scrolls 1 line");
     tv::edit_key(tv::KEY_WHEEL_DOWN); check(tv::scroll == 0, "wheel down stops at the bottom");

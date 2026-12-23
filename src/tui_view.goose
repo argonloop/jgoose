@@ -129,6 +129,18 @@ fn trunc_dots(out: u8[>..]&, s: const u8[:], n: i64) {
     trunc(out, s, n - 1); out.append("…");
 }
 
+// Like trunc_dots for a path: the middle goes, so the start and the last folder stay ("~/dev/…/ledger").
+fn trunc_path(out: u8[>..]&, s: const u8[:], n: i64) {
+    if cols(s) <= n { out.append(s); return; }
+    var last = 0; for i in 0..s.len { if s[i] == '/' { last = i; } }
+    let tail = s[last..];
+    var head = -1;   // the longest run of whole folders that still fits
+    for i in 0..last { if s[i] == '/' && cols(s[..i]) + 2 + cols(tail) <= n { head = i; } }
+    if head >= 0 { out.append(s[..head]); out.append("/…"); out.append(tail); return; }
+    if 1 + cols(tail) <= n { out.append("…"); out.append(tail); return; }
+    trunc_dots(out, tail[(if tail.len > 1 && tail[0] == '/' { 1 } else { 0 })..], n);
+}
+
 // NO_COLOR (https://no-color.org): set and not empty means no colours. Bold, dim and reverse stay.
 var no_color: bool = false;
 fn strip_color(s: const u8[:], out: u8[>..]&) {
@@ -214,7 +226,8 @@ fn shaded(q: const u8[:], out: u8[>..]&) {
     out.append(q);
 }
 
-// The workspaces bring their own text and background colour, so they read the same on a dark and on a light terminal.
+// The workspaces bring their own text colour. The light set also paints the background; the dark set keeps the terminal's
+// own, so a light terminal needs the light set: enter() asks for the background, terminal_reply() picks the set.
 // Every escape that would go back to the terminal's default colours goes back to the theme's instead; erased cells
 // take the background as well.
 fn on_surface(frame: const u8[:], out: u8[>..]&) {
@@ -570,7 +583,8 @@ fn render_styled(kind: u8, text: const u8[:], width: i64, live: bool, prev: u8, 
         var left:  u8[>..] = [];
         var right: u8[>..] = [];
         var tail:  u8[>..] = [];   // a duration that follows the summary (compact, focus): kept when the summary is cut
-        if dur.len > 0 { right.append("\x1b[2m"); right.append(dur); right.append(RESET); }
+        if look::workspace == look::SWARM && file_delta.len > 0 { right.append(file_delta); right.append(RESET); }
+        else if dur.len > 0 { right.append("\x1b[2m"); right.append(dur); right.append(RESET); }
         if look::workspace == look::QUIET {
             left.append(lead);
             if kind == K_OK { green(left); left.append("✓ "); }
@@ -836,7 +850,8 @@ fn edit_key(k: i32) -> bool {
         if look::workspace >= look::MINIMAL {
             if k == 2 { desk::set_panel(!desk::panel_visible()); return true; }
             if k == 14 || k == 16 { desk::set_panel(true); desk::cycle(if k == 14 { 1 } else { -1 }); return true; }
-            if look::workspace == look::SWARM && panel_count > 0 && inp.len == 0 && (k == KEY_UP || k == KEY_DOWN) {
+            // Only during a turn: at an idle prompt the arrows recall earlier messages, and Ctrl+N/P selects an agent.
+            if look::workspace == look::SWARM && busy && panel_count > 0 && inp.len == 0 && (k == KEY_UP || k == KEY_DOWN) {
                 desk::cycle(if k == KEY_DOWN { 1 } else { -1 }); return true;
             }
         }
@@ -1796,11 +1811,12 @@ fn focus_header(f: u8[>..]&, w: i64) {
     var l: u8[>..] = []; var r: u8[>..] = [];
     mint(l); l.append("  \x1b[1mjgoose\x1b[22m"); muted(l); l.append("  /  "); ink(l);
     var path: u8[>..] = []; sanitize(bn_cwd, path);
-    for c in path { if c >= 32 { l.push(c); } }
+    var clean: u8[>..] = []; for c in path { if c >= 32 { clean.push(c); } }
+    var b: u8[>..] = [];
     if branch.len > 0 {
-        muted(l); l.append("  ·  "); blue(l); l.append("⎇ ");
+        muted(b); b.append("  ·  "); blue(b); b.append("⎇ ");
         var br: u8[>..] = []; sanitize(branch, br);
-        for c in br { if c >= 32 { l.push(c); } }
+        for c in br { if c >= 32 { b.push(c); } }
     }
     // A state only when it matters: an idle window shows none.
     if busy && pk_on { amber(r); r.append("● needs an answer"); }
@@ -1808,7 +1824,8 @@ fn focus_header(f: u8[>..]&, w: i64) {
     else if turn_failed { red(r); r.append("● failed"); }
     goto(f, 1, 1); theme::token(theme::RAISED, f, true);
     let room = w - cols(r) - 2;
-    var left: u8[>..] = []; trunc(left, l, room - 1);
+    trunc_path(l, clean, max(room - 1 - cols(l) - cols(b), 16)); l.append(b);
+    var left: u8[>..] = []; trunc_dots(left, l, room - 1);
     f.append(left); spaces(f, room - cols(left)); f.append(r); f.append("  "); f.append(RESET);
 }
 // The colour of the permission mode: amber when edits run without asking, blue for plan, else the accent of the view.
@@ -1832,7 +1849,7 @@ fn footer_hint(r: u8[>..]&) {
     let tall = sys::term_size() / 65536 >= 18;
     if file_popup() { r.append("tab insert file"); return; }
     if look::workspace == look::SWARM && panel_count > 0 {
-        r.append(if busy { "↑↓ agent · esc interrupt" } else { "↑↓ agent · ctrl+b hide" }); return;
+        r.append(if busy { "↑↓ agent · esc interrupt" } else { "ctrl+n/p agent · ctrl+b hide" }); return;
     }
     if busy { r.append("esc interrupt"); return; }
     if look::workspace == look::QUIET { r.append("ctrl+o details · / commands"); return; }
@@ -2007,7 +2024,8 @@ fn draw() {
         f.append(str("\x1b[2m  ↑ scrolled ", scroll, " lines · PgDn/wheel down, or End on an empty prompt, to return\x1b[0m"));
     } else if tlane::done.len > 0 {
         f.append("  ");
-        if tlane::event_ok { theme::paint(theme::DONE, f); f.append("✓ "); } else { f.append("\x1b[2m■ "); }
+        if tlane::event_ok { theme::paint(theme::DONE, f); f.append("✓ "); }
+        else if tlane::ended == tlane::FAILED { theme::paint(theme::FAILED, f); f.append("✗ "); } else { f.append("\x1b[2m■ "); }
         f.append(tlane::done); f.append(RESET);
     }
     if !empty_status { f.append("\x1b[K"); }
@@ -2197,6 +2215,27 @@ fn enter() {
     var nc: u8[>..] = []; no_color = ::env("NO_COLOR", nc) && nc.len > 0;
     if session_t0 == 0.0 { session_t0 = ::clock(); }
     active = true; full_clear = true; last_total = 0;
+    // Nothing waits for the answer: it arrives as input (see terminal_reply), and a terminal without one stays dark.
+    if !theme::chosen && !no_color && !asked_background { asked_background = true; sys::term_write("\x1b]11;?\x1b\\"); }
+}
+var asked_background: bool = false;
+
+// Reads an OSC message to its end (BEL or Esc \) and takes the background colour from it.
+fn terminal_reply() {
+    var s: u8[>..] = [];
+    loop {
+        let c = sys::read_byte(ESC_WAIT);
+        guard c >= 0 && s.len < 256 else { return; }
+        if c == 7 { break; }
+        if c == 27 { sys::read_byte(ESC_WAIT); break; }
+        s.push(c as u8);
+    }
+    let bg = theme::background(s);
+    guard bg >= 0 else { return; }
+    theme::term_light = bg == 1;
+    if theme::chosen || look::workspace == 0 || theme::light == theme::term_light { return; }
+    theme::light = theme::term_light;
+    lc_dirty = true; full_clear = true; draw();
 }
 fn leave() {
     guard active;
@@ -2225,6 +2264,7 @@ fn read_key(timeout_ms: i32) -> i32 {
         if b3 == 'H' { return KEY_HOME; } if b3 == 'F' { return KEY_END; }
         return KEY_NONE;
     }
+    if b2 == ']' { terminal_reply(); return KEY_NONE; }
     guard b2 == '[' else { return KEY_NONE; }
     var param = 0; var p0 = -1; var fin = 0;
     let b3 = sys::read_byte(30);

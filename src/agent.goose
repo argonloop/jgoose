@@ -98,7 +98,9 @@ fn gate(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>
     if tv::active && name == "bash" {
         var folder: u8[>..] = []; tv::sanitize(tv::bn_cwd, folder);
         title.append("Run this command");
-        if folder.len > 0 { title.append(" in "); for ch in folder { if ch >= 32 { title.push(ch); } } }
+        var clean: u8[>..] = []; for ch in folder { if ch >= 32 { clean.push(ch); } }
+        // The box shows w - 8 columns of its title: a long path loses its middle, never the folder itself.
+        if clean.len > 0 { title.append(" in "); tv::trunc_path(title, clean, max(sys::term_size() % 65536 - 8 - 21, 12)); }
         title.push('?');
     } else { title.append(str("Allow ", name, "?")); }
     let c = ui::choose(title, opts, body);
@@ -304,7 +306,9 @@ fn preprocess(cfg: const jc::Config&, line: const u8[:], out_prompt: u8[>..]&) -
 
 let STEP_LIMIT: i64 = 100;
 // Runs model turns until the assistant stops calling tools. Returns false on provider error.
+var turn_denied: bool = false;   // the last turn ended because the user said no to a tool call
 fn run_turn(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) -> bool {
+    turn_denied = false;
     var label: u8[>..] = [];
     var li = 0;
     for m in history { li++; guard li == history.len && m.role == jc::USER; for b in m.blocks { if b.kind == jc::TEXT && label.len == 0 { label.append(b.text); } } }
@@ -401,6 +405,6 @@ fn steps_loop(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&,
         }
         history.push(jc::Msg { role: jc::USER, blocks: copy(results) });
         if cancelled { ui::error("cancelled"); return false; }   // Esc/Ctrl+C stops the whole turn
-        if denied { ui::info("denied; tell jgoose what to do differently"); return true; }
+        if denied { turn_denied = true; ui::info("denied; tell jgoose what to do differently"); return true; }
     }
 }

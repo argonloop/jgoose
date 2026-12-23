@@ -29,6 +29,7 @@ fn view_index(word: const u8[:]) -> i64 {
 }
 fn apply(view: i64) {
     workspace = view;
+    if !theme::chosen { theme::light = view != 0 && theme::term_light; }
     cur = if view == MINIMAL { COMPACT } else { AIRY };
     theme::color = theme::index_color(if view == QUIET { "mint" } else if view == MINIMAL { "mist" } else { "lavender" });
     theme::shape = theme::index_shape(if view == QUIET { "arc" } else if view == MINIMAL { "breathing" } else { "ring" });

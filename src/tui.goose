@@ -161,7 +161,7 @@ fn turn(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, msg: const 
     usage = tv::live;
     tv::busy = false;
     refresh_location(cfg);
-    tlane::turn_end((::clock() - tv::turn_t0) as i64, !finished);
+    tlane::turn_end((::clock() - tv::turn_t0) as i64, if tv::turn_failed { tlane::FAILED } else if !finished { tlane::STOPPED } else if agent::turn_denied { tlane::DENIED } else { tlane::DONE });
     tv::lc_dirty = true;   // segments rendered as "live" (streaming reasoning) get their final form
     cfg.mode = tv::mode;   // Shift+Tab pressed during the turn
     // Queued messages were written for a turn that completes. After a cancel, an error or a denied tool call (the
@@ -210,13 +210,13 @@ fn model_picker(cfg: jc::Config&) {
 // Preview a complete workspace, including its palette and activity indicator.
 fn ui_picker(cfg: jc::Config&) {
     let old = look::workspace; let layout = look::cur;
-    let color = theme::color; let shape = theme::shape;
+    let color = theme::color; let shape = theme::shape; let light = theme::light;
     var rows: u8[>..] = []; look::rows(rows);
     tv::pk_preview = true;
     let n = tv::pick("Workspace", rows, '\n', false, true);
     tv::pk_preview = false;
     if n < 0 {
-        look::workspace = old; look::cur = layout; theme::color = color; theme::shape = shape;
+        look::workspace = old; look::cur = layout; theme::color = color; theme::shape = shape; theme::light = light;
     } else { look::apply(n + 1); commands::save_theme(cfg); }
     tv::draw();
 }
@@ -307,7 +307,7 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
         if k == tv::KEY_UP || k == tv::KEY_DOWN {
             let dir = if k == tv::KEY_DOWN { 1 } else { -1 };
             if has_pop { tv::pop_sel += dir; continue; }
-            if tv::edit_key(k) { continue; }   // Swarm: selects an agent while the prompt is empty
+            if tv::edit_key(k) { continue; }   // Swarm: selects an agent during a turn
             if tv::multiline() && hist_idx < 0 { if tv::move_vert(dir) { continue; } }
             hist_nav(dir);
             continue;

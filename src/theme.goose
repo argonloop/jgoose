@@ -73,6 +73,31 @@ let TOKEN_256 = [234, 236, 235, 237, 252, 247, 243, 80, 252, 183,
                  231, 255, 255, 254, 235, 240, 244, 23, 238, 55,
                  25, 22, 94, 124, 88];
 var light: bool = false;   // use the light set
+var chosen: bool = false;       // the user picked light or dark (config.json or /ui): the terminal does not decide
+var term_light: bool = false;   // the terminal said its background is light
+
+// Reads the terminal's answer to "which background colour?" (OSC 11): "11;rgb:RRRR/GGGG/BBBB", 1 to 4 hex digits each.
+// Returns 1 for a light background, 0 for a dark one, -1 when it is another message.
+fn background(reply: const u8[:]) -> i32 {
+    let k = find(reply, "rgb");
+    guard starts_with(reply, "11;") && k == 3 else { return -1; }
+    let colon = find(reply, ":");
+    guard colon > 0 else { return -1; }
+    var sum = 0; var n = 0; var ok = true;
+    each_split(reply[colon + 1..], '/') {
+        var v: i64 = 0; var top: i64 = 1;
+        for c in it {
+            let d: i64 = if c >= '0' && c <= '9' { (c - '0') as i64 } else if c >= 'a' && c <= 'f' { (c - 'a') as i64 + 10 } else if c >= 'A' && c <= 'F' { (c - 'A') as i64 + 10 } else { -1 };
+            if d < 0 { ok = false; }
+            v = v * 16 + d; top *= 16;
+        }
+        if it.len == 0 || it.len > 4 { ok = false; }
+        else if n < 3 { sum += v * 255 / (top - 1) * (if n == 0 { 299 } else if n == 1 { 587 } else { 114 }); }
+        n++;
+    };
+    guard ok && n >= 3 else { return -1; }
+    return if sum / 1000 > 127 { 1 } else { 0 };
+}
 
 // Appends the escape that selects a token, as the text colour or as the background.
 // In the dark set the window and the composer take the terminal's own background, as in jcode.

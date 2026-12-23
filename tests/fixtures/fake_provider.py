@@ -15,6 +15,9 @@
 #   contains "COSTLY"  -> usage also carries "cost": 0.5 (USD, like OpenRouter)
 #   contains "DROP:<text|tool>[:<n>]" -> the first n replies (default: all) close the connection mid-reply, with no
 #       finish_reason and no [DONE]: half a sentence, or a whole-looking tool call write(drop.txt). Later ones: "whole answer"
+#   contains "MIDERR:<n>" -> the first n replies are HTTP 200 streams that carry an error event with code 502
+#   contains "MIDBAD" -> an error event with code 400 in the stream, every time
+#   contains "WAIT429" -> the first reply is HTTP 429 with "Retry-After: 3"
 #   contains "EMPTYREPLY" -> a complete reply with no text and no tool call
 # GET /page -> "PAGE <query>"; GET /redir?<url> -> 302 to <url> (webfetch tests). Both are logged as {"get": path}.
 # GET /files/<name> -> that file from the folder in env FAKE_FILES (tests/update_test.sh).
@@ -226,6 +229,28 @@ class H(BaseHTTPRequestHandler):
                 delta = {"content": "The answer is NOT"} if kind == "text" else {"tool_calls": [{"index": 0, "id": "call_x", "type": "function", "function": {
                     "name": "write", "arguments": json.dumps({"file_path": "drop.txt", "content": "ran"})}}]}
                 self.sse([{"choices": [{"index": 0, "delta": delta}]}, usage], done=False)
+            else:
+                self.sse([{"choices": [{"index": 0, "delta": {"content": "whole answer"}, "finish_reason": "stop"}]}, usage])
+            return
+        if "MIDERR:" in text or "MIDBAD" in text:
+            DROPS[text] = DROPS.get(text, 0) + 1
+            times = 10**9 if "MIDBAD" in text else int(text.split("MIDERR:", 1)[1].split()[0])
+            if DROPS[text] <= times:
+                code = 400 if "MIDBAD" in text else 502
+                self.sse([{"choices": [{"index": 0, "delta": {"content": "half "}}]}, {"error": {"code": code, "message": "Upstream said no"}}])
+            else:
+                self.sse([{"choices": [{"index": 0, "delta": {"content": "whole answer"}, "finish_reason": "stop"}]}, usage])
+            return
+        if "WAIT429" in text:
+            DROPS[text] = DROPS.get(text, 0) + 1
+            if DROPS[text] == 1:
+                data = b'{"error":{"message":"slow down"}}'
+                self.send_response(429)
+                self.send_header("Retry-After", "3")
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
             else:
                 self.sse([{"choices": [{"index": 0, "delta": {"content": "whole answer"}, "finish_reason": "stop"}]}, usage])
             return

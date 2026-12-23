@@ -18,6 +18,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - A session that cannot be saved is reported in the chat, and `--json` has a new `session_saved` field. `/save` no longer says "saved" when the write failed.
 - Provider API keys no longer reach the commands the model runs, hooks or MCP servers. `JGOOSE_KEEP_KEYS=1` passes them on as before.
 - A hook that cannot start, times out or exits with a code other than 0 or 2 is now reported instead of being ignored. A `PreToolUse` hook marked `"required": true` blocks the call when it fails. A hook that does not read its input can no longer hold a call past the 60 s timeout.
+- An overload or rate-limit error that arrives inside a reply stream is retried like an HTTP 429 or 5xx. Retries wait at least as long as `Retry-After` asks (up to a minute), with a little jitter.
 
 ## [0.6.0] - 2026-12-23
 

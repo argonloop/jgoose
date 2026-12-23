@@ -36,6 +36,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Docs: the README speed figures now match `bench/results.json` and name the measured build (0.5.0: 0.89 s per turn, 19 MB, 1.6 MB binary; the old text said 0.83 s, 9.5 MB and 0.9 MB). The long reference parts moved to `docs/unattended.md` and `docs/security.md`, and `compile`, `fleet`, `tune`, `improve` and `/shed` are marked experimental.
 - Tests: `scripts/sanitize.sh` runs the suite with jgoose and the native code built under AddressSanitizer and UndefinedBehaviorSanitizer, and `tests/fuzz_parsers_test.goose` feeds broken input to the stream, MCP, session and terminal parsers. CI runs the unit suites and the fuzz test this way.
 - Local models: jgoose no longer downloads the OpenRouter model list when the provider is local, so the first start is faster and no request leaves the machine.
+- Help: `--help` and `/help` mark `tune`, `compile`, `fleet`, `improve` and `/shed` as experimental, and `--help` now lists `improve`.
 
 ## [0.6.0] - 2026-12-23
 

@@ -104,6 +104,13 @@ fn complete_once(cfg: const jc::Config&, system: const u8[:], tools_json: const 
     if status == 401 && oauth::supported(cfg.provider) { format(err, "provider: HTTP 401; use /login ", cfg.provider); return false; }
     guard status >= 200 && status < 300 else { format(err, "provider: HTTP ", status, ": "); short_error(raw, err); return false; }
     guard !p.failed else { format(err, "provider: stream error: ", perr); return false; }
+    // A connection that closes early looks like a normal end of the body. Without an end marker (finish_reason, [DONE],
+    // message_stop) the reply is not complete: nothing of it is kept and none of its tool calls run.
+    if !p.ended {
+        if p.in_tok + p.out_tok > 0 { add_usage(cfg, p, usage); }
+        err.append("provider: transport error: the reply ended before it was complete");
+        return false;
+    }
     flush(p, cur_id, cur_name, cur_text, blocks);
     add_usage(cfg, p, usage);
     history.push(jc::Msg { role: jc::ASSISTANT, blocks: copy(blocks) });
@@ -121,12 +128,13 @@ fn add_usage(cfg: const jc::Config&, p: const Parser&, usage: jc::Usage&) {
 }
 
 fn sse_dispatch(anthropic: bool, data: const u8[:], p: Parser&, id: u8[>..]&, name: u8[>..]&, text: u8[>..]&, blocks: jc::Block[>..]&, perr: u8[>..]&) {
+    if trim(data) == "[DONE]" { p.ended = true; }
     guard data.len > 0 && trim(data) != "[DONE]" else { return; }
     if anthropic { anthropic_event(data, p, id, name, text, blocks, perr); }
     else { openai_event(data, p, id, name, text, blocks, perr); }
 }
 
-struct Parser { kind: i64, index: i64, in_tok: i64, out_tok: i64, failed: bool, cost: f64, has_cost: bool, cut: bool = false, cache_read: i64 = 0, cache_write: i64 = 0 }   // cut: the reply hit the output token limit
+struct Parser { kind: i64, index: i64, in_tok: i64, out_tok: i64, failed: bool, cost: f64, has_cost: bool, cut: bool = false, cache_read: i64 = 0, cache_write: i64 = 0, ended: bool = false }   // cut: the reply hit the output token limit. ended: the stream said it was finished
 
 // Finishes the block being accumulated, if any.
 fn flush(p: Parser&, id: u8[>..]&, name: u8[>..]&, text: u8[>..]&, blocks: jc::Block[>..]&) {
@@ -271,6 +279,9 @@ fn anthropic_event(data: const u8[:], p: Parser&, id: u8[>..]&, name: u8[>..]&, 
         p.out_tok += o;
         let sr, _ = json::as_string(json::member(json::member(root, "delta"), "stop_reason"));
         if sr == "max_tokens" { p.cut = true; }
+        if sr.len > 0 { p.ended = true; }
+    } else if t == "message_stop" {
+        p.ended = true;
     } else if t == "error" {
         p.failed = true;
         perr.append(data);
@@ -417,6 +428,7 @@ fn openai_event(data: const u8[:], p: Parser&, id: u8[>..]&, name: u8[>..]&, tex
     guard choices else { return; }
     let fr, _ = json::as_string(json::member(choices.first, "finish_reason"));
     if fr == "length" { p.cut = true; }
+    if fr.len > 0 { p.ended = true; }
     let d = json::member(choices.first, "delta");
     var rs: u8[>..] = [];
     let r1, _ = json::as_string(json::member(d, "reasoning_content")); rs.append(r1);
@@ -698,6 +710,7 @@ fn complete_retry(cfg: const jc::Config&, system: const u8[:], tools_json: const
         var red: u8[>..] = []; redact(e, red); e.clear(); e.append(red);
         guard attempt < 4 && retryable(e) else { err.append(e); return false; }
         let wait_s = 1 << attempt;
+        ui::live_retry(e);   // text of the failed attempt may already have been shown
         ui::retry(str("⟳ Retrying in ", wait_s, "s (attempt ", attempt + 1, "/4, esc to stop) · ", e));
         var waited = 0;
         while waited < wait_s * 1000 {

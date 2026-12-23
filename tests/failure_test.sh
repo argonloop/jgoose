@@ -25,4 +25,12 @@ out=$("$bin" -p "COSTLY SEQ: [[\"subagent\",$kids]]" --yes --no-sandbox --json -
 out=$("$bin" -p "COSTLY SEQ: [[\"subagent\",$kids],[\"subagent\",$kids]]" --yes --no-sandbox --json --budget 2.6 2>&1 </dev/null)
 has "$out" "no subagent was started" || [ "$(grep -c '"path"' "$work/requests.log")" -le 6 ]; check $? "no more subagents once the budget is spent" "$out"
 
+# a reply that stops mid-stream is not a reply
+run() { : > "$work/requests.log"; out=$("$bin" -p "$1" --yes --no-sandbox --json 2>&1 </dev/null); rc=$?; n=$(grep -c '"path"' "$work/requests.log"); }
+run "DROP:text:1 a"; [ $rc = 0 ] && [ "$(field "$out" result)" = "whole answer" ] && [ "$n" = 2 ]; check $? "a reply cut off mid-stream is asked for again" "rc=$rc n=$n $out"
+run "DROP:text b"; [ $rc != 0 ] && [ "$(field "$out" is_error)" = true ] && has "$out" "before it was complete" && ! has "$(field "$out" result)" "The answer is NOT"; check $? "a reply that never completes is an error, not an answer" "rc=$rc n=$n $out"
+run "DROP:tool c"; [ $rc != 0 ] && [ ! -e drop.txt ]; check $? "a tool call from an unfinished reply is not run" "rc=$rc $(ls)"
+: > "$work/requests.log"; out=$("$bin" -p "DROP:text:1 d" --yes --no-sandbox --stream-json 2>/dev/null </dev/null)
+has "$out" '"type":"retry"' && has "$out" '"result":"whole answer"'; check $? "--stream-json says when a cut-off reply starts again" "$out"
+
 [ $fails = 0 ]

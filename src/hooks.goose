@@ -14,8 +14,8 @@ import src.sys;
 import src.tools_path;
 import src.tui_view;
 
-var timeout_ms: i64 = 60000;   // a variable for the tests
-var warn: u8[>..] = [];        // hooks that failed in the last pre_tool/post_tool; the caller shows and clears it
+var timeout_ms: i64     = 60000; // a variable for the tests
+var warn:       u8[>..] = [];    // hooks that failed in the last pre_tool/post_tool; the caller shows and clears it
 
 fn files(cfg: const jc::Config&, out: u8[>..]&) {
     out.append(str(cfg.home, "/hooks.json\n"));

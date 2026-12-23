@@ -98,7 +98,7 @@ fn main() {
         var out: u8[>..] = []; var err: u8[>..] = [];
         let c50 = mkcfg("openai", "", 50); check(provider::openai_body(c50, "sys", "[]", h, out, err), "openai_body ok");
         {   // arguments that were cut off or are not an object are sent as {}: a request with broken arguments is refused
-            var hb: jc::Msg[>..] = [];
+            var hb: jc::Msg[>..]   = [];
             var ub: jc::Block[>..] = []; ub.push(blk(jc::TEXT, "", "", "hi", false));
             hb.push(jc::Msg { role: jc::USER, blocks: copy(ub) });
             var ab: jc::Block[>..] = [];

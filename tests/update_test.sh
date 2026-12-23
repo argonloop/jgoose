@@ -6,8 +6,8 @@ root=$(pwd)
 bin="$root/jgoose"
 [ -x "$bin" ] || { echo "FAIL jgoose binary missing (goose build jgoose.goose)"; exit 1; }
 work=$(cd "$(mktemp -d)" && pwd -P)
-server=
-trap '[ -n "$server" ] && kill "$server" 2>/dev/null; tmux -L "upd$$" kill-server 2>/dev/null; chmod -R u+w "$work"; rm -rf "$work"' EXIT
+source "$root/tests/fixtures/start_fake_provider.sh"
+trap 'stop_fake_provider; tmux -L "upd$$" kill-server 2>/dev/null; chmod -R u+w "$work"; rm -rf "$work"' EXIT
 fails=0
 check() { if [ "$1" = 0 ]; then echo "ok   $2"; else echo "FAIL $2"; [ $# -gt 2 ] && echo "  got: ${3:0:1200}"; fails=$((fails+1)); fi; }
 has() { case "$1" in *"$2"*) return 0;; *) return 1;; esac; }
@@ -43,12 +43,10 @@ chmod +x "$work/stubs/"*
 export PATH="$work/stubs:$PATH"
 
 cp "$root/install.sh" "$work/web/install.sh"; echo '<html>not a script</html>' > "$work/web/bad.sh"
-python3 -u -m http.server 0 --bind 127.0.0.1 --directory "$work/web" > "$work/server.log" 2>&1 &
-server=$!
-port=
-for _ in $(seq 100); do port=$(sed -n 's/.* port \([0-9]*\).*/\1/p' "$work/server.log" | head -1); [ -n "$port" ] && break; sleep 0.1; done
-[ -n "$port" ] || { echo "FAIL the local server did not start"; exit 1; }
-export JGOOSE_INSTALL_URL="http://127.0.0.1:$port/install.sh"
+export FAKE_FILES="$work/web"
+start_fake_provider "$work/requests.log" || { echo "FAIL the local server did not start"; exit 1; }
+site="http://127.0.0.1:$port/files"
+export JGOOSE_INSTALL_URL="$site/install.sh"
 mine="$work/my bin/jgoose"
 same() { cmp -s "$bin" "$mine"; }
 
@@ -65,9 +63,9 @@ if command -v tmux >/dev/null; then
 fi
 
 # ---- a bad download leaves the old copy ----
-o=$(JGOOSE_INSTALL_URL="http://127.0.0.1:$port/none.sh" "$mine" update --yes 2>&1 </dev/null); rc=$?
+o=$(JGOOSE_INSTALL_URL="$site/none.sh" "$mine" update --yes 2>&1 </dev/null); rc=$?
 [ $rc = 1 ] && same && has "$o" "HTTP 404" && has "$o" "JGOOSE_INSTALL_DIR='$work/my bin' sh"; check $? "a missing installer: old copy kept, command to paste shown" "$o"
-o=$(JGOOSE_INSTALL_URL="http://127.0.0.1:$port/bad.sh" "$mine" update --yes 2>&1 </dev/null); rc=$?
+o=$(JGOOSE_INSTALL_URL="$site/bad.sh" "$mine" update --yes 2>&1 </dev/null); rc=$?
 [ $rc = 1 ] && same; check $? "a page that is not a script is not run" "$o"
 echo "0000000000000000000000000000000000000000000000000000000000000000  jgoose-9.9.9-$plat.tar.gz" > "$FIX/SHA256SUMS"
 o=$("$mine" update --yes 2>&1 </dev/null); rc=$?

@@ -33,6 +33,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - `/model`, `/fallback`, `/effort`, `/thinking` and `/ui` now write `config.json` through one writer that keeps every key it does not know, such as `context_window`. Before, `/model` and `/fallback` dropped them. A `config.json` that is not valid JSON is left alone instead of being overwritten.
 - Tests: `scripts/test.sh` reports a suite with skipped checks as `skip` instead of `ok`, and fails on it when `CI` is set unless `ALLOW_SKIP` names the skip.
 - Release: the tests run on the tag that is released (a manual republish tested the wrong commit), the Linux arm64 binary is started once before it is published, every GitHub Action is pinned to a commit id, and each binary comes with an SBOM (`*.sbom.json`).
+- Docs: the README speed figures now match `bench/results.json` and name the measured build (0.5.0: 0.89 s per turn, 19 MB, 1.6 MB binary; the old text said 0.83 s, 9.5 MB and 0.9 MB). The long reference parts moved to `docs/unattended.md` and `docs/security.md`, and `compile`, `fleet`, `tune`, `improve` and `/shed` are marked experimental.
 
 ## [0.6.0] - 2026-12-23
 

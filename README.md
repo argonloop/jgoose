@@ -33,7 +33,7 @@ It is one small native binary with a full-screen chat, file and shell tools, MCP
 
 ## Speed
 
-Compared with jcode, pi and Claude Code on the same prompt and model (Claude Haiku 4.5, Apple M1 Max): jgoose starts in 4.8 ms, finishes a headless turn in 0.83 s, peaks at 9.5 MB of memory and installs as a 0.9 MB binary.
+Compared with jcode, pi and Claude Code on the same prompt and model (Claude Haiku 4.5, Apple M1 Max): jgoose 0.5.0 started in 4.8 ms, finished a headless turn in 0.89 s on average (median 0.79 s), peaked at 19 MB of memory during a turn (2.1 MB at start) and was a 1.6 MB binary. Measured on 2026-12-21; later versions were not measured again.
 
 ![Speed benchmark: jgoose vs jcode vs pi vs Claude Code](bench/results.png)
 
@@ -61,10 +61,6 @@ Pin a version or pick the install directory:
 curl -fsSL https://raw.githubusercontent.com/argonloop/jgoose/master/install.sh | JGOOSE_VERSION=0.6.0 JGOOSE_INSTALL_DIR=/usr/local/bin sh
 ```
 
-<!-- coderabbit-ai-generated:v1 -->
-
-<!-- coderabbit-ai-generated-section:v1:70d4631e5c206adf5378158d43a33965591416a6831407a2fa8f497757f3b808 -->
-
 To install an archive you built with `scripts/release.sh` or downloaded yourself, pass its path explicitly:
 
 ```sh
@@ -72,8 +68,6 @@ To install an archive you built with `scripts/release.sh` or downloaded yourself
 ```
 
 With no archive argument, the installer downloads the release archive for your OS and CPU. Set `JGOOSE_REPO` to download from a different `owner/repo` and `JGOOSE_VERSION` to pin the download. The installer requires a matching entry in `SHA256SUMS` before extraction. For local installs, keep `SHA256SUMS` beside the archive. It installs to `~/.local/bin/jgoose` by default; set `JGOOSE_INSTALL_DIR` to change the destination.
-
-<!-- /coderabbit-ai-generated:v1 -->
 
 Then set a key and run it:
 
@@ -123,7 +117,7 @@ git diff | jgoose -p - --model anthropic/claude-sonnet-5.5@openrouter
 | `-p PROMPT` | headless: print only the final answer (`-` reads stdin); in a terminal, text is shown as it arrives |
 | `--json` | headless, JSON output |
 | `--stream-json` | headless, one JSON event per line while the reply arrives |
-| `--yes`, `-y` | run every tool without asking (see [injection guard](#injection-guard) for the exception) |
+| `--yes`, `-y` | run every tool without asking (see [injection guard](docs/unattended.md#injection-guard) for the exception) |
 | `--no-guard` | let `--yes` cover risky actions even after untrusted text was read |
 | `--until CMD` | not finished until `CMD` exits 0, then a receipt is written (`--until-max N` attempts, default 10) |
 | `--mode M` | `normal`, `auto-edit` or `plan` |
@@ -203,7 +197,7 @@ Type `/help` for the full list, or `/help <command>` for details.
 
 `/orchestrate <task>` makes the agent a coordinator: it splits the task into independent parts with disjoint files, runs them in parallel subagents (up to 64 tasks, 12 at once by default), then checks every report and verifies the combined result with your builds and tests.
 
-`/shed <dependency>` drops a library you use only a little of: the agent pins the behavior of the functions in use with tests, writes small replacements, removes the library and runs your tests again. It needs a clean git worktree and passing tests, stops when you use more than a few functions, and commits nothing. Cryptography, TLS, keys and sign-in libraries are refused. The replacement is yours to maintain.
+`/shed <dependency>` (experimental) drops a library you use only a little of: the agent pins the behavior of the functions in use with tests, writes small replacements, removes the library and runs your tests again. It needs a clean git worktree and passing tests, stops when you use more than a few functions, and commits nothing. Cryptography, TLS, keys and sign-in libraries are refused. The replacement is yours to maintain.
 
 ### Branching and trying approaches
 
@@ -213,75 +207,18 @@ Type `/help` for the full list, or `/help <command>` for details.
 
 ## Unattended work
 
-### Injection guard
-
-Web pages, search results, MCP servers and files outside the project can contain instructions meant for the model. Once a session has read any of these, `--yes`, "don't ask again" and saved rules no longer cover shell commands, subagents, MCP tools, new sites or outside reads. Those ask again, and `-p` runs refuse them.
-
-Two things still run without a question: edits inside the project, and commands the sandbox fully contains. From that point the sandbox also makes every `.git` read-only, so an unattended run cannot commit after it read a web page. `/guard` shows the state, `/guard trust` trusts this session again, `/guard off` or `--no-guard` turns it off.
-
-Not covered: text inside the project itself (for example a cloned repo's README), and unsandboxed commands that fetch text in a way jgoose does not recognize (it looks for `curl`, `wget` and `gh`). On Linux, projects with submodules or without their own `.git` folder ask instead of running contained, and other repositories nested in the project are not protected.
-
-### Proof of done
-
 ```sh
-jgoose -p "fix the failing test" --yes --until "npm test"
-jgoose receipt                       # list receipts
-jgoose receipt verify <file>         # signature, and whether the audit log contains the run
+jgoose -p "fix the failing test" --yes --until "npm test"   # not done until the command passes, then a signed receipt
+jgoose bg -p "upgrade the dependencies" --yes --until "npm test"   # keeps running after you close the terminal
 ```
 
-The model cannot finish until the command passes: each failure goes back to it with the output. Then jgoose writes a receipt with the task, the check, the attempts, the cost and the changed files, signed if you have keys (`jgoose keys init`). In a chat, use `/until <command>` and `/until off`.
+- **Injection guard.** Once a session has read a web page, an MCP result or a file outside the project, `--yes` no longer covers shell commands, subagents, MCP tools or new sites. `/guard` shows the state.
+- **Proof of done.** `--until CMD` sends each failure back to the model and writes a receipt at the end.
+- **Replay and background runs.** `jgoose replay` reruns a past task on other models, `jgoose bg` and `jgoose jobs` run and manage work in the background.
+- **Benchmarks.** `jgoose bench run` and `bench compare` measure a change on your own tasks.
+- **Experimental:** `jgoose compile` (a session as a job of fixed steps), `jgoose fleet` (one task per machine over ssh), `jgoose tune` and `jgoose improve` (changes kept only if a benchmark calls them better), and `/shed`. They work and have tests, but they are new and little used, and their commands and file formats may still change.
 
-### Replay, earned rules, background runs, fleet
-
-```sh
-jgoose replay <session> --model A,B --runs 2 --until "npm test"   # rerun a past task, compare result, cost and time
-jgoose bg -p "upgrade the dependencies" --yes --until "npm test"  # keeps running after you close the terminal
-jgoose jobs                                                       # also: jobs show|log|stop|resume|remove <id>
-jgoose fleet --hosts a,b --task "fix X" --task "fix Y"            # one task per machine over ssh
-jgoose fleet --hosts a,b --split 4 -p "port the module"           # or let jgoose split the job
-```
-
-- **Replay** runs in temporary worktrees from the commit the session started at. Your working tree is not touched. Patches are kept in `~/.jgoose/replays`.
-- **Earned rules.** After you approve the same command 5 times in a row in a project, the question offers to always allow exactly that command there. `/rules` lists them and `/rules remove <n>` deletes one. Needs OpenSSL 3.5.
-- **Background runs** start again after a crash and continue from their saved steps. After a restart of the machine they show as `interrupted`, and `jgoose jobs resume` continues them.
-- **Fleet** brings every result back as a local branch, `jgoose-fleet/<run>/<n>`. Nothing is merged for you. `--forward-keys` sends your API keys to the hosts over ssh.
-- **`/try --check "npm test" a | b`** runs the check on every approach and suggests the cheapest one that passes. `/compare keep best` merges it.
-
-### Compiled sessions
-
-A session that worked can become a job of fixed steps, so doing it again asks the model only where text has to be understood.
-
-```sh
-jgoose compile 20261223-101010-ab12                # writes the job and proves it on the session's own inputs
-jgoose compile run idea-page url=https://... title="A talk"
-jgoose compile list                                # also: show, approve, remove
-```
-
-- A job has four kinds of steps. `fetch` downloads through jgoose's own connection, `run` is a shell command in the strict sandbox (no network, no API keys), `ask` is one model request without tools, and `write` fills a template.
-- It is kept only if it makes the session's files again from the session's inputs: byte for byte without `ask` steps, otherwise the same file names, a similar size and the same kinds of HTML elements. Compiling costs up to three model requests plus the `ask` steps of each try (`--budget`, default $1).
-- Files reach your project only after every step and the job's check passed. When something fails, for example because a page changed its format, nothing is written and the agent does the work from the session's prompts. `--no-fallback` stops instead. The agent run costs what a normal session costs.
-- A job from a session that read untrusted content (any web page) runs only after you read it and ran `jgoose compile approve`. A job edited by hand needs approval again.
-- A URL can hold only your inputs, never something a step found out, and downloads that need another program (such as yt-dlp) cannot be a step. Such sessions do not compile.
-
-### Benchmarks and self-improvement
-
-```sh
-jgoose bench run --repeat 3 --model deepseek/deepseek-v4.1-flash@openrouter --budget 2   # every task in bench/tasks, 3 runs each
-jgoose bench compare before.jsonl after.jsonl      # better, worse, same or unclear (exit 0, 1, 0, 2)
-jgoose bench collect                               # failed sessions you could turn into tasks
-jgoose bench collect --make <session> my-task      # writes ~/.jgoose/bench/tasks/my-task; you write its check
-jgoose improve --budget 5                          # asks jgoose for one change to its own source, keeps it only if better
-jgoose tune --budget 3                             # other prompt wordings for this project, kept only if better
-jgoose tune --list                                 # the past tasks it would measure on; runs no model
-```
-
-- A **task** is a folder with `prompt.txt`, `check.sh` (exit 0 means done) and `repo/`, the starting files. Each run copies `repo/` into a fresh temporary folder, runs jgoose there with `--yes` in the sandbox, then runs `check.sh` from the task folder, so the agent cannot change the check.
-- A task **passes** when most of its runs pass. **Worse** means a task that passed now fails, or fewer tasks pass. **Better** means more tasks pass with none lost, or the same tasks pass at least 5% cheaper. The cost compared is one run of every task at its median cost, so cheap tasks cannot hide a costly one. A cost more than 5% higher is **unclear**.
-- What nobody observed is never scored. A repeat the budget skipped, a check that was not run, a task only one of the two files has and a run that left no result (so no cost) are unknown. A verdict has to hold whichever way they went, otherwise it is **unclear**. `compare` gives no verdict (exit 1) when a file holds no run at all.
-- A check runs what the model wrote. After a run that may have read untrusted content (see [injection guard](#injection-guard)), it runs only where the [sandbox](#sandbox) keeps it off the network and away from other programs. Elsewhere the check is not run and the run is reported as not judged. What a run reports (its cost, whether it read untrusted content) is kept in the jgoose home, where the run cannot write. A run that leaves no result counts its whole share of `--budget`. A run ends when bench does, so no agent goes on spending after Ctrl+C or after bench is killed. After a plain `kill` or a closed terminal, a command an agent had already started still runs to its own end. A killed bench cannot remove its folders, so the next bench in that home does.
-- `bench/tasks` holds five small starter tasks. Tasks made from your own sessions go to `~/.jgoose/bench/tasks`, outside the repository, because they contain your code.
-- **tune** measures on this project's past sessions that ended with an `--until` check, or on `--tasks DIR`, and needs at least four. Every second task is held back: the model that writes the wordings never sees it. A wording is kept only when `bench compare` calls it better and it is not worse on the held-back tasks. It is stored in `~/.jgoose/tuned`, never in the repository. `jgoose tune show` prints it, `jgoose tune off` removes it, and `JGOOSE_TUNED=off` ignores it for one run. With few tasks the result can still fit only those tasks.
-- **improve** works in two worktrees of the current commit. It refuses a change that touches `tests/`, `bench/` or `.github/`, and keeps a better change as a local branch `improve/<id>`. Nothing is pushed or merged. 20% of `--budget` goes to the change, 40% to each bench. The change is built and run outside the sandbox, so one proposed by a session that read untrusted content is dropped before it is built.
+All of it, with the limits of each part: [docs/unattended.md](docs/unattended.md).
 
 ## Sandbox
 
@@ -338,17 +275,7 @@ Server certificates are still the classical WebPKI chain (RSA or ECDSA), because
 
 ### Sessions at rest, signatures and the audit log
 
-```sh
-jgoose keys init        # or /keys init: ML-KEM-768 + ML-DSA-65 keys in ~/.jgoose/keys (dir 0700, private keys 0600)
-jgoose keys show        # or /keys: algorithms, SHA-256 fingerprints of the public keys, paths
-jgoose audit verify     # or /audit verify [session]: recompute the tool-call hash chain
-```
-
-Once keys exist (or with `JGOOSE_ENCRYPT=1`, which creates them), every saved session is written as `<id>.json.pqe` instead of plain JSON: a fresh ML-KEM-768 encapsulation, HKDF-SHA256 to derive an AES-256-GCM key, and the JSON sealed under it. The versioned header (magic, KEM ciphertext, IV) is bound as associated data, so flipping any byte makes the load fail. Each saved file also gets a detached ML-DSA-65 signature (`.sig`), and loading warns when it does not verify. Plain `.json` sessions still load, and `--sessions` and `/resume` work with both.
-
-Every tool call is appended to `~/.jgoose/audit/<session>.jsonl` as `{ts, tool, input_sha256, output_sha256, is_error, prev, hash}` with `hash = SHA-256(prev || line)`. `/audit` shows the last entries, and `/audit verify` reports the first modified, removed or reordered record. With keys, the chain head is signed with ML-DSA, which also catches records cut off the end.
-
-Caveats. The private keys live on the same disk, unencrypted, under the same account. The encryption therefore protects session files that are copied, synced or backed up without `~/.jgoose/keys`; it does not protect against anyone who can read your account's files. The same holds for signatures and the audit log: they detect accidental or third-party edits, but someone with your account can re-sign. Only file contents are encrypted, not names, sizes or timestamps. `/keys init --force` replaces keys and leaves older sealed sessions unreadable. These features need OpenSSL 3.5 or newer; a build against an older libcrypto reports them as unavailable. If keys exist or `JGOOSE_ENCRYPT=1` is set, the save fails when encryption cannot be completed. Without either, sessions are saved as plain JSON.
+`jgoose keys init` creates ML-KEM-768 and ML-DSA-65 keys. From then on saved sessions are encrypted and signed, and `jgoose audit verify` checks the hash chain of every tool call. The keys sit on the same disk, so this protects copies and backups, not your account. Details and limits: [docs/security.md](docs/security.md).
 
 ## Building from source
 

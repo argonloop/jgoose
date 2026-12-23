@@ -143,6 +143,36 @@ fn truncate(out: u8[>..]&, start: i64) {
     }
 }
 
+// Output of a command, kept small while it is read: the first and the last KEEP_HALF bytes. What a command prints
+// last usually says why it failed, and a command that prints without end must not fill the memory.
+let KEEP_HALF: i64 = 15000;      // 2 * KEEP_HALF = MAX_OUT
+let SQUEEZE_AT: i64 = 1048576;   // squeeze when this much has piled up
+// Drops the middle of out[start..], adds the number of bytes dropped to `dropped`.
+fn squeeze(out: u8[>..]&, start: i64, dropped: i64&) {
+    guard out.len - start > 2 * KEEP_HALF else { return; }
+    let head_end = utf8_cut(out, start, start + KEEP_HALF);
+    var ts = out.len - KEEP_HALF;
+    while ts < out.len && (out[ts] & 0xC0) == 0x80 { ts++; }   // not in the middle of a character
+    var tail: u8[>..] = []; tail.append(out[ts..]);
+    dropped += ts - head_end;
+    out.resize(head_end, 0);
+    out.append(tail);
+}
+// Final form: head, a note with the size of what is missing, tail.
+fn squeeze_end(out: u8[>..]&, start: i64, dropped0: i64) {
+    var dropped = dropped0;
+    squeeze(out, start, dropped);
+    guard dropped > 0 else { return; }
+    // after a squeeze the text is exactly head + tail, and the tail is the last KEEP_HALF bytes or a little less
+    var ts = out.len - KEEP_HALF;
+    if ts < start { ts = start; }
+    while ts < out.len && (out[ts] & 0xC0) == 0x80 { ts++; }
+    var tail: u8[>..] = []; tail.append(out[ts..]);
+    out.resize(ts, 0);
+    out.append(str("\n... (output truncated: ", dropped, " bytes left out here) ...\n"));
+    out.append(tail);
+}
+
 // Last step of write, edit and multiedit: replaces path's content `old` with `new`, then reports
 // "<verb><n><unit><path><warn>" and a diff with 3 lines of context.
 fn save_report(path: const u8[:], old: const u8[:], new: const u8[:], verb: const u8[:], n: i64, unit: const u8[:], warn: const u8[:], out: u8[>..]&) -> bool {
@@ -264,6 +294,7 @@ fn t_bash(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
     if !has || to <= 0 { to = 120000; }
     let start = out.len;
     var code: i32 = -1; bash_exit = -1;
+    var dropped: i64 = 0;
     sys::env_scrub(1);   // the model chose the command: it gets no provider API keys
     let started = sys::run_start(cmd, cfg.cwd, to, out);
     sys::env_scrub(0);
@@ -271,11 +302,12 @@ fn t_bash(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
         // poll_cancel also passes typed keys to the composer and redraws. It consumes Esc, so the kill happens here.
         while sys::run_step(50, out) != 0 {
             if ui::poll_cancel() { sys::run_kill(); break; }
+            if out.len - start > SQUEEZE_AT { squeeze(out, start, dropped); }
         }
         code = sys::run_end(out);
     }
     if sys::run_cancelled() != 0 { sys::tool_cancelled = true; }
-    truncate(out, start);
+    squeeze_end(out, start, dropped);
     if code == 124 { out.append("\n[timed out after "); format(out, to); out.append(" ms]"); return false; }
     bash_exit = code;
     if code != 0 { out.append("\n[exit code "); format(out, code); out.push(']'); }

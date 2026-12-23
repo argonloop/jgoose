@@ -32,6 +32,10 @@ fn main() {
     run(cfg, "bash", """{"command":"exit 3"}""", true, "[exit code 3]");
     run(cfg, "bash", """{"command":"sleep 2","timeout_ms":200}""", false, "timed out");
     run(cfg, "bash", """{"command":"yes | head -c 100000"}""", true, "output truncated");
+    run(cfg, "bash", """{"command":"echo FIRSTLINE; yes | head -c 100000; echo LASTLINE"}""", true, "FIRSTLINE");
+    run(cfg, "bash", """{"command":"echo FIRSTLINE; yes | head -c 100000; echo LASTLINE"}""", true, "LASTLINE");
+    run(cfg, "bash", """{"command":"yes | head -c 100000"}""", true, "70000 bytes left out");
+    run(cfg, "bash", """{"command":"yes 0123456789abcdef | head -c 40000000"}""", true, "39970000 bytes left out");
     run(cfg, "write", """{"file_path":"a/b/c.txt","content":"one\ntwo\nthree\ntwo\n"}""", true, "created 18 bytes");
     run(cfg, "read", """{"file_path":"a/b/c.txt"}""", true, "     3\tthree");
     run(cfg, "read", """{"file_path":"a/b/c.txt","start_line":2,"limit":1}""", true, "     2\ttwo");

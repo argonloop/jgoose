@@ -33,4 +33,6 @@ run "DROP:tool c"; [ $rc != 0 ] && [ ! -e drop.txt ]; check $? "a tool call from
 : > "$work/requests.log"; out=$("$bin" -p "DROP:text:1 d" --yes --no-sandbox --stream-json 2>/dev/null </dev/null)
 has "$out" '"type":"retry"' && has "$out" '"result":"whole answer"'; check $? "--stream-json says when a cut-off reply starts again" "$out"
 
+run "EMPTYREPLY"; [ $rc != 0 ] && [ "$(field "$out" is_error)" = true ] && has "$out" "empty reply"; check $? "an empty reply is an error in headless mode" "rc=$rc $out"
+
 [ $fails = 0 ]

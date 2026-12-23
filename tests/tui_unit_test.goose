@@ -117,6 +117,15 @@ fn main() {
     tv::set_input("abc"); tv::cur = 1; tv::edit_key(11); check(tv::inp[..] == "a", "edit_key ctrl-k");
     tv::set_input("abc"); tv::edit_key(21); check(tv::inp.len == 0, "edit_key ctrl-u");
     check(!tv::edit_key(tv::KEY_UP), "edit_key unhandled");
+    {
+        let n0 = tv::tr.len;
+        tv::add(tv::K_USER, "hi"); let n1 = tv::tr.len;
+        tv::retry_line("⟳ Retrying in 2s · boom"); let n2 = tv::tr.len; tv::retry_line("⟳ Retrying in 4s · boom");
+        check(tv::tr.len == n2 && find(tv::tr, "in 4s") > n1 && find(tv::tr, "in 2s") < 0, "a second retry replaces the first notice");
+        tv::add(tv::K_INFO, "other"); tv::retry_line("⟳ Retrying in 8s · boom");
+        check(find(tv::tr, "in 4s") >= 0 && find(tv::tr, "other") >= 0 && find(tv::tr, "in 8s") >= 0, "a notice after other rows is a new one");
+        tv::tr.resize(n0); tv::last_kind = 0; tv::lc_dirty = true;
+    }
     {   // Swarm: the arrows select an agent during a turn, and recall messages at an idle prompt
         let was = look::workspace; let n = tv::panel_count;
         look::workspace = look::SWARM; tv::panel_count = 2; tv::clear_input();
@@ -391,6 +400,13 @@ fn main() {
         check(!tv::edits_empty(), "the Minimal panel has something to show");
         check(find(panel, "CHANGES 32") >= 0 && find(panel, "WORKSPACE") < 0 && tv::panel_first == 2, "the sidebar starts with the changed files");
         look::workspace = look::SWARM;
+        tv::todo.append("[x] one\n[ ] two\n");
+        for rows in [12, 25] {
+            panel.clear(); tv::swarm_panel(panel, 100, rows);
+            check(find(panel, "AGENTS") < 0 && find(panel, "1 / 2") >= 0 && find(panel, "CHECKLIST") >= 0 && (count(panel) { c => c == '\n' }) <= rows, str("tasks without agents: steps and checklist, no empty table, ", rows, " rows"));
+        }
+        check(find(panel, "━") >= 0 && find(panel, "╌") >= 0, "the steps bar shows done and open steps with different shapes");
+        tv::todo.clear();
         desk::publish("run\tfirst\t0\t0\nwait\tsecond\t0\t0\n"); tv::edit_key(14);
         desk::publish("ok\tfirst\t2\t0.01\nrun\tsecond\t1\t0\n"); desk::publish("");
         panel.clear(); tv::swarm_panel(panel, 40, 25);
@@ -459,6 +475,9 @@ fn main() {
         var lf: u8[>..] = []; tv::on_surface(frame, lf);
         theme::light = false;
         var df:  u8[>..] = []; tv::on_surface(frame, df);
+        var dm:  u8[>..] = []; tv::on_surface("\x1b[2ma\x1b[22mb\x1b[0;2mc\x1b[0md \x1b[1me\x1b[22mf", dm);
+        check(find(dm, "\x1b[2m") < 0 && find(dm, ";2m") < 0 && find(dm, "\x1b[38;5;247ma\x1b[22m\x1b[38;5;252mb") >= 0 && find(dm, "\x1b[38;5;247mc") >= 0 && find(dm, "e\x1b[22mf") >= 0,
+              "dim text takes the secondary colour and ends in the normal one");
         var inp: u8[>..] = []; theme::token(theme::INPUT, inp, true); inp.append("y");
         var di:  u8[>..] = []; tv::on_surface(inp, di);
         theme::truecolor = true;

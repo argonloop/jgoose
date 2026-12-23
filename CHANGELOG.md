@@ -5,6 +5,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ## [Unreleased]
 
 ### Added
+- The footer of Minimal and Swarm mentions `Ctrl+O`, which shows or hides tool output.
 - `jgoose bench run|compare|collect` and `jgoose improve`: a benchmark of tasks with checks, a verdict between two runs, failed sessions turned into new tasks, and one proposed change to jgoose kept on a branch only when the benchmark says it helped. Five starter tasks in `bench/tasks`.
 - `/ui`: five chat layouts, `classic` (the default), `airy`, `compact`, `cards` and `focus`, with a live preview. The choice is saved in `config.json` as `ui`, and the `/themes` colors carry through.
 - OAuth sign-in: `/login claude` uses your Claude subscription through the installed Claude Code CLI, `/login azure` and `/login oauth` use the device flow with tokens in the macOS Keychain. `/logout`, and `/auth` shows the status. The Claude CLI ignores the project's `.claude` settings and does not expand `@path` text into files. See `docs/oauth.md`.

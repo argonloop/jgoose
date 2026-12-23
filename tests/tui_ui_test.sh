@@ -158,7 +158,9 @@ endings() {
     open_win e e "$work/e/proj" ""
     say e 'WRITE a small file'; wait_for e 'Allow write?' 20; sleep 0.8; key e Escape
     wait_for e '■ Denied' 5 && ! cap e | grep -qF '✓ Done'; check $? "a denied call does not end as done" "$(cap e)"
-    key e C-u; say e 'FAIL500'; wait_for e '✗ Failed after' 90; check $? "a model error ends as failed" "$(cap e)"
+    [ "$(cap e | grep -cF "$work" || true)" -le 1 ] && cap e | tail -2 | grep -qF 'ctrl+o details'; check $? "Swarm names the folder once and hints at Ctrl+O" "$(cap e)"
+    key e C-u; say e 'FAIL500'; wait_for e 'attempt 3/4' 30; [ "$(cap e | grep -c 'Retrying in')" = 1 ]; check $? "retries share one row" "$(cap e)"
+    wait_for e '✗ Failed after' 90; check $? "a model error ends as failed" "$(cap e)"
     open_win e2 e "$work/e/proj" "--yes"
     say e2 'WRITE a small file'; wait_for e2 'done writing' 20; cap e2 | grep -qE 'Write +out\.txt.*\+1 −0'; check $? "Swarm edit rows show the line counts" "$(cap e2)"
 }

@@ -215,6 +215,11 @@ fn info(s: const u8[:]) {
     if tv::active { tv::add(tv::K_INFO, s); tv::draw(); return; }
     if headless { w(s); w("\n"); return; }
     esc(CYAN); ::write_stdout(s); esc(RESET); ::write_stdout("\n"); ::flush_stdout(); }
+// A request that is tried again: in the chat window each attempt replaces the row of the one before.
+fn retry(s: const u8[:]) {
+    if tv::active { tv::retry_line(s); tv::draw(); return; }
+    info(s);
+}
 fn error(s: const u8[:]) {
     if tv::active { tv::add(tv::K_ERR, s); tv::draw(); return; }
     if color_err() { ::write_stderr(RED); }

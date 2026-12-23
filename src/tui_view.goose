@@ -233,12 +233,17 @@ fn shaded(q: const u8[:], out: u8[>..]&) {
 fn on_surface(frame: const u8[:], out: u8[>..]&) {
     var base: u8[>..] = []; surface(base); ink(base);
     out.append(base);
-    var i = 0;
+    // Terminals draw "dim" differently, some too faint to read, so dim text takes the secondary colour.
+    var i = 0; var dim = false;
     while i < frame.len {
         if frame[i] != 27 { out.push(frame[i]); i++; continue; }
         let e = md::esc_len(frame, i);
         let q = frame[i..i + e];
-        if q == "\x1b[0m" || q == "\x1b[m" { out.append("\x1b[0m"); out.append(base); }
+        if starts_with(q, "\x1b[0") || q == "\x1b[m" { dim = false; }
+        if q == "\x1b[2m" { muted(out); dim = true; }
+        else if q == "\x1b[0;2m" { out.append("\x1b[0m"); out.append(base); muted(out); dim = true; }
+        else if q == "\x1b[22m" { out.append(q); if dim { ink(out); dim = false; } }
+        else if q == "\x1b[0m" || q == "\x1b[m" { out.append("\x1b[0m"); out.append(base); }
         else if starts_with(q, "\x1b[0;") {
             out.append("\x1b[0m"); out.append(base);
             var rest: u8[>..] = []; rest.append("\x1b["); rest.append(q[4..]);
@@ -273,6 +278,14 @@ fn add(kind: u8, text: const u8[:]) {
 fn add_raw(kind: u8, text: const u8[:]) {
     tr.push(1); tr.push(kind); last_kind = kind;
     for c in text { if c != 1 { tr.push(c); } }
+}
+// The notice that a request is tried again, on one row. The next attempt replaces it instead of adding a row.
+fn retry_line(text: const u8[:]) {
+    var at = -1; for i in 0..tr.len { if tr[i] == 1 { at = i; } }
+    if at >= 0 && at + 2 <= tr.len && tr[at + 1] == K_INFO && starts_with(tr[at + 2..], "⟳ ") { tr.resize(at); lc_dirty = true; }
+    var one: u8[>..] = []; for c in text { one.push(if c == '\n' { ' ' } else { c }); }
+    var cut: u8[>..] = []; trunc_dots(cut, one, max(look::text_width(max(sys::term_size() % 65536, 30)) - 6, 20));
+    add(K_INFO, cut);
 }
 fn append(kind: u8, text: const u8[:]) {
     if last_kind != kind { tr.push(1); tr.push(kind); last_kind = kind; }
@@ -432,7 +445,8 @@ fn render_banner(text: const u8[:], width: i64) {
             l.append(if st == look::AIRY || look::workspace == look::MINIMAL { "  " } else { "" }); accent(l); l.append("jgoose "); l.append(RESET);
             l.append(str("\x1b[1m", jc::VERSION, RESET));
             let dot = if st == look::AIRY { "\x1b[2m  ·  \x1b[0m" } else { "\x1b[2m · \x1b[0m" };
-            l.append(str(dot, short_model(), dot, bn_cwd));
+            l.append(str(dot, short_model()));
+            if look::workspace == 0 { l.append(str(dot, bn_cwd)); }   // the header of a workspace already names the folder
             if st == look::AIRY { l.append(str(dot, "\x1b[2msession ", sess, RESET)); }
         }
         var lt: u8[>..] = []; trunc(lt, l, width - 1); emit("", "", lt);
@@ -483,7 +497,7 @@ fn think_summary(text: const u8[:], live: bool, out: u8[>..]&) {
 }
 
 // Reasoning text: italic grey, as in jcode (rgb 100,100,100; 256-colour 241).
-fn think_style(out: u8[>..]&) { out.append("\x1b[3m"); tc(out, true, 100, 100, 100, 241); }
+fn think_style(out: u8[>..]&) { out.append("\x1b[3m"); if look::workspace != 0 { muted(out); return; } tc(out, true, 100, 100, 100, 241); }
 // Rows a streaming reasoning summary always takes, so the transcript above it does not jump.
 let THINK_ROWS: i64 = 3;
 fn render_seg(kind: u8, text: const u8[:], width: i64, live: bool, prev: u8 = 0, next: u8 = 0) {
@@ -1678,7 +1692,8 @@ fn swarm_panel(out: u8[>..]&, width: i64, rows: i64) {
     var task: u8[>..] = []; task_text(task);
     if task.len > 0 { ink(l); l.append(task); } else { muted(l); l.append("No subagents yet · ask for parallel work to start some"); }
     // When not all agents fit, the steps and the column titles give their rows to the table.
-    var first = if airy { 6 } else { 5 };
+    // Without agents there is no table: only the task and the steps.
+    var first = if n == 0 { 3 } else if airy { 6 } else { 5 };
     var table, boxes = table_rows(n, rows, first - 1, width);
     let tight = !boxes && n > table;
     if tight { first = 3; table = max(min(n, rows - 4), 1); }
@@ -1701,9 +1716,9 @@ fn swarm_panel(out: u8[>..]&, width: i64, rows: i64) {
         let count_text = str(made, " / ", steps);
         let bar = max(width - 9 - cols(count_text), 4);
         let filled = if steps > 0 { bar * made / steps } else { 0 };
-        muted(out); out.append("Steps  "); mint(out); rep(out, "━", filled); rule(out); rep(out, "━", bar - filled);
+        muted(out); out.append("Steps  "); mint(out); rep(out, "━", filled); rule(out); rep(out, "╌", bar - filled);   // two shapes, so it reads without colour
         ink(out); out.append("  "); out.append(count_text); out.append("\x1b[0m\n");
-        if airy { out.push('\n'); }
+        if airy && n > 0 { out.push('\n'); }
     }
 
     panel_list(n, desk::agent, rows, first, table);
@@ -1727,9 +1742,8 @@ fn swarm_panel(out: u8[>..]&, width: i64, rows: i64) {
     if wait > 0 { title.append(str(" · ", wait, " queued")); }
     if stopped > 0 { title.append(str(" · ", stopped, " stopped")); }
     if n > panel_count { title.append(str(" · ", panel_start + 1, "-", panel_start + panel_count, " of ", n)); }
-    section(out, title);
-    if n == 0 { out.append("\x1b[2mNo subagents yet\x1b[0m\n"); }
-    else {
+    if n > 0 {
+        section(out, title);
         let full = width >= 60;
         if !tight {
             muted(out); out.append(" ID  "); cell(out, "Agent", width - (if full { 36 } else { 16 })); out.append("State      ");
@@ -1786,11 +1800,11 @@ fn draw_panel(f: u8[>..]&, left: i64, w: i64, rows: i64) {
     var row = 0;
     each_split(lines, '\n') {
         if row < rows {
-            row++; goto(f, row + panel_head, left + 1); f.append("\x1b[2m│\x1b[0m "); trunc(f, it, width); f.append(RESET);
+            row++; goto(f, row + panel_head, left + 1); rule(f); f.append("│\x1b[0m "); trunc(f, it, width); f.append(RESET);
             if left == 0 { f.append("\x1b[K"); }
         }
     };
-    while row < rows { row++; goto(f, row + panel_head, left + 1); f.append("\x1b[2m│\x1b[0m \x1b[K"); }
+    while row < rows { row++; goto(f, row + panel_head, left + 1); rule(f); f.append("│\x1b[0m \x1b[K"); }
 }
 
 // Focus palette from docs/tui-preview.html, with indexed fallbacks for tmux.
@@ -1849,17 +1863,15 @@ fn footer_hint(r: u8[>..]&) {
     let tall = sys::term_size() / 65536 >= 18;
     if file_popup() { r.append("tab insert file"); return; }
     if look::workspace == look::SWARM && panel_count > 0 {
-        r.append(if busy { "↑↓ agent · esc interrupt" } else { "ctrl+n/p agent · ctrl+b hide" }); return;
+        r.append(if busy { "↑↓ agent · esc interrupt" } else { "ctrl+n/p agent · ctrl+o details · ctrl+b hide" }); return;
     }
     if busy { r.append("esc interrupt"); return; }
     if look::workspace == look::QUIET { r.append("ctrl+o details · / commands"); return; }
-    if !tall { r.append("/ commands"); return; }
-    if look::workspace == look::MINIMAL && desk::panel_visible() && edits_empty() { r.append("/ commands"); return; }
-    if desk::panel_visible() {
-        r.append(if look::workspace == look::MINIMAL && desk::edits.len > 0 { "ctrl+n/p file · ctrl+b hide" } else { "ctrl+b hide" }); return;
-    }
-    r.append(if look::workspace == look::MINIMAL { "ctrl+b edits" } else { "ctrl+b agents" });
-    r.append(" · / commands");
+    let shown = desk::panel_visible();
+    if tall && shown && look::workspace == look::MINIMAL && desk::edits.len > 0 { r.append("ctrl+n/p file · "); }
+    r.append("ctrl+o details");   // the prompt itself mentions the commands
+    if !tall || (shown && look::workspace == look::MINIMAL && edits_empty()) { return; }
+    r.append(if shown { " · ctrl+b hide" } else if look::workspace == look::MINIMAL { " · ctrl+b edits" } else { " · ctrl+b agents" });
 }
 fn focus_footer(f: u8[>..]&, w: i64, pct: i64) {
     var l: u8[>..] = []; var r: u8[>..] = [];
@@ -1883,7 +1895,12 @@ fn focus_footer(f: u8[>..]&, w: i64, pct: i64) {
     if note.len > 0 { amber(r); trunc(r, note, w - 4); }
     else {
         muted(r); footer_hint(r);
-        if cols(l) + cols(r) + 6 > w { r.clear(); muted(r); r.append(if busy { "esc interrupt" } else { "/ commands" }); }   // the short hint
+        if busy && cols(l) + cols(r) + 6 > w { r.clear(); muted(r); r.append("esc interrupt"); }   // the short hint
+        while cols(l) + cols(r) + 6 > w {   // too narrow: the last key goes first
+            let k = rfind(r, " · ");
+            guard k > 0 else { break; }
+            r.resize(k);
+        }
     }
     if note.len == 0 && cols(l) + cols(r) + 6 > w { r.clear(); }
     let room = w - cols(r) - 2;

@@ -666,7 +666,7 @@ fn complete_retry(cfg: const jc::Config&, system: const u8[:], tools_json: const
         var red: u8[>..] = []; redact(e, red); e.clear(); e.append(red);
         guard attempt < 4 && retryable(e) else { err.append(e); return false; }
         let wait_s = 1 << attempt;
-        ui::info(str("⟳ ", e, " · retrying in ", wait_s, "s (attempt ", attempt + 1, "/4, esc to stop)"));
+        ui::retry(str("⟳ Retrying in ", wait_s, "s (attempt ", attempt + 1, "/4, esc to stop) · ", e));
         var waited = 0;
         while waited < wait_s * 1000 {
             ::sleep_ms(100); waited += 100;

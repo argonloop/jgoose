@@ -40,6 +40,13 @@ fn main() {
     run(cfg, "read", """{"file_path":"a/b/c.txt"}""", true, "     3\tthree");
     run(cfg, "read", """{"file_path":"a/b/c.txt","start_line":2,"limit":1}""", true, "     2\ttwo");
     run(cfg, "read", """{"file_path":"nope.txt"}""", false, "cannot read");
+    // limits are named: the rest of a long file, and a file too large to search whole
+    sys::run(str("mkdir -p ", dir, "/a/lim && cd ", dir, "/a/lim && seq 1 2500 > long.txt && { head -c 4500000 /dev/zero | tr '\\0' 'a'; echo; echo NEEDLE_AT_END; } > big.txt && echo NEEDLE_SMALL > small.txt"), "", 20000, rm);
+    run(cfg, "read", """{"file_path":"a/lim/long.txt"}""", true, "[lines 1-2000 of 2500 shown; read on with start_line 2001]");
+    run(cfg, "read", """{"file_path":"a/lim/long.txt","start_line":2001}""", true, "  2500\t2500");
+    run(cfg, "read", """{"file_path":"a/lim/long.txt","start_line":10,"limit":5}""", true, "[lines 10-14 of 2500 shown; read on with start_line 15]");
+    run(cfg, "grep", """{"query":"NEEDLE_AT_END","path":"a/lim/big.txt"}""", true, "[only the first 4 MB of 1 large file was searched: ");
+    run(cfg, "grep", """{"query":"NEEDLE_SMALL","path":"a/lim/small.txt"}""", true, "small.txt:1:NEEDLE_SMALL");
     run(cfg, "edit", """{"file_path":"a/b/c.txt","old_string":"two","new_string":"2"}""", false, "occurs 2 times");
     run(cfg, "edit", """{"file_path":"a/b/c.txt","old_string":"three","new_string":"3"}""", true, "replaced 1");
     run(cfg, "edit", """{"file_path":"a/b/c.txt","old_string":"two","new_string":"2","replace_all":true}""", true, "replaced 2");

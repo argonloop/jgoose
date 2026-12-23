@@ -232,6 +232,22 @@ jgoose fleet --hosts a,b --split 4 -p "port the module"           # or let jgoos
 - **Fleet** brings every result back as a local branch, `jgoose-fleet/<run>/<n>`. Nothing is merged for you. `--forward-keys` sends your API keys to the hosts over ssh.
 - **`/try --check "npm test" a | b`** runs the check on every approach and suggests the cheapest one that passes. `/compare keep best` merges it.
 
+### Compiled sessions
+
+A session that worked can become a job of fixed steps, so doing it again asks the model only where text has to be understood.
+
+```sh
+jgoose compile 20261223-101010-ab12                # writes the job and proves it on the session's own inputs
+jgoose compile run idea-page url=https://... title="A talk"
+jgoose compile list                                # also: show, approve, remove
+```
+
+- A job has four kinds of steps. `fetch` downloads through jgoose's own connection, `run` is a shell command in the strict sandbox (no network, no API keys), `ask` is one model request without tools, and `write` fills a template.
+- It is kept only if it makes the session's files again from the session's inputs: byte for byte without `ask` steps, otherwise the same file names, a similar size and the same kinds of HTML elements. Compiling costs up to three model requests plus the `ask` steps of each try (`--budget`, default $1).
+- Files reach your project only after every step and the job's check passed. When something fails, for example because a page changed its format, nothing is written and the agent does the work from the session's prompts. `--no-fallback` stops instead. The agent run costs what a normal session costs.
+- A job from a session that read untrusted content (any web page) runs only after you read it and ran `jgoose compile approve`. A job edited by hand needs approval again.
+- A URL can hold only your inputs, never something a step found out, and downloads that need another program (such as yt-dlp) cannot be a step. Such sessions do not compile.
+
 ### Benchmarks and self-improvement
 
 ```sh

@@ -114,11 +114,12 @@ workspaces() {
     say w 'WRITE a small file'; wait_for w 'done writing' 20 && ! cap w | grep -qF 'created 15 bytes'
     check $? "Focus collapses tool output" "$(cap w)"
     key w C-o; wait_for w 'created 15 bytes' 5; check $? "Ctrl+O expands previews" "$(cap w)"
-    key w C-o; say w '/ui minimal'; wait_for w 'Workspace: Minimal' 5 && ! cap w | grep -qF 'CHANGES'
-    check $? "Minimal starts without a panel" "$(cap w)"
-    key w C-b; wait_for w '1 file changed' 5 && cap w | grep -qE 'M out\.txt +\+1 −0' && cap w | grep -qF 'created 15 bytes'
-    check $? "Minimal retains edits across view changes" "$(cap w)"
-    key w C-b; say w '/ui'; wait_for w '❯ 2. Minimal' 5; key w 3
+    key w C-o; say w '/ui minimal'; wait_for w 'CHANGES 1' 5 && cap w | grep -qE 'M out\.txt +\+1 −0' && cap w | grep -qF 'created 15 bytes'
+    check $? "Minimal opens the edits panel once there are edits" "$(cap w)"
+    cap w | grep -qE '✓ write out\.txt +\+1 −0'; check $? "Minimal edit rows show the line counts" "$(cap w)"
+    key w C-b; say w 'WRITE it again'; sleep 2; ! cap w | grep -qF 'CHANGES'
+    check $? "Ctrl+B hides the panel and the next edit keeps it hidden" "$(cap w)"
+    say w '/ui'; wait_for w '❯ 2. Minimal' 5; key w 3
     wait_for w 'No subagents yet' 5 && grep -qs '"tui":"swarm"' "$work/home-w/config.json"
     check $? "number key saves Swarm with its own panel state" "$(cap w)"
     open_win w2 w "$work/w/proj" --yes
@@ -128,7 +129,7 @@ workspaces() {
     check $? "/ui light switches the colours and saves the choice" "$(cap w2)"
     open_win w3 w "$work/w/proj" --yes
     wait_for w3 'No subagents yet' 5 && light_bg w3; check $? "new windows restore light mode and the workspace" "$(cap w3)"
-    say w3 '/ui dark'; wait_for w3 'Appearance: dark' 5 && ! light_bg w3 && ! grep -qs '"appearance"' "$work/home-w/config.json" \
+    say w3 '/ui dark'; wait_for w3 'Appearance: dark' 5 && ! light_bg w3 && grep -qs '"appearance":"dark"' "$work/home-w/config.json" \
         && grep -qs '"tui":"swarm"' "$work/home-w/config.json"
     check $? "/ui dark switches back and keeps the workspace" "$(cap w3)"
     tmux -L "$sock" resize-window -t "$(t w2)" -x 70 -y 24; sleep 0.5
@@ -137,6 +138,31 @@ workspaces() {
     tmux -L "$sock" resize-window -t "$(t w2)" -x 40 -y 15; sleep 0.5
     say w2 '/ui'; wait_for w2 '3. Swarm' 5 && ! cap w2 | grep -qF 'No subagents yet' && [ "$(widest w2)" -le 40 ]
     check $? "short windows hide the panel and fit the picker" "$(cap w2)"
+}
+# the terminal's own background picks the colours until the user does
+background() {
+    mkdir -p "$work/b/proj" "$work/home-b"; echo '{"tui":"focus"}' > "$work/home-b/config.json"
+    tmux -L "$sock" new-session -d -x $W -y 30 -s b -c "$work/b/proj" -e JGOOSE_HOME="$work/home-b" "sleep 1; exec $bin"
+    tmux -L "$sock" set-option -p -t "$(t b)" window-style 'bg=#ffffff'
+    wait_for b normal 30; for _ in $(seq 30); do light_bg b && break; sleep 0.1; done
+    light_bg b && ! cap b | grep -q 'rgb:'; check $? "a light terminal gets the light colours, and its answer is not typed" "$(cap b)"
+    ! grep -qs '"appearance"' "$work/home-b/config.json"; check $? "the terminal's answer is not saved" "$(cat "$work/home-b/config.json")"
+    say b '/ui dark'; wait_for b 'Appearance: dark' 5; key b C-c; key b C-c
+    tmux -L "$sock" new-session -d -x $W -y 30 -s b2 -c "$work/b/proj" -e JGOOSE_HOME="$work/home-b" "sleep 1; exec $bin"
+    tmux -L "$sock" set-option -p -t "$(t b2)" window-style 'bg=#ffffff'
+    wait_for b2 normal 30; sleep 0.5; ! light_bg b2; check $? "a saved /ui dark wins over a light terminal" "$(cap b2)"
+}
+# how a turn ended, and the edit rows of Swarm
+endings() {
+    mkdir -p "$work/home-e"; echo '{"tui":"swarm"}' > "$work/home-e/config.json"
+    open_win e e "$work/e/proj" ""
+    say e 'WRITE a small file'; wait_for e 'Allow write?' 20; sleep 0.8; key e Escape
+    wait_for e '■ Denied' 5 && ! cap e | grep -qF '✓ Done'; check $? "a denied call does not end as done" "$(cap e)"
+    [ "$(cap e | grep -cF "$work" || true)" -le 1 ] && cap e | tail -2 | grep -qF 'ctrl+o details'; check $? "Swarm names the folder once and hints at Ctrl+O" "$(cap e)"
+    key e C-u; say e 'FAIL500'; wait_for e 'attempt 3/4' 30; [ "$(cap e | grep -c 'Retrying in')" = 1 ]; check $? "retries share one row" "$(cap e)"
+    wait_for e '✗ Failed after' 90; check $? "a model error ends as failed" "$(cap e)"
+    open_win e2 e "$work/e/proj" "--yes"
+    say e2 'WRITE a small file'; wait_for e2 'done writing' 20; cap e2 | grep -qE 'Write +out\.txt.*\+1 −0'; check $? "Swarm edit rows show the line counts" "$(cap e2)"
 }
 long_folder() {
     local deep="$work/l/a-folder-with-a-rather-long-name/another-folder-with-a-long-name/and-one-more-for-good-measure"
@@ -153,7 +179,7 @@ plain() {
 }
 
 pids=()
-for s in style_classic style_airy style_compact style_cards style_focus picker workspaces long_folder plain; do $s > "$work/res.$s" 2>&1 & pids+=($!); done
+for s in style_classic style_airy style_compact style_cards style_focus picker workspaces background endings long_folder plain; do $s > "$work/res.$s" 2>&1 & pids+=($!); done
 wait "${pids[@]}"   # not a bare wait: the fake provider runs in the background too
 cat "$work"/res.*
 ! grep -q '^FAIL' "$work"/res.*

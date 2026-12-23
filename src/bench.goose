@@ -199,7 +199,7 @@ fn list_tasks(dir: const u8[:], only: const u8[:], out: u8[>..]&) -> i64 {
 }
 
 struct Opts { tasks: u8[..1024] = "", build: u8[..1024] = "", model: u8[..160] = "", repeat: i64 = 3, only: u8[..64] = "",
-              out: u8[..1024] = "", budget: f64 = -1.0, label: u8[..64] = "", keep: bool = false }
+              out: u8[..1024] = "", budget: f64 = -1.0, label: u8[..64] = "", keep: bool = false, tuned: u8[..1024] = "" }
 
 let CHECK_PASS:    i32 = 0;
 let CHECK_FAIL:    i32 = 1;
@@ -370,7 +370,9 @@ fn run_all(cfg: const jc::Config&, o: const Opts&, report: u8[>..]&, results: u8
                 sys::run(str(sys::GIT, " init -q && ", sys::GIT, " add -A && ", sys::GIT, " -c user.name=bench -c user.email=bench@localhost -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -qm start --allow-empty"), w, 60000, sc);
                 if sys::run_cancelled() != 0 { stopped = true; break; }
                 var c: u8[>..] = [];
-                c.append(TIED); c.append(q(build)); c.append(" -p - --json --yes --session "); c.append(q(str("bench-", tag, "-", n)));
+                c.append(TIED);
+                if o.tuned.len > 0 { c.append(str("env JGOOSE_TUNED=", q(o.tuned), " ")); }   // the wording `jgoose tune` measures
+                c.append(q(build)); c.append(" -p - --json --yes --session "); c.append(q(str("bench-", tag, "-", n)));
                 if sandboxed { c.append(" --sandbox"); }
                 if o.model.len > 0 { c.append(" --model "); c.append(q(o.model)); }
                 r.share = 0.0;

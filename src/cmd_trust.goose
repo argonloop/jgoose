@@ -13,13 +13,15 @@ import src.jobs;
 import src.replay;
 import src.fleet;
 import src.bench;
+import src.tune;
+import src.compile;
 
 // -1 when argv is none of ours.
 fn cli() -> i32 {
     let a = ::args();
     guard a.len >= 2 else { return -1; }
     let w = a[1];
-    guard w == "receipt" || w == "bg" || w == "jobs" || w == "replay" || w == "fleet" || w == "bench" || w == "improve" || w == "__job" else {
+    guard w == "receipt" || w == "bg" || w == "jobs" || w == "replay" || w == "fleet" || w == "bench" || w == "improve" || w == "tune" || w == "compile" || w == "__job" else {
         // a background run holds its job's lock; commands it starts must not
         var f: u8[>..] = [];
         if ::env("JGOOSE_LOCK_FD", f) && f.len > 0 { let n, ok = parse_int(f); if ok && n > 2 { sys::fd_cloexec(n as i32); } sys::setenv("JGOOSE_LOCK_FD", ""); }
@@ -30,6 +32,11 @@ fn cli() -> i32 {
     var i = 2; while i < a.len { rest.push(a[i]); i++; }
     if w == "__job" { return if rest.len == 1 { jobs::runner(cfg, rest[0]) } else { 2 }; }
     var out: u8[>..] = [];
+    if w == "compile" {
+        guard compile::ours(cfg, rest) else { return -1; }
+        let code = compile::cli(cfg, rest, out); ::write_stdout(out); ::flush_stdout(); return code;
+    }
+    if w == "tune" { let code = tune::cli(cfg, rest, out); ::write_stdout(out); ::flush_stdout(); return code; }
     if w == "bench" || w == "improve" { let code = bench::cli(cfg, w, rest, out); ::write_stdout(out); ::flush_stdout(); return code; }
     let ok = if w == "receipt" { proof::cmd(cfg, rest, out) } else if w == "bg" { jobs::start(cfg, rest, out) }
              else if w == "jobs" { jobs::cmd(cfg, rest, out) } else if w == "replay" { replay::cmd(cfg, rest, out) } else { fleet::cmd(cfg, rest, out) };

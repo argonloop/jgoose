@@ -5,12 +5,19 @@ All notable changes to this project are documented here. The format follows [Kee
 ## [Unreleased]
 
 ### Added
+- Large MCP servers load on demand: when their tool descriptions pass about 6 KB, the model sees a list of the servers and loads one with `load_tools`. `JGOOSE_TOOLS=all` sends everything, as before.
+- Prompt caching for Claude models, on the Anthropic API and OpenRouter. `/cost` and `--budget` price cached tokens separately. `JGOOSE_PROMPT_CACHE=0` turns it off.
+- `jgoose compile <session>`: turns a session that worked into a job of fixed steps, saved only if it makes the session's files again. When a run fails its check, nothing is written and the agent does the work.
+- `jgoose tune`: tries other prompt wordings on this project's past sessions and keeps one only when the benchmark says it is better. `jgoose tune off` removes it.
+- `/shed <dependency>`: replaces a library you use only a little of with your own code, checked by your tests. Cryptography, TLS, keys and sign-in libraries are refused.
+- `/review`, `/commit`, `/commit-push` and `/fix` take extra text. `/tui` and `/themes` open `/ui`, and `/models` opens `/model`.
+- The footer of Minimal and Swarm mentions `Ctrl+O`, which shows or hides tool output.
 - `jgoose bench run|compare|collect` and `jgoose improve`: a benchmark of tasks with checks, a verdict between two runs, failed sessions turned into new tasks, and one proposed change to jgoose kept on a branch only when the benchmark says it helped. Five starter tasks in `bench/tasks`.
 - `/ui`: five chat layouts, `classic` (the default), `airy`, `compact`, `cards` and `focus`, with a live preview. The choice is saved in `config.json` as `ui`, and the `/themes` colors carry through.
 - OAuth sign-in: `/login claude` uses your Claude subscription through the installed Claude Code CLI, `/login azure` and `/login oauth` use the device flow with tokens in the macOS Keychain. `/logout`, and `/auth` shows the status. The Claude CLI ignores the project's `.claude` settings and does not expand `@path` text into files. See `docs/oauth.md`.
 - Tool rows show how long the tool took, in every layout but `classic`.
 - Enter during a turn queues the message and sends it when the turn completes. After a cancel, an error, an empty reply or a denied tool call the text goes back into the composer.
-- `/ui light` and `/ui dark` switch the colors of the three workspaces. The choice is saved in `config.json` as `appearance`; dark is the default.
+- `/ui light` and `/ui dark` switch the colors of the three workspaces. The choice is saved in `config.json` as `appearance`. Without one, jgoose asks the terminal for its background and picks the matching colors, or dark when it gets no answer.
 - Focus and Swarm show a short start block until the first message.
 - `/effort low|medium|high|off` sets how hard the model thinks, for models on OpenRouter and OpenAI. Other providers, the Anthropic API included, do not get it, and `/effort` says so. The choice is saved in `config.json` as `effort`; without it the model's own default applies.
 - The model is told to keep a task list for work with 3 or more steps, and is reminded once after 5 tool calls in a turn without one.
@@ -22,7 +29,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - The footer shows accept-edits in amber and plan in blue, a context meter that warns at 50% and 80%, and the keys of the current workspace.
 - The header shows a state only when it matters: working, needs an answer, or failed after an error. A turn you stop yourself is not called failed.
 - Diff previews show line numbers instead of hunk headers, in every layout but `classic`. Other output that starts with `-` or `+` is no longer colored as a diff there.
-- Swarm uses spare rows for more agents, shows the visible range and names failed agents. Minimal marks the selected file, shows the parent folder of files with the same name, and hides its panel until there is something to show. Its sidebar shows the diff of the selected file above the tests, and one line for the session.
+- Swarm uses spare rows for more agents, and in a small window also the rows of the steps bar and the column titles. Its heading counts the running, done, failed, queued and stopped agents, names the failed ones and shows the visible range. Minimal marks the selected file, shows the parent folder of files with the same name, and opens its panel once there is an edit or a test run to show (`Ctrl+B` hides it). Its sidebar shows the diff of the selected file above the tests, and one line for the session. Its edit rows show the added and removed lines. Focus now shows them for long edits too, where it showed the duration, and its edit rows name the tool.
 - Minimal and Swarm limit text to 96 columns, as Focus does. Long table cells wrap instead of being cut.
 - The workspaces paint their own background and take their status colors from one table.
 - The dark colors of the three workspaces are warmer and softer: light beige text on a warm dark background, for long sessions. The breathing spinner, and code blocks in 24-bit color, follow the theme background in dark mode too.

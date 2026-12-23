@@ -3,6 +3,13 @@
 namespace cmdp;
 import std;
 
+// Text typed after /review, /commit, /commit-push or /fix. Appends nothing when there is none.
+fn user_text(text: const u8[:], out: u8[>..]&) {
+    guard text.len > 0 else { return; }
+    out.append("\n\nThe user added this to the command: "); out.append(text);
+    out.append("\nFollow it, and if it names files or a topic, limit the work to that. The rules above still apply.");
+}
+
 fn commit(out: u8[>..]&) {
     out.append("Make interactive, logical commits for the current uncommitted work. Inspect the git state first, including unstaged and staged changes. Group related changes into small coherent commits, staging only the files or hunks that belong together. Preserve unrelated user or agent work, do not discard changes, and do not amend existing commits unless clearly necessary. For each commit, use a concise conventional-style message when possible. Validate as appropriate for the changed files before committing, and report the commits created plus any remaining uncommitted changes.");
 }
@@ -69,7 +76,7 @@ fn orchestrate(task: const u8[:], out: u8[>..]&) {
     out.append("(1) Inspect the repo and the current state first (structure, build and test commands, git status) so the split is grounded in the real code.\n");
     out.append("(2) Write a short plan with `todo`: the parts, which files each part owns, and what depends on what. Keep dependent steps sequential. Only parallelize parts that are independent.\n");
     out.append("(3) Give every parallel part a disjoint set of files. Two subagents must never edit the same file. Shared files (types, configs, entry points) stay with you and are changed before or after the parallel batch.\n");
-    out.append("(4) Run each batch with one `subagent` call (1-6 tasks). Each prompt must be self-contained: the goal, the files it owns and may edit, the files it must not touch, the interfaces and conventions to follow, how to verify its part, and what to report back (files changed, commands run, results, open problems). Subagents only see their prompt.\n");
+    out.append("(4) Run each batch with one `subagent` call (up to 64 tasks; 12 run at once by default, the rest queue). Use only as many tasks as there are independent parts. Each prompt must be self-contained: the goal, the files it owns and may edit, the files it must not touch, the interfaces and conventions to follow, how to verify its part, and what to report back (files changed, commands run, results, open problems). Subagents only see their prompt.\n");
     out.append("Subagents inherit your permission mode and session allow-list. If they cannot edit files, use them for research, analysis and drafting, and make the edits yourself.\n");
     out.append("(5) Integrate: read every report, check the changed files yourself, resolve conflicts and gaps, and do the remaining work. Do not trust a report you have not checked.\n");
     out.append("(6) Verify the combined result end to end with the repo's builds and tests, fix what fails, and update the todo list as you go.\n");

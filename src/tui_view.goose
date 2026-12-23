@@ -129,6 +129,18 @@ fn trunc_dots(out: u8[>..]&, s: const u8[:], n: i64) {
     trunc(out, s, n - 1); out.append("…");
 }
 
+// Like trunc_dots for a path: the middle goes, so the start and the last folder stay ("~/dev/…/ledger").
+fn trunc_path(out: u8[>..]&, s: const u8[:], n: i64) {
+    if cols(s) <= n { out.append(s); return; }
+    var last = 0; for i in 0..s.len { if s[i] == '/' { last = i; } }
+    let tail = s[last..];
+    var head = -1;   // the longest run of whole folders that still fits
+    for i in 0..last { if s[i] == '/' && cols(s[..i]) + 2 + cols(tail) <= n { head = i; } }
+    if head >= 0 { out.append(s[..head]); out.append("/…"); out.append(tail); return; }
+    if 1 + cols(tail) <= n { out.append("…"); out.append(tail); return; }
+    trunc_dots(out, tail[(if tail.len > 1 && tail[0] == '/' { 1 } else { 0 })..], n);
+}
+
 // NO_COLOR (https://no-color.org): set and not empty means no colours. Bold, dim and reverse stay.
 var no_color: bool = false;
 fn strip_color(s: const u8[:], out: u8[>..]&) {
@@ -214,18 +226,24 @@ fn shaded(q: const u8[:], out: u8[>..]&) {
     out.append(q);
 }
 
-// The workspaces bring their own text and background colour, so they read the same on a dark and on a light terminal.
+// The workspaces bring their own text colour. The light set also paints the background; the dark set keeps the terminal's
+// own, so a light terminal needs the light set: enter() asks for the background, terminal_reply() picks the set.
 // Every escape that would go back to the terminal's default colours goes back to the theme's instead; erased cells
 // take the background as well.
 fn on_surface(frame: const u8[:], out: u8[>..]&) {
     var base: u8[>..] = []; surface(base); ink(base);
     out.append(base);
-    var i = 0;
+    // Terminals draw "dim" differently, some too faint to read, so dim text takes the secondary colour.
+    var i = 0; var dim = false;
     while i < frame.len {
         if frame[i] != 27 { out.push(frame[i]); i++; continue; }
         let e = md::esc_len(frame, i);
         let q = frame[i..i + e];
-        if q == "\x1b[0m" || q == "\x1b[m" { out.append("\x1b[0m"); out.append(base); }
+        if starts_with(q, "\x1b[0") || q == "\x1b[m" { dim = false; }
+        if q == "\x1b[2m" { muted(out); dim = true; }
+        else if q == "\x1b[0;2m" { out.append("\x1b[0m"); out.append(base); muted(out); dim = true; }
+        else if q == "\x1b[22m" { out.append(q); if dim { ink(out); dim = false; } }
+        else if q == "\x1b[0m" || q == "\x1b[m" { out.append("\x1b[0m"); out.append(base); }
         else if starts_with(q, "\x1b[0;") {
             out.append("\x1b[0m"); out.append(base);
             var rest: u8[>..] = []; rest.append("\x1b["); rest.append(q[4..]);
@@ -261,6 +279,14 @@ fn add_raw(kind: u8, text: const u8[:]) {
     tr.push(1); tr.push(kind); last_kind = kind;
     for c in text { if c != 1 { tr.push(c); } }
 }
+// The notice that a request is tried again, on one row. The next attempt replaces it instead of adding a row.
+fn retry_line(text: const u8[:]) {
+    var at = -1; for i in 0..tr.len { if tr[i] == 1 { at = i; } }
+    if at >= 0 && at + 2 <= tr.len && tr[at + 1] == K_INFO && starts_with(tr[at + 2..], "⟳ ") { tr.resize(at); lc_dirty = true; }
+    var one: u8[>..] = []; for c in text { one.push(if c == '\n' { ' ' } else { c }); }
+    var cut: u8[>..] = []; trunc_dots(cut, one, max(look::text_width(max(sys::term_size() % 65536, 30)) - 6, 20));
+    add(K_INFO, cut);
+}
 fn append(kind: u8, text: const u8[:]) {
     if last_kind != kind { tr.push(1); tr.push(kind); last_kind = kind; }
     if busy { stream_bytes += text.len; }
@@ -275,19 +301,27 @@ fn fmt_dur(out: u8[>..]&, d: f64) {
     else { let n = d as i64; out.append(str(n / 60, "m ", n % 60, "s")); }
 }
 // Marks the oldest still-running tool row as finished, and adds how long it took as a third field.
-fn finish_tool(ok: bool) {
+// Edits also get a fourth field, their added and removed lines ("25 0").
+fn finish_tool(ok: bool, plus: i64 = 0, minus: i64 = 0) {
     var i = 0;
     while i + 1 < tr.len {
         if tr[i] == 1 && tr[i + 1] == K_RUN {
             tr[i + 1] = if ok { K_OK } else { K_FAIL };
+            var more: u8[>..] = [];
             if run_t0.len > 0 && !replaying {
-                let d = ::clock() - run_t0[0];
+                more.push(0x1f); fmt_dur(more, ::clock() - run_t0[0]);
                 var rest: f64[>..] = [];
                 for k in 1..run_t0.len { rest.push(run_t0[k]); }
                 run_t0.clear(); for x in rest { run_t0.push(x); }
+            }
+            if plus + minus > 0 {
+                if more.len == 0 { more.push(0x1f); }   // a replayed row has no duration
+                more.push(0x1f); more.append(str(plus, " ", minus));
+            }
+            if more.len > 0 {
                 var j = i + 2;
                 while j < tr.len && tr[j] != 1 { j++; }
-                var t: u8[>..] = []; t.append(tr[0..j]); t.push(0x1f); fmt_dur(t, d); t.append(tr[j..]);
+                var t: u8[>..] = []; t.append(tr[0..j]); t.append(more); t.append(tr[j..]);
                 tr.clear(); tr.append(t);
             }
             lc_dirty = true; return;
@@ -411,7 +445,8 @@ fn render_banner(text: const u8[:], width: i64) {
             l.append(if st == look::AIRY || look::workspace == look::MINIMAL { "  " } else { "" }); accent(l); l.append("jgoose "); l.append(RESET);
             l.append(str("\x1b[1m", jc::VERSION, RESET));
             let dot = if st == look::AIRY { "\x1b[2m  ·  \x1b[0m" } else { "\x1b[2m · \x1b[0m" };
-            l.append(str(dot, short_model(), dot, bn_cwd));
+            l.append(str(dot, short_model()));
+            if look::workspace == 0 { l.append(str(dot, bn_cwd)); }   // the header of a workspace already names the folder
             if st == look::AIRY { l.append(str(dot, "\x1b[2msession ", sess, RESET)); }
         }
         var lt: u8[>..] = []; trunc(lt, l, width - 1); emit("", "", lt);
@@ -450,7 +485,7 @@ fn sentence_ends(text: const u8[:], ends: i64[>..]&) {
 fn think_summary(text: const u8[:], live: bool, out: u8[>..]&) {
     var ends: i64[>..] = [];
     sentence_ends(text, ends);
-    let cut = ends.len > THINK_SENTENCES;
+    let cut = !look::think_full && ends.len > THINK_SENTENCES;
     var a: i64 = 0; var b: i64 = text.len;
     if cut && live { a = ends[ends.len - THINK_SENTENCES - 1]; out.append("… "); }
     else if cut { b = ends[THINK_SENTENCES - 1]; }
@@ -461,6 +496,8 @@ fn think_summary(text: const u8[:], live: bool, out: u8[>..]&) {
     if cut && !live { out.append(" …"); }
 }
 
+// Reasoning text: italic grey, as in jcode (rgb 100,100,100; 256-colour 241).
+fn think_style(out: u8[>..]&) { out.append("\x1b[3m"); if look::workspace != 0 { muted(out); return; } tc(out, true, 100, 100, 100, 241); }
 // Rows a streaming reasoning summary always takes, so the transcript above it does not jump.
 let THINK_ROWS: i64 = 3;
 fn render_seg(kind: u8, text: const u8[:], width: i64, live: bool, prev: u8 = 0, next: u8 = 0) {
@@ -496,7 +533,7 @@ fn cap_name(out: u8[>..]&, name: const u8[:]) {
     out.append(name[1..]);
 }
 // One line of tool output summed up: the first line, then how many more or the size of a diff.
-fn preview_summary(text: const u8[:], out: u8[>..]&, delta_only: bool = false) {
+fn preview_summary(text: const u8[:], out: u8[>..]&) {
     var n = 0; var plus = 0; var minus = 0; var diff = false;
     var firstl: u8[>..] = [];
     each_split(text, '\n') {
@@ -508,12 +545,6 @@ fn preview_summary(text: const u8[:], out: u8[>..]&, delta_only: bool = false) {
             else if starts_with(it, "-") && !starts_with(it, "---") { minus++; }
         }
     };
-    if delta_only {
-        if diff && find(text, " lines, ") < 0 {
-            green(out); out.append(str("+", plus)); red(out); out.append(str(" −", minus));
-        }
-        return;
-    }
     out.append(firstl);
     if diff { out.append(str(" · +", plus, " -", minus)); }
     else if n > 1 { out.append(str(" · +", n - 1, " more line", if n == 2 { "" } else { "s" })); }
@@ -529,11 +560,12 @@ fn render_styled(kind: u8, text: const u8[:], width: i64, live: bool, prev: u8, 
         var s: u8[>..]  = []; think_summary(text, live, s);
         var a: i64[>..] = []; var b: i64[>..] = [];
         wrap_spans(s, max(tw - ind - 3, 10), a, b);
-        let k0 = if live { max(a.len - THINK_ROWS, 0) } else { 0 };
+        let k0 = if live && !look::think_full { max(a.len - THINK_ROWS, 0) } else { 0 };
         var p1: u8[>..] = []; p1.append(lead); p1.append("\x1b[2m✻\x1b[0m ");
         var p2: u8[>..] = []; p2.append(lead); p2.append("  ");
         var n = 0;
-        for k in k0..a.len { emit(if n == 0 { p1[..] } else { p2[..] }, "\x1b[2;3m", s[a[k]..b[k]]); n++; }
+        var ts: u8[>..] = []; think_style(ts);
+        for k in k0..a.len { emit(if n == 0 { p1[..] } else { p2[..] }, ts, s[a[k]..b[k]]); n++; }
         if n == 0 { emit(p1, "", ""); n++; }
         if live { while n < THINK_ROWS { emit("", "", ""); n++; } }
         return;
@@ -554,20 +586,27 @@ fn render_styled(kind: u8, text: const u8[:], width: i64, live: bool, prev: u8, 
     }
     if kind == K_RUN || kind == K_OK || kind == K_FAIL {
         let name, rest, _f = split_once(text, 0x1f);
-        let summ, dur, _g = split_once(rest, 0x1f);
+        let summ, times, _g = split_once(rest, 0x1f);
+        let dur, counts, _h = split_once(times, 0x1f);
+        var file_delta: u8[>..] = [];
+        if counts.len > 0 {
+            let plus, minus, _i = split_once(counts, ' ');
+            green(file_delta); file_delta.append(str("+", plus)); red(file_delta); file_delta.append(str(" −", minus));
+        }
         let mc = if kind == K_OK { "\x1b[32m" } else if kind == K_FAIL { "\x1b[31m" } else { "\x1b[33m" };
         var left:  u8[>..] = [];
         var right: u8[>..] = [];
         var tail:  u8[>..] = [];   // a duration that follows the summary (compact, focus): kept when the summary is cut
-        if dur.len > 0 { right.append("\x1b[2m"); right.append(dur); right.append(RESET); }
+        if look::workspace == look::SWARM && file_delta.len > 0 { right.append(file_delta); right.append(RESET); }
+        else if dur.len > 0 { right.append("\x1b[2m"); right.append(dur); right.append(RESET); }
         if look::workspace == look::QUIET {
             left.append(lead);
             if kind == K_OK { green(left); left.append("✓ "); }
             else if kind == K_FAIL { red(left); left.append("✗ "); }
             else { mint(left); left.append("○ "); }
             ink(left);
+            cap_name(left, name); left.append("  ");
             if name == "edit" || name == "write" || name == "multiedit" { blue(left); }
-            else { cap_name(left, name); left.append("  "); }
             left.append(summ);
             right.clear(); muted(right);
             if file_delta.len > 0 { right.append(file_delta); muted(right); } else { right.append(dur); }
@@ -579,7 +618,9 @@ fn render_styled(kind: u8, text: const u8[:], width: i64, live: bool, prev: u8, 
         } else if st == look::COMPACT {
             left.append(lead); left.append(mc); left.append(if kind == K_OK { "✓" } else if kind == K_FAIL { "✗" } else { "○" }); left.append(RESET);
             left.append(" "); left.append(name); left.append(" \x1b[2m"); left.append(summ); left.append(RESET);
-            if dur.len > 0 { tail.append(str("\x1b[2m · ", dur, RESET)); right.clear(); }
+            right.clear();
+            if look::workspace == look::MINIMAL && file_delta.len > 0 { tail.append("  "); tail.append(file_delta); tail.append(RESET); }
+            else if dur.len > 0 { tail.append(str("\x1b[2m · ", dur, RESET)); }
         } else if st == look::CARDS {
             let bc = if kind == K_OK { "\x1b[2m" } else { mc };
             left.append(lead); left.append(bc); left.append(if next == K_PREV { "╭─" } else { "──" }); left.append(RESET);
@@ -646,9 +687,10 @@ fn render_body(kind: u8, text: const u8[:], width: i64, live: bool) {
         var s: u8[>..]  = []; think_summary(text, live, s);
         var a: i64[>..] = []; var b: i64[>..] = [];
         wrap_spans(s, max(width - 3, 10), a, b);
-        let k0 = if live { max(a.len - THINK_ROWS, 0) } else { 0 };
+        let k0 = if live && !look::think_full { max(a.len - THINK_ROWS, 0) } else { 0 };
         var n = 0;
-        for k in k0..a.len { emit(if n == 0 { "\x1b[2m✻\x1b[0m " } else { "  " }, "\x1b[2;3m", s[a[k]..b[k]]); n++; }
+        var ts: u8[>..] = []; think_style(ts);
+        for k in k0..a.len { emit(if n == 0 { "\x1b[2m✻\x1b[0m " } else { "  " }, ts, s[a[k]..b[k]]); n++; }
         if n == 0 { emit("\x1b[2m✻\x1b[0m ", "", ""); n++; }
         if live { while n < THINK_ROWS { emit("  ", "", ""); n++; } }
         return;
@@ -716,7 +758,6 @@ struct Disclosure { row: i64, offset: i64 }
 var links:   Disclosure[>..];
 var toggled: i64[>..];
 var detail_open = false;
-var file_delta: u8[>..];
 fn is_open(offset: i64) -> bool {
     for n in toggled { if n == offset { return !desk::expanded; } }
     return desk::expanded;
@@ -767,15 +808,7 @@ fn layout(width: i64) {
                 if !vis { next = 0; }
             }
             if look::workspace == look::QUIET {
-                file_delta.clear();
-                if kind == K_OK && next == K_PREV {
-                    links.push(Disclosure { row: vo.len, offset: j });
-                    let name, _rest, _found = split_once(body, 0x1f);
-                    if name == "edit" || name == "write" || name == "multiedit" {
-                        var end = j + 2; while end < tr.len && tr[end] != 1 { end++; }
-                        preview_summary(tr[j + 2..end], file_delta, true);
-                    }
-                }
+                if kind == K_OK && next == K_PREV { links.push(Disclosure { row: vo.len, offset: j }); }
                 if kind == K_OK || kind == K_PREV { detail_open = is_open(if kind == K_OK { j } else { i }); }
             }
             render_seg(kind, body, width, busy && j >= tr.len, prev, next);
@@ -831,7 +864,8 @@ fn edit_key(k: i32) -> bool {
         if look::workspace >= look::MINIMAL {
             if k == 2 { desk::set_panel(!desk::panel_visible()); return true; }
             if k == 14 || k == 16 { desk::set_panel(true); desk::cycle(if k == 14 { 1 } else { -1 }); return true; }
-            if look::workspace == look::SWARM && panel_count > 0 && inp.len == 0 && (k == KEY_UP || k == KEY_DOWN) {
+            // Only during a turn: at an idle prompt the arrows recall earlier messages, and Ctrl+N/P selects an agent.
+            if look::workspace == look::SWARM && busy && panel_count > 0 && inp.len == 0 && (k == KEY_UP || k == KEY_DOWN) {
                 desk::cycle(if k == KEY_DOWN { 1 } else { -1 }); return true;
             }
         }
@@ -1436,17 +1470,9 @@ fn edits_panel(out: u8[>..]&, width: i64, rows: i64) {
     let n = desk::edits.len;
     let short = rows < 12;    // stacked above the chat: changed files only
     let airy = rows >= 18;    // room for blank rows between the sections
-    if !short {
-        section(out, "WORKSPACE");
-        let plus, minus = desk::totals();
-        var l: u8[>..] = []; ink(l); l.append(str(n, if n == 1 { " file changed" } else { " files changed" }));
-        var r: u8[>..] = []; if n > 0 { delta_text(r, plus, minus); }
-        panel_row(out, l, r, width);
-        if airy { out.push('\n'); }
-    }
-    section(out, "CHANGES");
+    if n > 0 { section(out, str("CHANGES ", n)); } else { section(out, "CHANGES"); }
     // the short panel is a heading, the files and a blank row, so every other row can hold a file
-    panel_list(n, desk::selected, if short { (rows - 2) * 4 } else { rows }, if short { 2 } else if airy { 5 } else { 4 });
+    panel_list(n, desk::selected, if short { (rows - 2) * 4 } else { rows }, 2);
     if n == 0 { out.append("\x1b[2mNo file edits yet\x1b[0m\n"); }
     for i in panel_start..panel_start + panel_count {
         let on = i == desk::selected;
@@ -1665,7 +1691,15 @@ fn swarm_panel(out: u8[>..]&, width: i64, rows: i64) {
     var l:    u8[>..] = []; mint(l); l.append("\x1b[1mTASK\x1b[22m  ");
     var task: u8[>..] = []; task_text(task);
     if task.len > 0 { ink(l); l.append(task); } else { muted(l); l.append("No subagents yet · ask for parallel work to start some"); }
-    var r: u8[>..] = []; muted(r); if task.len > 0 { mmss(r, task_secs); }
+    // When not all agents fit, the steps and the column titles give their rows to the table.
+    // Without agents there is no table: only the task and the steps.
+    var first = if n == 0 { 3 } else if airy { 6 } else { 5 };
+    var table, boxes = table_rows(n, rows, first - 1, width);
+    let tight = !boxes && n > table;
+    if tight { first = 3; table = max(min(n, rows - 4), 1); }
+    var r: u8[>..] = []; muted(r);
+    if tight && total > 0 { r.append(str(completed, " / ", total, "  ")); }
+    if task.len > 0 { mmss(r, task_secs); }
     panel_row(out, l, r, width);
 
     if n == 0 && total == 0 {   // nothing to count or list yet: no empty bar and table
@@ -1676,23 +1710,23 @@ fn swarm_panel(out: u8[>..]&, width: i64, rows: i64) {
     }
 
     // steps come from the todo list, or from the agents when there is none
-    let steps = if total > 0 { total } else { n };
-    let made = if total > 0 { completed } else { ok + err };
-    let count_text = str(made, " / ", steps);
-    let bar = max(width - 9 - cols(count_text), 4);
-    let filled = if steps > 0 { bar * made / steps } else { 0 };
-    muted(out); out.append("Steps  "); mint(out); rep(out, "━", filled); rule(out); rep(out, "━", bar - filled);
-    ink(out); out.append("  "); out.append(count_text); out.append("\x1b[0m\n");
-    if airy { out.push('\n'); }
+    if !tight {
+        let steps = if total > 0 { total } else { n };
+        let made = if total > 0 { completed } else { ok + err };
+        let count_text = str(made, " / ", steps);
+        let bar = max(width - 9 - cols(count_text), 4);
+        let filled = if steps > 0 { bar * made / steps } else { 0 };
+        muted(out); out.append("Steps  "); mint(out); rep(out, "━", filled); rule(out); rep(out, "╌", bar - filled);   // two shapes, so it reads without colour
+        ink(out); out.append("  "); out.append(count_text); out.append("\x1b[0m\n");
+        if airy && n > 0 { out.push('\n'); }
+    }
 
-    let first = if airy { 6 } else { 5 };
-    let table, boxes = table_rows(n, rows, first - 1, width);
     panel_list(n, desk::agent, rows, first, table);
     var title: u8[>..] = []; title.append("AGENTS");
-    if n > panel_count { title.append(str(" · ", panel_start + 1, "-", panel_start + panel_count, " of ", n)); }
     if run > 0 { title.append(str(" · ", run, " running")); }
+    if ok > 0 { title.append(str(" · ", ok, " done")); }
     if err > 0 {   // with their numbers: a failed agent may be outside the visible rows
-        title.append(str(" · ", err, " failed ("));
+        title.append(" · "); red(title); title.append(str(err, " failed ("));
         var k = 0; var named = 0;
         each_split(desk::agents, '\n') {
             if it.len > 0 {
@@ -1703,16 +1737,19 @@ fn swarm_panel(out: u8[>..]&, width: i64, rows: i64) {
                 }
             }
         };
-        title.append(if named > 3 { ", …)" } else { ")" });
+        title.append(if named > 3 { ", …)" } else { ")" }); muted(title);
     }
+    if wait > 0 { title.append(str(" · ", wait, " queued")); }
     if stopped > 0 { title.append(str(" · ", stopped, " stopped")); }
-    section(out, title);
-    if n == 0 { out.append("\x1b[2mNo subagents yet\x1b[0m\n"); }
-    else {
+    if n > panel_count { title.append(str(" · ", panel_start + 1, "-", panel_start + panel_count, " of ", n)); }
+    if n > 0 {
+        section(out, title);
         let full = width >= 60;
-        muted(out); out.append(" ID  "); cell(out, "Agent", width - (if full { 36 } else { 16 })); out.append("State      ");
-        if full { out.append("Time  Cost     Tools"); }
-        out.append("\x1b[0m\n");
+        if !tight {
+            muted(out); out.append(" ID  "); cell(out, "Agent", width - (if full { 36 } else { 16 })); out.append("State      ");
+            if full { out.append("Time  Cost     Tools"); }
+            out.append("\x1b[0m\n");
+        }
         var i = 0;
         each_split(desk::agents, '\n') {
             if it.len > 0 {
@@ -1763,11 +1800,11 @@ fn draw_panel(f: u8[>..]&, left: i64, w: i64, rows: i64) {
     var row = 0;
     each_split(lines, '\n') {
         if row < rows {
-            row++; goto(f, row + panel_head, left + 1); f.append("\x1b[2m│\x1b[0m "); trunc(f, it, width); f.append(RESET);
+            row++; goto(f, row + panel_head, left + 1); rule(f); f.append("│\x1b[0m "); trunc(f, it, width); f.append(RESET);
             if left == 0 { f.append("\x1b[K"); }
         }
     };
-    while row < rows { row++; goto(f, row + panel_head, left + 1); f.append("\x1b[2m│\x1b[0m \x1b[K"); }
+    while row < rows { row++; goto(f, row + panel_head, left + 1); rule(f); f.append("│\x1b[0m \x1b[K"); }
 }
 
 // Focus palette from docs/tui-preview.html, with indexed fallbacks for tmux.
@@ -1787,12 +1824,13 @@ fn blue(f: u8[>..]&) { theme::token(theme::INFO, f); }
 fn focus_header(f: u8[>..]&, w: i64) {
     var l: u8[>..] = []; var r: u8[>..] = [];
     mint(l); l.append("  \x1b[1mjgoose\x1b[22m"); muted(l); l.append("  /  "); ink(l);
-    var path: u8[>..] = []; sanitize(bn_cwd, path);
-    for c in path { if c >= 32 { l.push(c); } }
+    var path:  u8[>..] = []; sanitize(bn_cwd, path);
+    var clean: u8[>..] = []; for c in path { if c >= 32 { clean.push(c); } }
+    var b:     u8[>..] = [];
     if branch.len > 0 {
-        muted(l); l.append("  ·  "); blue(l); l.append("⎇ ");
+        muted(b); b.append("  ·  "); blue(b); b.append("⎇ ");
         var br: u8[>..] = []; sanitize(branch, br);
-        for c in br { if c >= 32 { l.push(c); } }
+        for c in br { if c >= 32 { b.push(c); } }
     }
     // A state only when it matters: an idle window shows none.
     if busy && pk_on { amber(r); r.append("● needs an answer"); }
@@ -1800,7 +1838,8 @@ fn focus_header(f: u8[>..]&, w: i64) {
     else if turn_failed { red(r); r.append("● failed"); }
     goto(f, 1, 1); theme::token(theme::RAISED, f, true);
     let room = w - cols(r) - 2;
-    var left: u8[>..] = []; trunc(left, l, room - 1);
+    trunc_path(l, clean, max(room - 1 - cols(l) - cols(b), 16)); l.append(b);
+    var left: u8[>..] = []; trunc_dots(left, l, room - 1);
     f.append(left); spaces(f, room - cols(left)); f.append(r); f.append("  "); f.append(RESET);
 }
 // The colour of the permission mode: amber when edits run without asking, blue for plan, else the accent of the view.
@@ -1824,17 +1863,15 @@ fn footer_hint(r: u8[>..]&) {
     let tall = sys::term_size() / 65536 >= 18;
     if file_popup() { r.append("tab insert file"); return; }
     if look::workspace == look::SWARM && panel_count > 0 {
-        r.append(if busy { "↑↓ agent · esc interrupt" } else { "↑↓ agent · ctrl+b hide" }); return;
+        r.append(if busy { "↑↓ agent · esc interrupt" } else { "ctrl+n/p agent · ctrl+o details · ctrl+b hide" }); return;
     }
     if busy { r.append("esc interrupt"); return; }
     if look::workspace == look::QUIET { r.append("ctrl+o details · / commands"); return; }
-    if !tall { r.append("/ commands"); return; }
-    if look::workspace == look::MINIMAL && desk::panel_visible() && edits_empty() { r.append("no edits yet · ctrl+b hide"); return; }
-    if desk::panel_visible() {
-        r.append(if look::workspace == look::MINIMAL && desk::edits.len > 0 { "ctrl+n/p file · ctrl+b hide" } else { "ctrl+b hide" }); return;
-    }
-    r.append(if look::workspace == look::MINIMAL { "ctrl+b edits" } else { "ctrl+b agents" });
-    r.append(" · / commands");
+    let shown = desk::panel_visible();
+    if tall && shown && look::workspace == look::MINIMAL && desk::edits.len > 0 { r.append("ctrl+n/p file · "); }
+    r.append("ctrl+o details");   // the prompt itself mentions the commands
+    if !tall || (shown && look::workspace == look::MINIMAL && edits_empty()) { return; }
+    r.append(if shown { " · ctrl+b hide" } else if look::workspace == look::MINIMAL { " · ctrl+b edits" } else { " · ctrl+b agents" });
 }
 fn focus_footer(f: u8[>..]&, w: i64, pct: i64) {
     var l: u8[>..] = []; var r: u8[>..] = [];
@@ -1858,7 +1895,12 @@ fn focus_footer(f: u8[>..]&, w: i64, pct: i64) {
     if note.len > 0 { amber(r); trunc(r, note, w - 4); }
     else {
         muted(r); footer_hint(r);
-        if cols(l) + cols(r) + 6 > w { r.clear(); muted(r); r.append(if busy { "esc interrupt" } else { "/ commands" }); }   // the short hint
+        if busy && cols(l) + cols(r) + 6 > w { r.clear(); muted(r); r.append("esc interrupt"); }   // the short hint
+        while cols(l) + cols(r) + 6 > w {   // too narrow: the last key goes first
+            let k = rfind(r, " · ");
+            guard k > 0 else { break; }
+            r.resize(k);
+        }
     }
     if note.len == 0 && cols(l) + cols(r) + 6 > w { r.clear(); }
     let room = w - cols(r) - 2;
@@ -1999,7 +2041,8 @@ fn draw() {
         f.append(str("\x1b[2m  ↑ scrolled ", scroll, " lines · PgDn/wheel down, or End on an empty prompt, to return\x1b[0m"));
     } else if tlane::done.len > 0 {
         f.append("  ");
-        if tlane::event_ok { theme::paint(theme::DONE, f); f.append("✓ "); } else { f.append("\x1b[2m■ "); }
+        if tlane::event_ok { theme::paint(theme::DONE, f); f.append("✓ "); }
+        else if tlane::ended == tlane::FAILED { theme::paint(theme::FAILED, f); f.append("✗ "); } else { f.append("\x1b[2m■ "); }
         f.append(tlane::done); f.append(RESET);
     }
     if !empty_status { f.append("\x1b[K"); }
@@ -2189,6 +2232,27 @@ fn enter() {
     var nc: u8[>..] = []; no_color = ::env("NO_COLOR", nc) && nc.len > 0;
     if session_t0 == 0.0 { session_t0 = ::clock(); }
     active = true; full_clear = true; last_total = 0;
+    // Nothing waits for the answer: it arrives as input (see terminal_reply), and a terminal without one stays dark.
+    if !theme::chosen && !no_color && !asked_background { asked_background = true; sys::term_write("\x1b]11;?\x1b\\"); }
+}
+var asked_background: bool = false;
+
+// Reads an OSC message to its end (BEL or Esc \) and takes the background colour from it.
+fn terminal_reply() {
+    var s: u8[>..] = [];
+    loop {
+        let c = sys::read_byte(ESC_WAIT);
+        guard c >= 0 && s.len < 256 else { return; }
+        if c == 7 { break; }
+        if c == 27 { sys::read_byte(ESC_WAIT); break; }
+        s.push(c as u8);
+    }
+    let bg = theme::background(s);
+    guard bg >= 0 else { return; }
+    theme::term_light = bg == 1;
+    if theme::chosen || look::workspace == 0 || theme::light == theme::term_light { return; }
+    theme::light = theme::term_light;
+    lc_dirty = true; full_clear = true; draw();
 }
 fn leave() {
     guard active;
@@ -2217,6 +2281,7 @@ fn read_key(timeout_ms: i32) -> i32 {
         if b3 == 'H' { return KEY_HOME; } if b3 == 'F' { return KEY_END; }
         return KEY_NONE;
     }
+    if b2 == ']' { terminal_reply(); return KEY_NONE; }
     guard b2 == '[' else { return KEY_NONE; }
     var param = 0; var p0 = -1; var fin = 0;
     let b3 = sys::read_byte(30);

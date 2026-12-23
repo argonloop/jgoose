@@ -19,7 +19,7 @@ fn color_err() -> bool { return sys::isatty(2) != 0 && !no_color(); }
 fn esc(code: const u8[:]) { if color_out() { ::write_stdout(code); } }
 
 let RESET = "\x1b[0m"; let DIM = "\x1b[2m"; let RED = "\x1b[31m"; let CYAN = "\x1b[36m";
-let GREEN = "\x1b[32m"; let BOLD = "\x1b[1m"; let ITAL = "\x1b[2;3m";
+let GREEN = "\x1b[32m"; let BOLD = "\x1b[1m"; let THINK = "\x1b[3;38;5;241m";   // reasoning: italic grey, as in jcode
 
 // One line, at most n bytes, newlines shown as spaces.
 fn oneline(out: u8[>..]&, s: const u8[:], n: i64) {
@@ -131,7 +131,7 @@ fn stream_thinking(s: const u8[:]) {
     if tv::active { tlane::answering = false; tv::append(tv::K_THINK, s); tv::draw_soon(); return; }
     if headless { return; }
     if !in_thinking { in_thinking = true; esc(DIM); ::write_stdout("thinking: "); esc(RESET); }
-    esc(ITAL); ::write_stdout(s); esc(RESET); ::flush_stdout(); }
+    esc(THINK); ::write_stdout(s); esc(RESET); ::flush_stdout(); }
 
 // Paths inside the project folder shown from it: "out.txt" for "<cwd>/out.txt". Chat window only.
 fn path_char(c: u8) -> bool {
@@ -184,7 +184,8 @@ fn tool_end(name: const u8[:], output: const u8[:], is_error: bool, exit: i32 = 
         var preview: u8[>..] = []; tv::sanitize(prev, preview);
         let plus, minus = desk::delta(output);   // counted on the full output: the preview is cut
         desk::record(name, label, preview, !failed, name == "bash" && tlane::testing, plus, minus, edit_path);
-        tv::finish_tool(!failed);
+        // A shell command can print a diff too: only edits show counts.
+        if !failed && tools::is_edit(name) { tv::finish_tool(true, plus, minus); } else { tv::finish_tool(!failed); }
         tlane::tool_end(name, output, is_error, ::clock(), exit);
         if name == "todo" { tv::todo.clear(); tools::todo_lines(tv::todo); }
         if name == "subagent" && find(output, "## Subagent ") >= 0 {
@@ -214,6 +215,11 @@ fn info(s: const u8[:]) {
     if tv::active { tv::add(tv::K_INFO, s); tv::draw(); return; }
     if headless { w(s); w("\n"); return; }
     esc(CYAN); ::write_stdout(s); esc(RESET); ::write_stdout("\n"); ::flush_stdout(); }
+// A request that is tried again: in the chat window each attempt replaces the row of the one before.
+fn retry(s: const u8[:]) {
+    if tv::active { tv::retry_line(s); tv::draw(); return; }
+    info(s);
+}
 fn error(s: const u8[:]) {
     if tv::active { tv::add(tv::K_ERR, s); tv::draw(); return; }
     if color_err() { ::write_stderr(RED); }

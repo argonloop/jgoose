@@ -11,6 +11,7 @@ import src.tui_attach;
 import src.tui;
 import src.ui;
 import src.look;
+import src.theme;
 import src.tui_workspace;
 
 var fails = 0;
@@ -116,6 +117,31 @@ fn main() {
     tv::set_input("abc"); tv::cur = 1; tv::edit_key(11); check(tv::inp[..] == "a", "edit_key ctrl-k");
     tv::set_input("abc"); tv::edit_key(21); check(tv::inp.len == 0, "edit_key ctrl-u");
     check(!tv::edit_key(tv::KEY_UP), "edit_key unhandled");
+    {
+        let n0 = tv::tr.len;
+        tv::add(tv::K_USER, "hi"); let n1 = tv::tr.len;
+        tv::retry_line("⟳ Retrying in 2s · boom"); let n2 = tv::tr.len; tv::retry_line("⟳ Retrying in 4s · boom");
+        check(tv::tr.len == n2 && find(tv::tr, "in 4s") > n1 && find(tv::tr, "in 2s") < 0, "a second retry replaces the first notice");
+        tv::add(tv::K_INFO, "other"); tv::retry_line("⟳ Retrying in 8s · boom");
+        check(find(tv::tr, "in 4s") >= 0 && find(tv::tr, "other") >= 0 && find(tv::tr, "in 8s") >= 0, "a notice after other rows is a new one");
+        tv::tr.resize(n0); tv::last_kind = 0; tv::lc_dirty = true;
+    }
+    {   // Swarm: the arrows select an agent during a turn, and recall messages at an idle prompt
+        let was = look::workspace; let n = tv::panel_count;
+        look::workspace = look::SWARM; tv::panel_count = 2; tv::clear_input();
+        check(!tv::edit_key(tv::KEY_UP), "Swarm: up at an idle prompt is left to the message history");
+        tv::busy = true; check(tv::edit_key(tv::KEY_UP), "Swarm: up selects an agent during a turn"); tv::busy = false;
+        look::workspace = was; tv::panel_count = n;
+    }
+    {
+        var p: u8[>..] = []; tv::trunc_path(p, "~/dev/lab/clients/ledger", 30); check(p == "~/dev/lab/clients/ledger", "a short path stays whole");
+        p.clear(); tv::trunc_path(p, "~/dev/lab/clients/ledger", 16); check(p == "~/dev/…/ledger", str("a long path loses its middle (", p, ")"));
+        p.clear(); tv::trunc_path(p, "~/dev/lab/clients/ledger", 8); check(p == "…/ledger", str("the last folder stays (", p, ")"));
+        p.clear(); tv::trunc_path(p, "/a-very-long-folder-name", 8); check(tv::cols(p) <= 8 && find(p, "a-very") >= 0, str("one long folder is cut (", p, ")"));
+    }
+    check(theme::background("11;rgb:ffff/ffff/ffff") == 1 && theme::background("11;rgb:1e1e/1e1e/1e1e") == 0, "terminal background: light and dark");
+    check(theme::background("11;rgb:f/f/e") == 1 && theme::background("11;rgba:00/00/00/ff") == 0, "terminal background: short and rgba forms");
+    check(theme::background("11;?") == -1 && theme::background("52;c;eA==") == -1 && theme::background("11;rgb:zz/00/00") == -1 && theme::background("11;rgb:ff/ff") == -1, "terminal background: other messages are ignored");
     tv::scroll = 0; tv::edit_key(tv::KEY_PGUP); check(tv::scroll >= 1, "edit_key pgup"); tv::edit_key(tv::KEY_PGDN); check(tv::scroll == 0, "edit_key pgdn");
     tv::edit_key(tv::KEY_WHEEL_UP); check(tv::scroll == 3, "wheel up scrolls 3 lines"); tv::edit_key(tv::KEY_SHIFT_DOWN); check(tv::scroll == 2, "shift+down scrolls 1 line");
     tv::edit_key(tv::KEY_WHEEL_DOWN); check(tv::scroll == 0, "wheel down stops at the bottom");
@@ -135,10 +161,14 @@ fn main() {
     tv::vl.clear(); tv::vo.clear(); tv::vg.clear();
     tv::render_seg(tv::K_THINK, "One two three four five six seven. Eight nine ten eleven twelve thirteen. Fourteen fifteen sixteen seventeen eighteen. Nineteen twenty twenty-one twenty-two.", 30, true);
     check(tv::vo.len == tv::THINK_ROWS, "live reasoning capped to 3 rows");
+    check(find(tv::vl, "\x1b[3m\x1b[38;5;241m") >= 0 && find(tv::vl, "\x1b[2;3m") < 0, "reasoning is italic grey like jcode, not dim");
     // reasoning summaries: at most 3 sentences in the flow
     var ts: u8[>..] = [];
     tv::think_summary("One. Two! Three? Four. Five.", false, ts); check(ts == "One. Two! Three? …", str("think final: first 3 sentences (", ts, ")"));
     ts.clear(); tv::think_summary("One. Two! Three? Four. Five is stream", true, ts); check(ts == "… Three? Four. Five is stream", str("think live: latest sentences (", ts, ")"));
+    look::think_full = true;
+    ts.clear(); tv::think_summary("One. Two! Three? Four. Five.", false, ts); check(ts == "One. Two! Three? Four. Five.", str("think full: every sentence (", ts, ")"));
+    look::think_full = false;
     ts.clear(); tv::think_summary("Short. Two.", false, ts); check(ts == "Short. Two.", "think: short text unchanged");
     ts.clear(); tv::think_summary("v1.2 is out. a\n\nb. c. d.", false, ts); check(ts == "v1.2 is out. a b. …", str("think: decimals and paragraphs (", ts, ")"));
     // pastes
@@ -305,6 +335,21 @@ fn main() {
         check(ne >= 2 && desk::edits[ne - 2].label[..] == "m1.txt" && desk::edits[ne - 1].label[..] == "m2.txt", "multiedits of two files are listed by file name");
         tv::clear_transcript();
     }
+    {   // counts come from the whole output, also when the preview is cut and when a session is replayed
+        var big: u8[>..] = []; big.append("created 9 bytes to big.txt\n@@ -0,0 +1,25 @@\n"); for k in 25 { big.append("+x\n"); }
+        let was = look::workspace; tv::active = true; tv::replaying = true; tv::clear_transcript();
+        ui::tool_start("write", "{\"file_path\":\"big.txt\"}"); ui::tool_end("write", big, false);
+        ui::tool_start("bash", "{\"command\":\"git diff\"}"); ui::tool_end("bash", big, false);
+        tv::replaying = false; tv::active = false;
+        print("");   // as above: the calls drew the window
+        check(find(tv::tr, "write\x1fbig.txt\x1f\x1f25 0") >= 0 && find(tv::tr, "git diff\x1f") < 0, "edit rows carry the counts of the whole diff, other tools none");
+        for v in 1..3 {   // Focus and Minimal
+            look::workspace = v; tv::lc_dirty = true; tv::layout(100);
+            check(find(tv::vl, "+25") >= 0 && find(tv::vl, " −0") >= 0, str("a long edit shows its line counts in ", look::VIEWS[v]));
+            if v == look::QUIET { check(find(tv::vl, "Write  ") >= 0, "a Focus edit row names the tool"); }
+        }
+        look::workspace = was; tv::clear_transcript();
+    }
     {   // a long language name above plain code stays inside the width
         md::code_mode = 2;
         var src: u8[>..] = []; src.append("```"); for k in 40 { src.push('a'); } src.append("\nx\n```");
@@ -353,7 +398,15 @@ fn main() {
               "changed files with the same name show their parent folder");
         check(find(panel, "❯ ") >= 0, "the selected file has a marker");
         check(!tv::edits_empty(), "the Minimal panel has something to show");
+        check(find(panel, "CHANGES 32") >= 0 && find(panel, "WORKSPACE") < 0 && tv::panel_first == 2, "the sidebar starts with the changed files");
         look::workspace = look::SWARM;
+        tv::todo.append("[x] one\n[ ] two\n");
+        for rows in [12, 25] {
+            panel.clear(); tv::swarm_panel(panel, 100, rows);
+            check(find(panel, "AGENTS") < 0 && find(panel, "1 / 2") >= 0 && find(panel, "CHECKLIST") >= 0 && (count(panel) { c => c == '\n' }) <= rows, str("tasks without agents: steps and checklist, no empty table, ", rows, " rows"));
+        }
+        check(find(panel, "━") >= 0 && find(panel, "╌") >= 0, "the steps bar shows done and open steps with different shapes");
+        tv::todo.clear();
         desk::publish("run\tfirst\t0\t0\nwait\tsecond\t0\t0\n"); tv::edit_key(14);
         desk::publish("ok\tfirst\t2\t0.01\nrun\tsecond\t1\t0\n"); desk::publish("");
         panel.clear(); tv::swarm_panel(panel, 40, 25);
@@ -365,14 +418,24 @@ fn main() {
         check(find(panel, "Read") >= 0 && find(panel, "a.txt") >= 0 && find(panel, "Bash") >= 0 && find(panel, "23:08:12") >= 0,
               "Swarm lists the selected agent's tool calls");
         var many: u8[>..] = [];
-        for i in 12 { many.append(str(if i == 8 { "err" } else if i < 5 { "run" } else { "wait" }, "\tagent\t3\t0\t2\t23:08:11 read a.txt\n")); }
+        for i in 12 { many.append(str(if i == 8 { "err" } else if i == 5 { "ok" } else if i < 5 { "run" } else { "wait" }, "\tagent\t3\t0\t2\t23:08:11 read a.txt\n")); }
         desk::publish(many);
         panel.clear(); tv::swarm_panel(panel, 76, 11);   // what an 80x24 window leaves for the board
-        check(find(panel, "1-5 of 12") >= 0 && find(panel, " 05  ") >= 0 && find(panel, " 06  ") < 0, "a small board gives its spare rows to the agents");
+        check(find(panel, "1-7 of 12") >= 0 && find(panel, " 07  ") >= 0 && find(panel, " 08  ") < 0, "a small board gives its spare rows to the agents");
+        check(find(panel, "Steps") < 0 && find(panel, "State") < 0 && tv::panel_first == 3, "and drops the steps and the column titles for them");
+        check(find(panel, "AGENTS · 5 running · 1 done · ") >= 0 && find(panel, " · 5 queued · 1-7 of 12") >= 0, "the heading counts every state, then the visible range");
         check(find(panel, "1 failed (09)") >= 0, "a failed agent outside the visible rows is named");
         check(find(panel, "└ 01  ") >= 0 && find(panel, "Read") >= 0 && find(panel, "a.txt") >= 0, "a small board shows the selected agent's latest call");
         let small_rows = count(panel) { c => c == '\n' };
         check(small_rows <= 11, str("a small board fits its rows: ", small_rows));
+        tv::todo.append("[x] one\n[ ] two\n"); panel.clear(); tv::swarm_panel(panel, 76, 11); tv::todo.clear();
+        check(find(panel, "1 / 2") >= 0 && find(panel, "1-7 of 12") >= 0, "a small board keeps the checklist count");
+        var over = 0;
+        for rows in 6..41 { for width in [36, 76, 100] {
+            panel.clear(); tv::swarm_panel(panel, width, rows);
+            if (count(panel) { c => c == '\n' }) > rows { over++; }
+        } }
+        check(over == 0, str("12 agents fit a board of any size: ", over, " do not"));
         panel.clear(); tv::swarm_panel(panel, 100, 40);
         check(find(panel, " 12  ") >= 0 && find(panel, " of 12") < 0 && find(panel, "AGENT 01 · ACTIVITY") >= 0, "a tall board shows all agents and the activity box");
         let tall_rows = count(panel) { c => c == '\n' };
@@ -411,7 +474,10 @@ fn main() {
         theme::light = true;
         var lf: u8[>..] = []; tv::on_surface(frame, lf);
         theme::light = false;
-        var df:  u8[>..] = []; tv::on_surface(frame, df);
+        var df: u8[>..] = []; tv::on_surface(frame, df);
+        var dm: u8[>..] = []; tv::on_surface("\x1b[2ma\x1b[22mb\x1b[0;2mc\x1b[0md \x1b[1me\x1b[22mf", dm);
+        check(find(dm, "\x1b[2m") < 0 && find(dm, ";2m") < 0 && find(dm, "\x1b[38;5;247ma\x1b[22m\x1b[38;5;252mb") >= 0 && find(dm, "\x1b[38;5;247mc") >= 0 && find(dm, "e\x1b[22mf") >= 0,
+              "dim text takes the secondary colour and ends in the normal one");
         var inp: u8[>..] = []; theme::token(theme::INPUT, inp, true); inp.append("y");
         var di:  u8[>..] = []; tv::on_surface(inp, di);
         theme::truecolor = true;
@@ -419,9 +485,9 @@ fn main() {
         theme::truecolor = was; look::workspace = 0;
         check(starts_with(lf, "\x1b[48;5;231m\x1b[38;5;235m") && find(lf, "\x1b[38;5;90mfn\x1b[39;23m\x1b[38;5;235m") >= 0, "light frame: background, text and keyword");
         check(find(lf, "\x1b[48;5;255mx\x1b[0m\x1b[48;5;231m") >= 0 && find(lf, "\x1b[38;5;124mbad") >= 0, "light frame: code background, reset and error");
-        check(starts_with(df, "\x1b[48;5;234m\x1b[38;5;252m") && find(df, "\x1b[38;5;176mfn") >= 0 && find(df, "\x1b[48;5;235mx") >= 0 && find(df, "\x1b[38;5;210mbad") >= 0,
+        check(starts_with(df, "\x1b[49m\x1b[38;5;252m") && find(df, "\x1b[38;5;176mfn") >= 0 && find(df, "\x1b[48;5;235mx") >= 0 && find(df, "\x1b[38;5;210mbad") >= 0,
               "dark frame: markdown colours stay, raw red becomes the error colour");
-        check(find(di, "\x1b[48;5;235my") >= 0, "dark frame, 256 colours: the composer keeps its own background");
+        check(find(di, "\x1b[49my") >= 0 && find(df, "\x1b[48;5;234m") < 0, "dark frame: window and composer use the terminal background");
         check(find(dt, "\x1b[48;2;43;40;36mx") >= 0, "dark frame, 24-bit: code background follows the theme");
     }
     var o9: u8[>..] = []; sys::run(str("rm -rf ", T), "/tmp", 10000, o9);

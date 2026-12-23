@@ -137,14 +137,14 @@ jgoose ssh --forward-keys devbox                    # also sends your API key en
 | Shortcut | Workspace | Best for |
 |---|---|---|
 | `1` · `/ui focus` | Focus · mint | Quiet reading, a bounded text column, clickable tool previews and a context meter. Default for new users. |
-| `2` · `/ui minimal` | Minimal · mist | Compact chat and one-line tool calls. `Ctrl+B` opens recent edits, diffs and tests. |
+| `2` · `/ui minimal` | Minimal · mist | Compact chat and one-line tool calls. Recent edits, diffs and tests open beside it, `Ctrl+B` hides them. |
 | `3` · `/ui swarm` | Swarm · lavender | Parallel agents, progress, costs and a checklist alongside chat. |
 
 `Ctrl+O` toggles successful tool previews; failures stay visible. In Minimal and Swarm, click a row or press `Ctrl+N` / `Ctrl+P` to select an edit or agent. `Ctrl+B` toggles the panel. Below 96 columns the panel stacks above chat; below 18 rows it hides. Edits show the last 32 successful writes and edits, not a Git working tree diff. In Minimal the panel appears once there is an edit or a test run to show. The selection is saved as `tui` in `config.json`. Older chat layouts still load until you choose a preset.
 
-`/ui light` and `/ui dark` switch the colors of the three workspaces. Dark is the default, and light is saved as `"appearance": "light"` in `config.json`. The older layouts are always dark.
+`/ui light` and `/ui dark` switch the colors of the three workspaces. Until you choose, jgoose asks the terminal for its background and uses the matching colors, or dark when the terminal does not answer. Your choice is saved as `appearance` in `config.json`. The older layouts are always dark.
 
-**Tools.** `bash`, `read`, `write`, `edit`, `multiedit`, `grep`, `glob`, `ls`, `todo`, `webfetch`, `websearch`, `subagent` (up to 6 parallel child agents) and any tools from your MCP servers.
+**Tools.** `bash`, `read`, `write`, `edit`, `multiedit`, `grep`, `glob`, `ls`, `todo`, `webfetch`, `websearch`, `subagent` (up to 64 child agents per call, 12 at once by default) and any tools from your MCP servers.
 
 **Input.** `@file` attaches files and images, Ctrl+V pastes a clipboard image, `!cmd` runs a shell command and keeps its output as context, `#note` saves a memory to `JGOOSE.md`. Large pastes collapse to a single tag. Enter during a turn queues the message and sends it when the turn completes; after a cancel, an error or a denied tool call it goes back into the composer. Slash commands can't be queued. Ctrl+R searches prompt history. The transcript scrolls with the mouse wheel, PgUp/PgDn and Shift+↑↓. Home and End on an empty prompt jump to the top and bottom, and a scrolled view stays put while new output streams in. Drag over any text with the mouse to copy it (it goes to the clipboard when you let go), or use `/copy` for the last answer. Shift+drag (Option+drag in iTerm2) still uses the terminal's own selection, and `JGOOSE_MOUSE=0` turns mouse capture off. Messages, reasoning, tool calls, notes and errors sit on their own pastel backgrounds, and model reasoning is shown as a fixed-height 3-sentence summary so the text above it stays still.
 
@@ -157,10 +157,11 @@ jgoose ssh --forward-keys devbox                    # also sends your API key en
 - Subagents inherit your permission mode and never get more rights than you gave.
 - Project hooks from a cloned repo don't run until you approve them with `/hooks trust`.
 
-**Long sessions.** Sessions are saved automatically, with `/resume`, `/rewind`, `/export` to markdown, and `/cost`. The conversation is compacted automatically at 80% of the context window.
+**Long sessions.** Sessions are saved automatically, with `/resume`, `/rewind`, `/export` to markdown, and `/cost`. The conversation is compacted automatically at 80% of the context window. Requests to Claude models use prompt caching, so the unchanged start of a conversation is billed at the lower cache price; `/cost` counts it that way. `JGOOSE_PROMPT_CACHE=0` turns it off.
 
 **Extending it.**
 - MCP servers over stdio or HTTP: `.mcp.json` or `.jgoose/mcp.json` in the project, or `~/.jgoose/mcp.json`. Project files start only after you review them and run `/mcp trust` (again after any change).
+  When their descriptions are large (over about 6 KB), they are not sent with every request: the model sees a list of the servers and loads one with `load_tools` when it needs it. `JGOOSE_TOOLS=all` sends everything, `JGOOSE_TOOLS=lazy` always loads on demand.
 - Custom slash commands: `.jgoose/commands/<name>.md`, using `$ARGUMENTS`, `$1`, `$2`, ...
 - Hooks in Claude Code format: `.jgoose/hooks.json` or `~/.jgoose/hooks.json`, with `PreToolUse` and `PostToolUse` events.
 - Project instructions from `AGENTS.md`, `CLAUDE.md` and `JGOOSE.md`. `/init` writes one for you.
@@ -180,12 +181,14 @@ Type `/help` for the full list, or `/help <command>` for details.
 | Session | `/clear` `/resume` `/sessions` `/rewind` `/save` `/rename` `/export` `/copy` `/compact` `/info` `/cost` `/usage` |
 | Model | `/model` `/effort` `/fallback` `/auth` `/login` `/logout` `/config` |
 | Workspace | `/ui` |
-| Work | `/plan` `/plan-mode` `/review` `/commit` `/commit-push` `/fix` `/improve` `/refactor` `/orchestrate` `/btw` `/todos` `/git` |
+| Work | `/plan` `/plan-mode` `/review` `/commit` `/commit-push` `/fix` `/improve` `/refactor` `/shed` `/orchestrate` `/btw` `/todos` `/git` |
 | Safety | `/undo` `/permissions` `/guard` `/rules` `/hooks` `/hooks trust` |
 | Unattended | `/until` `/receipt` `/jobs` |
 | Project | `/init` `/memory` `/mcp` `/mcp trust` `/context` |
 
-`/orchestrate <task>` makes the agent a coordinator: it splits the task into independent parts with disjoint files, runs them in parallel subagents (up to 6 at once), then checks every report and verifies the combined result with your builds and tests.
+`/orchestrate <task>` makes the agent a coordinator: it splits the task into independent parts with disjoint files, runs them in parallel subagents (up to 64 tasks, 12 at once by default), then checks every report and verifies the combined result with your builds and tests.
+
+`/shed <dependency>` drops a library you use only a little of: the agent pins the behavior of the functions in use with tests, writes small replacements, removes the library and runs your tests again. It needs a clean git worktree and passing tests, stops when you use more than a few functions, and commits nothing. Cryptography, TLS, keys and sign-in libraries are refused. The replacement is yours to maintain.
 
 ### Branching and trying approaches
 
@@ -229,6 +232,22 @@ jgoose fleet --hosts a,b --split 4 -p "port the module"           # or let jgoos
 - **Fleet** brings every result back as a local branch, `jgoose-fleet/<run>/<n>`. Nothing is merged for you. `--forward-keys` sends your API keys to the hosts over ssh.
 - **`/try --check "npm test" a | b`** runs the check on every approach and suggests the cheapest one that passes. `/compare keep best` merges it.
 
+### Compiled sessions
+
+A session that worked can become a job of fixed steps, so doing it again asks the model only where text has to be understood.
+
+```sh
+jgoose compile 20261223-101010-ab12                # writes the job and proves it on the session's own inputs
+jgoose compile run idea-page url=https://... title="A talk"
+jgoose compile list                                # also: show, approve, remove
+```
+
+- A job has four kinds of steps. `fetch` downloads through jgoose's own connection, `run` is a shell command in the strict sandbox (no network, no API keys), `ask` is one model request without tools, and `write` fills a template.
+- It is kept only if it makes the session's files again from the session's inputs: byte for byte without `ask` steps, otherwise the same file names, a similar size and the same kinds of HTML elements. Compiling costs up to three model requests plus the `ask` steps of each try (`--budget`, default $1).
+- Files reach your project only after every step and the job's check passed. When something fails, for example because a page changed its format, nothing is written and the agent does the work from the session's prompts. `--no-fallback` stops instead. The agent run costs what a normal session costs.
+- A job from a session that read untrusted content (any web page) runs only after you read it and ran `jgoose compile approve`. A job edited by hand needs approval again.
+- A URL can hold only your inputs, never something a step found out, and downloads that need another program (such as yt-dlp) cannot be a step. Such sessions do not compile.
+
 ### Benchmarks and self-improvement
 
 ```sh
@@ -237,6 +256,8 @@ jgoose bench compare before.jsonl after.jsonl      # better, worse, same or uncl
 jgoose bench collect                               # failed sessions you could turn into tasks
 jgoose bench collect --make <session> my-task      # writes ~/.jgoose/bench/tasks/my-task; you write its check
 jgoose improve --budget 5                          # asks jgoose for one change to its own source, keeps it only if better
+jgoose tune --budget 3                             # other prompt wordings for this project, kept only if better
+jgoose tune --list                                 # the past tasks it would measure on; runs no model
 ```
 
 - A **task** is a folder with `prompt.txt`, `check.sh` (exit 0 means done) and `repo/`, the starting files. Each run copies `repo/` into a fresh temporary folder, runs jgoose there with `--yes` in the sandbox, then runs `check.sh` from the task folder, so the agent cannot change the check.
@@ -244,6 +265,7 @@ jgoose improve --budget 5                          # asks jgoose for one change 
 - What nobody observed is never scored. A repeat the budget skipped, a check that was not run, a task only one of the two files has and a run that left no result (so no cost) are unknown. A verdict has to hold whichever way they went, otherwise it is **unclear**. `compare` gives no verdict (exit 1) when a file holds no run at all.
 - A check runs what the model wrote. After a run that may have read untrusted content (see [injection guard](#injection-guard)), it runs only where the [sandbox](#sandbox) keeps it off the network and away from other programs. Elsewhere the check is not run and the run is reported as not judged. What a run reports (its cost, whether it read untrusted content) is kept in the jgoose home, where the run cannot write. A run that leaves no result counts its whole share of `--budget`. A run ends when bench does, so no agent goes on spending after Ctrl+C or after bench is killed. After a plain `kill` or a closed terminal, a command an agent had already started still runs to its own end. A killed bench cannot remove its folders, so the next bench in that home does.
 - `bench/tasks` holds five small starter tasks. Tasks made from your own sessions go to `~/.jgoose/bench/tasks`, outside the repository, because they contain your code.
+- **tune** measures on this project's past sessions that ended with an `--until` check, or on `--tasks DIR`, and needs at least four. Every second task is held back: the model that writes the wordings never sees it. A wording is kept only when `bench compare` calls it better and it is not worse on the held-back tasks. It is stored in `~/.jgoose/tuned`, never in the repository. `jgoose tune show` prints it, `jgoose tune off` removes it, and `JGOOSE_TUNED=off` ignores it for one run. With few tasks the result can still fit only those tasks.
 - **improve** works in two worktrees of the current commit. It refuses a change that touches `tests/`, `bench/` or `.github/`, and keeps a better change as a local branch `improve/<id>`. Nothing is pushed or merged. 20% of `--budget` goes to the change, 40% to each bench. The change is built and run outside the sandbox, so one proposed by a session that read untrusted content is dropped before it is built.
 
 ## Sandbox

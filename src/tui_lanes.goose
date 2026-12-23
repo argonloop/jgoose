@@ -192,12 +192,16 @@ fn tool_end(name: const u8[:], output: const u8[:], is_error: bool, now: f64, ex
 }
 
 fn turn_start() { set_step("", ""); event_t = -100.0; done.clear(); }
-fn turn_end(secs: i64, stopped: bool) {
+// How a turn ended.
+let DONE: i64 = 0; let STOPPED: i64 = 1; let DENIED: i64 = 2; let FAILED: i64 = 3;
+var ended: i64 = 0;
+fn turn_end(secs: i64, how: i64) {
+    ended = how; event_ok = how == DONE;
     done.clear();
-    done.append(if stopped { "Stopped after " } else { "Done in " });
+    if how == DENIED { done.append("Denied"); return; }   // the user just answered: the time says nothing
+    done.append(if how == STOPPED { "Stopped after " } else if how == FAILED { "Failed after " } else { "Done in " });
     if secs >= 60 { done.append(str(secs / 60, "m ")); }
     done.append(str(secs % 60, "s"));
-    event_ok = !stopped;
 }
 fn has_event(now: f64) -> bool { return now - event_t < EVENT_S; }
 

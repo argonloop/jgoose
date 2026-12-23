@@ -65,11 +65,25 @@ fn family_window(cfg: const jc::Config&) -> i64 {
     return win;
 }
 
-// USD for the given token counts with cfg.model's prices (0.0 if unknown).
-fn cost(cfg: const jc::Config&, input_tokens: i64, output_tokens: i64) -> f64 {
+// What Anthropic charges for reading cached prompt tokens, as a share of the prompt price. Writing them costs 1.25x (5 minutes).
+let CACHE_WRITE: f64 = 1.25;
+fn cache_read_rate(cfg: const jc::Config&) -> f64 {
+    var id: u8[>..] = []; openrouter_id(cfg, id);
+    for v in ["fable-5.1", "fable-5.2", "mythos-5.1", "mythos-5.2"] { if ends_with(id, v) { return 0.025; } }
+    for v in ["opus-5.5", "opus-5.6", "sonnet-5.5", "sonnet-5.6"] { if ends_with(id, v) { return 0.05; } }
+    return 0.1;
+}
+
+// USD for the given token counts with cfg.model's prices (0.0 if unknown). input_tokens counts the whole prompt;
+// cache_read and cache_write are the parts of it that Anthropic read from or wrote to its prompt cache.
+fn cost(cfg: const jc::Config&, input_tokens: i64, output_tokens: i64, cache_read: i64 = 0, cache_write: i64 = 0) -> f64 {
     if config::provider_label(cfg) == "local" { return 0.0; }   // local models are free
     let i = lookup(cfg);
-    return i.prompt * input_tokens + i.completion * output_tokens;
+    let plain = input_tokens - cache_read - cache_write;
+    var sum = i.prompt * plain + i.completion * output_tokens;
+    if cache_read > 0 { sum += i.prompt * cache_read_rate(cfg) * cache_read; }
+    if cache_write > 0 { sum += i.prompt * CACHE_WRITE * cache_write; }
+    return sum;
 }
 
 // OpenRouter id for cfg.model: as-is on OpenRouter, "openai/<id>" for direct OpenAI,

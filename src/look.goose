@@ -10,7 +10,8 @@ let COMPACT: i64 = 2;
 let CARDS:   i64 = 3;
 let FOCUS:   i64 = 4;
 
-var cur: i64 = 0;
+var cur:        i64  = 0;
+var think_full: bool = false;   // /thinking full: the whole reasoning in the flow, not a 3-sentence summary
 
 fn index(name: const u8[:]) -> i64 { for i in 0..NAMES.len { if NAMES[i] == name { return i; } } return -1; }
 
@@ -28,6 +29,7 @@ fn view_index(word: const u8[:]) -> i64 {
 }
 fn apply(view: i64) {
     workspace = view;
+    if !theme::chosen { theme::light = view != 0 && theme::term_light; }
     cur = if view == MINIMAL { COMPACT } else { AIRY };
     theme::color = theme::index_color(if view == QUIET { "mint" } else if view == MINIMAL { "mist" } else { "lavender" });
     theme::shape = theme::index_shape(if view == QUIET { "arc" } else if view == MINIMAL { "breathing" } else { "ring" });

@@ -16,7 +16,7 @@ struct Lane { state: u8[..4], events: u8[..160] }
 var logs: Lane[>..];
 var batch = false;
 var expanded = false;
-var show_edits = false;
+var show_edits = true;    // drawn only once there is something to show, see tv::edits_empty
 var show_agents = true;
 fn panel_visible() -> bool { return if look::workspace == look::MINIMAL { show_edits } else { show_agents }; }
 fn set_panel(on: bool) { if look::workspace == look::MINIMAL { show_edits = on; } else { show_agents = on; } }
@@ -33,12 +33,6 @@ fn delta(text: const u8[:]) -> i64, i64 {
         else if hunk && starts_with(it, "+") { plus++; }
         else if hunk && starts_with(it, "-") { minus++; }
     };
-    return plus, minus;
-}
-// Added and removed lines over all changed files.
-fn totals() -> i64, i64 {
-    var plus: i64 = 0; var minus: i64 = 0;
-    for i in 0..edits.len { plus += edits[i].plus; minus += edits[i].minus; }
     return plus, minus;
 }
 

@@ -15,6 +15,7 @@ import src.undo;
 import src.hooks;
 import src.audit;
 import src.mcp;
+import src.mcp_load;
 import src.agent_compact;
 import src.subagent;
 import src.session;
@@ -22,16 +23,24 @@ import src.inj;
 import src.rules;
 import src.proof;
 import src.meta;
+import src.tuned;
 
 // Tools allowed for the rest of the session ("Yes, and don't ask again"), one name per line.
 var allowed: u8[>..] = [];
 // Output of '!cmd' lines, added to the next user message as context.
 var pending_note: u8[>..] = [];
 
-fn system_prompt(cfg: const jc::Config&, out: u8[>..]&) {
+// The part that is the same for every project and model.
+fn base_prompt(out: u8[>..]&) {
     out.append("You are jgoose, a helpful, proactive, persistent coding agent running in a terminal. ");
     out.append("Use the tools to inspect and change files and run commands. Be concise.");
     out.append(" For work with 3 or more steps, first record the steps with the todo tool, then set each one to in_progress when you start it and to completed when it is done.");
+}
+
+fn system_prompt(cfg: const jc::Config&, out: u8[>..]&) {
+    base_prompt(out);
+    tuned::load(cfg);
+    if tuned::system.len > 0 { out.append(str("\n\n# For this project\n", tuned::system)); }
     out.append(str("\n\nYou are running as model `", cfg.model, "` via ", config::provider_label(cfg), ". "));
     out.append("If asked which model you are, answer with exactly this model id; do not guess a different version from memory.");
     amem::env_info(cfg, out);
@@ -98,7 +107,9 @@ fn gate(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>
     if tv::active && name == "bash" {
         var folder: u8[>..] = []; tv::sanitize(tv::bn_cwd, folder);
         title.append("Run this command");
-        if folder.len > 0 { title.append(" in "); for ch in folder { if ch >= 32 { title.push(ch); } } }
+        var clean: u8[>..] = []; for ch in folder { if ch >= 32 { clean.push(ch); } }
+        // The box shows w - 8 columns of its title: a long path loses its middle, never the folder itself.
+        if clean.len > 0 { title.append(" in "); tv::trunc_path(title, clean, max(sys::term_size() % 65536 - 8 - 21, 12)); }
         title.push('?');
     } else { title.append(str("Allow ", name, "?")); }
     let c = ui::choose(title, opts, body);
@@ -233,6 +244,7 @@ var admitted = false;   // the last call got past the gate and its hooks, so it 
 // tools::exec behind the permission gate. denied is set when the user said no (the turn should end).
 fn exec_tool(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>..]&, denied: bool&) -> bool {
     admitted = false;
+    if mcp::owns(name) && mcpload::must_load(name, out) { return false; }   // before the gate: there is nothing to approve yet
     let g = gate(cfg, name, input, out);
     if g == GATE_DENY { denied = true; return false; }
     if g == GATE_REFUSE { return false; }
@@ -304,7 +316,9 @@ fn preprocess(cfg: const jc::Config&, line: const u8[:], out_prompt: u8[>..]&) -
 
 let STEP_LIMIT: i64 = 100;
 // Runs model turns until the assistant stops calling tools. Returns false on provider error.
+var turn_denied: bool = false;   // the last turn ended because the user said no to a tool call
 fn run_turn(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) -> bool {
+    turn_denied = false;
     var label: u8[>..] = [];
     var li = 0;
     for m in history { li++; guard li == history.len && m.role == jc::USER; for b in m.blocks { if b.kind == jc::TEXT && label.len == 0 { label.append(b.text); } } }
@@ -325,6 +339,7 @@ let REMINDER = "\n\n[jgoose] No task list yet. If more than 2 steps are left, re
 fn steps_loop(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, label: const u8[:]) -> bool {
     flush_note(history);
     var system: u8[>..] = []; system_prompt(cfg, system);
+    mcpload::sync(history); mcpload::changed = false;
     var schema: u8[>..] = []; tools::schema_json(schema);
     var steps = 0;
     var limit = STEP_LIMIT;
@@ -342,6 +357,7 @@ fn steps_loop(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&,
         maybe_compact(cfg, history, usage);
         if compact_stopped { ui::error("cancelled"); return false; }
         if cfg.headless { session::save(cfg, history); meta::update(cfg, usage.cost_usd); }   // an unattended run can continue after a crash
+        if mcpload::changed { mcpload::changed = false; schema.clear(); tools::schema_json(schema); }
         var err: u8[>..] = [];
         guard provider::complete(cfg, system, schema, history, usage, err) else { ui::error(err); return false; }
         var results: jc::Block[>..] = [];
@@ -401,6 +417,6 @@ fn steps_loop(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&,
         }
         history.push(jc::Msg { role: jc::USER, blocks: copy(results) });
         if cancelled { ui::error("cancelled"); return false; }   // Esc/Ctrl+C stops the whole turn
-        if denied { ui::info("denied; tell jgoose what to do differently"); return true; }
+        if denied { turn_denied = true; ui::info("denied; tell jgoose what to do differently"); return true; }
     }
 }

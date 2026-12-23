@@ -161,7 +161,7 @@ fn turn(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, msg: const 
     usage = tv::live;
     tv::busy = false;
     refresh_location(cfg);
-    tlane::turn_end((::clock() - tv::turn_t0) as i64, !finished);
+    tlane::turn_end((::clock() - tv::turn_t0) as i64, if tv::turn_failed { tlane::FAILED } else if !finished { tlane::STOPPED } else if agent::turn_denied { tlane::DENIED } else { tlane::DONE });
     tv::lc_dirty = true;   // segments rendered as "live" (streaming reasoning) get their final form
     cfg.mode = tv::mode;   // Shift+Tab pressed during the turn
     // Queued messages were written for a turn that completes. After a cancel, an error or a denied tool call (the
@@ -190,13 +190,15 @@ fn send(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, text: const
     turn(cfg, history, usage, msg, true);
 }
 
-// /model with no argument: searchable picker over every model (all of OpenRouter + direct APIs).
+// /model with no argument: searchable picker, direct models (Claude account, local, Anthropic, OpenAI) first, then OpenRouter.
 fn model_picker(cfg: jc::Config&) {
     ui::info("loading model catalog…"); tv::draw();
     var items: u8[>..] = [];
     guard commands::model_items(cfg, items) else { ui::error("could not fetch the model catalog; use /model <id>"); return; }
     let n = count(items) { c => c == '\n' };
-    let r = tv::pick(str("Select a model (", n, " available, current ", cfg.model, ") · type to search"), items, '\n', true, false);
+    var direct = 0;
+    each_split(items, '\n') { if it.len > 0 && find(it, "@openrouter\t") < 0 { direct++; } };
+    let r = tv::pick(str("Select a model (", direct, " direct first, then ", n - direct, " OpenRouter; current ", cfg.model, ") · type to search"), items, '\n', true, false);
     guard r >= 0;
     var spec: u8[>..] = [];
     var i = 0;
@@ -208,13 +210,13 @@ fn model_picker(cfg: jc::Config&) {
 // Preview a complete workspace, including its palette and activity indicator.
 fn ui_picker(cfg: jc::Config&) {
     let old = look::workspace; let layout = look::cur;
-    let color = theme::color; let shape = theme::shape;
+    let color = theme::color; let shape = theme::shape; let light = theme::light;
     var rows: u8[>..] = []; look::rows(rows);
     tv::pk_preview = true;
     let n = tv::pick("Workspace", rows, '\n', false, true);
     tv::pk_preview = false;
     if n < 0 {
-        look::workspace = old; look::cur = layout; theme::color = color; theme::shape = shape;
+        look::workspace = old; look::cur = layout; theme::color = color; theme::shape = shape; theme::light = light;
     } else { look::apply(n + 1); commands::save_theme(cfg); }
     tv::draw();
 }
@@ -305,7 +307,7 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
         if k == tv::KEY_UP || k == tv::KEY_DOWN {
             let dir = if k == tv::KEY_DOWN { 1 } else { -1 };
             if has_pop { tv::pop_sel += dir; continue; }
-            if tv::edit_key(k) { continue; }   // Swarm: selects an agent while the prompt is empty
+            if tv::edit_key(k) { continue; }   // Swarm: selects an agent during a turn
             if tv::multiline() && hist_idx < 0 { if tv::move_vert(dir) { continue; } }
             hist_nav(dir);
             continue;
@@ -326,11 +328,14 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
             tv::clear_input(); tv::scroll = 0;
             var text: u8[>..] = []; tv::expand_pastes(shown, text);
             let tc = trim(text);
-            if tc != "/ui" && !starts_with(tc, "/ui ") { tv::add(tv::K_USER, shown); }   // /ui leaves no row in the chat
+            let th, trest, _ts = split_once(tc, ' ');
+            let tcmd = if th.len > 0 && th[0] == '/' { commands::alias_of(th[1..th.len]) } else { "" };
+            let bare = trim(trest).len == 0;
+            if tcmd != "ui" { tv::add(tv::K_USER, shown); }   // /ui leaves no row in the chat
             if text[0] == '/' {
                 if tc == "/resume" { resume_picker(cfg, history); continue; }
-                if tc == "/ui" { ui_picker(cfg); continue; }
-                if tc == "/model" { model_picker(cfg); update_status(cfg, history, usage); continue; }
+                if tcmd == "ui" && bare { ui_picker(cfg); continue; }
+                if tcmd == "model" && bare { model_picker(cfg); update_status(cfg, history, usage); continue; }
                 var p: u8[>..] = [];
                 tv::draw();
                 let before = tv::last_total;

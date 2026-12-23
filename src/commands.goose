@@ -14,6 +14,7 @@ import src.session;
 import src.tools;
 import src.provider;
 import src.commands_prompts;
+import src.shed;
 import src.agent;
 import src.agent_memory;
 import src.commands_custom;
@@ -50,10 +51,10 @@ var rewound_at: i64 = 0;
 let NAMES = ["help", "model", "resume", "clear", "compact", "undo", "cost", "ui",
              "info", "context", "usage", "config", "auth", "login", "logout",
              "cls", "rewind", "sessions", "save", "unsave", "rename", "todos", "git",
-             "commit", "commit-push", "merge", "plan", "improve", "refactor", "orchestrate", "review", "fix", "triage", "btw",
+             "commit", "commit-push", "merge", "plan", "improve", "refactor", "shed", "orchestrate", "review", "fix", "triage", "btw",
              "init", "memory", "permissions", "plan-mode",
              "export", "copy", "fallback", "mcp", "hooks",
-             "sandbox", "audit", "keys", "budget", "router", "effort", "local", "branch", "try", "compare",
+             "sandbox", "audit", "keys", "budget", "router", "effort", "thinking", "local", "branch", "try", "compare",
              "until", "guard", "rules", "receipt", "jobs", "version", "id", "quit", "exit"];
 let SHORT = ["Show commands, or /help <command>", "Pick a model (picker), or /model <id>[@provider]", "List or resume sessions (/resume <id>)",
              "Clear conversation and start a fresh session", "Summarize history to free context",
@@ -64,9 +65,9 @@ let SHORT = ["Show commands, or /help <command>", "Pick a model (picker), or /mo
              "Show API key and OAuth status", "Sign in (/login claude|azure|oauth)", "Sign out (/logout [provider])", "Clear the rendered view only",
              "Rewind conversation (/rewind N, /rewind undo)", "List saved sessions",
              "Bookmark this session (/save [label])", "Remove this session's bookmark", "Name this session (/rename <name>)",
-             "Show the todo list", "Show git status", "Make logical commits", "Commit then push", "Merge branch into main/master",
+             "Show the todo list", "Show git status", "Make logical commits (/commit [note])", "Commit then push (/commit-push [note])", "Merge branch into main/master",
              "Draft a plan without implementing (/plan [goal])", "Autonomous improvement loop (/improve [focus])",
-             "Refactor loop (/refactor [focus])", "Split a task across parallel subagents (/orchestrate <task>)", "Review current changes", "Recover when the model cannot continue",
+             "Refactor loop (/refactor [focus])", "Replace a small dependency with own code (/shed <dependency>)", "Split a task across parallel subagents (/orchestrate <task>)", "Review current changes (/review [focus])", "Recover when the model cannot continue (/fix [note])",
              "Triage GitHub issues (/triage [focus])", "Ask a side question (/btw <question>)",
              "Analyse the repo and write JGOOSE.md",
              "Show loaded instruction files (AGENTS.md, CLAUDE.md, JGOOSE.md)", "Show permission mode and session allow-list",
@@ -76,7 +77,7 @@ let SHORT = ["Show commands, or /help <command>", "Pick a model (picker), or /mo
              "Show MCP servers and tools", "Show configured tool hooks",
              "Sandbox for tools (/sandbox on|off|status)", "Tamper-evident activity log (/audit verify)", "Post-quantum keys (/keys init|show)",
              "Session spending cap (/budget <usd>|off)", "Pick cheap or strong model per turn (/router on|off)",
-             "How hard the model thinks (/effort low|medium|high|off)", "Use a local model (/local [model])",
+             "How hard the model thinks (/effort low|medium|high|off)", "How much reasoning to show (/thinking short|full)", "Use a local model (/local [model])",
              "Branch the session at a message (/branch [N])", "Try two approaches in parallel worktrees (/try a | b)", "Compare /try results",
              "A turn is done only when this command passes (/until <command>|off)", "Injection guard (/guard on|off|trust)",
              "Commands always allowed in this project (/rules remove <n>)", "Receipts of checked work (/receipt verify <file>)",
@@ -96,6 +97,13 @@ let MODELS_OPENAI = ["gpt-5.5", "gpt-5.4", "gpt-5.4-mini"];
 let MODELS_OPENROUTER = ["anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5", "openai/gpt-6.3-astra",
                          "x-ai/grok-4.7", "z-ai/glm-5.4", "moonshotai/kimi-k3.1-pro"];
 
+// The command an alias stands for (names without the slash). Any other name comes back unchanged.
+fn alias_of(name: const u8[:]) -> const u8[:] {
+    if name == "tui" || name == "themes" { return "ui"; }
+    if name == "models" { return "model"; }
+    return name;
+}
+
 // Detailed help for each command. False if unknown.
 let LOGIN_HELP = "/login claude|azure|oauth\nSign in and switch provider for this session. claude: sign in through the installed Claude Code CLI and save as default. azure / oauth: browser device code, requires macOS Keychain and client settings (see docs/oauth.md).";
 
@@ -108,7 +116,7 @@ fn long_help(name: const u8[:], out: u8[>..]&) -> bool {
     else if name == "context" { out.append("/context\nShow the session context snapshot: provider, model, working directory, message and block counts, and approximate context size."); }
     else if name == "usage" { out.append("/usage\nShow input/output tokens used by this session (as reported by the provider)."); }
     else if name == "config" { out.append("/config\nShow active configuration.\n\n/config init\nCreate default config file.\n\n/config edit\nShow the config path to open in $EDITOR."); }
-    else if name == "model" { out.append("/model\nOpen the model picker: every OpenRouter model plus direct API models, type to search (plain mode: prints the list).\n\n/model <id>\nSwitch to that model id.\n\n/model <id>@<provider>\nSwitch model and provider (anthropic | claude | openai | openrouter | azure | oauth).\n\n/model ?<filter>\nPrint the models whose id contains <filter>."); }
+    else if name == "model" { out.append("/model  (also /models)\nOpen the model picker: direct models first (Claude account, local, Anthropic, OpenAI), then every OpenRouter model, type to search (plain mode: prints the list).\n\n/model <id>\nSwitch to that model id.\n\n/model <id>@<provider>\nSwitch model and provider (anthropic | claude | openai | openrouter | azure | oauth).\n\n/model ?<filter>\nPrint the models whose id contains <filter>."); }
     else if name == "login" || name == "logout" { out.append(str(LOGIN_HELP, "\n/logout [claude|azure|oauth] signs out (claude affects the shared CLI account).")); }
     else if name == "auth" { out.append("/auth\nShow authentication status for API keys and OAuth profiles. Keys are never printed."); }
     else if name == "clear" { out.append("/clear\nClear current conversation and display; starts a fresh session."); }
@@ -121,16 +129,17 @@ fn long_help(name: const u8[:], out: u8[>..]&) -> bool {
     else if name == "rename" { out.append("/rename <session name>\nSet a custom display title for the current session.\n\n/rename --clear\nClear the custom name."); }
     else if name == "todos" { out.append("/todos\nShow the current session's todo list."); }
     else if name == "git" { out.append("/git\nShow git status --short --branch for the current session working directory.\n\n/git status\nAlias for /git."); }
-    else if name == "commit" { out.append("/commit\nAsk the agent to inspect current uncommitted changes and create interactive, logical commits.\n\nThe agent should group related files or hunks, preserve unrelated work, validate as appropriate, and report the commits created plus anything left uncommitted."); }
-    else if name == "commit-push" { out.append("/commit-push\nSame as /commit, then push the new commits to the remote tracking branch.\n\nIt will not force-push or rewrite already-pushed history, and reports the commits created plus the push result."); }
+    else if name == "commit" { out.append("/commit [files or note]\nAsk the agent to inspect current uncommitted changes and create interactive, logical commits.\n\nThe agent should group related files or hunks, preserve unrelated work, validate as appropriate, and report the commits created plus anything left uncommitted."); }
+    else if name == "commit-push" { out.append("/commit-push [files or note]\nSame as /commit, then push the new commits to the remote tracking branch.\n\nIt will not force-push or rewrite already-pushed history, and reports the commits created plus the push result."); }
     else if name == "merge" { out.append("/merge\nAsk the agent to merge the current branch into main/master, then leave HEAD on that destination branch.\n\nRequires a clean worktree and an attached branch. Stops on conflicts. Uncommitted changes are never auto-committed or stashed. Nothing is pushed and no branches are deleted."); }
     else if name == "plan" { out.append("/plan [goal]\nDraft a plan without implementing anything. The model inspects the repo, then presents a structured plan (Goal, Scope, Approach, Validation, Open questions).\n\nNothing is edited: it stops after presenting the plan. Once you approve, it converts the plan into a todo list and starts the work.\n\n/plan with no goal plans the task currently in focus."); }
     else if name == "improve" { out.append("/improve [focus]\nStart an autonomous repo-improvement loop. The model inspects the project, writes a ranked todo list, implements the highest-leverage safe improvements, validates them, then keeps going until further work has diminishing returns."); }
     else if name == "refactor" { out.append("/refactor [focus]\nStart a refactor loop aimed at moving the repo toward a practical 10/10. The agent inspects the project, writes a ranked refactor todo list, implements the best safe refactors, and validates each batch."); }
-    else if name == "orchestrate" { out.append("/orchestrate <task>\nCoordinate a larger task with parallel subagents. The agent inspects the repo, splits the task into independent parts with disjoint files, runs them through the subagent tool (up to 6 at once), then integrates the reports, resolves conflicts and verifies the combined result with builds and tests.\n\nSubagents inherit your permission mode and session allow-list. If they cannot edit files, they do research and analysis and the main agent makes the edits."); }
+    else if name == "shed" { out.append("/shed <dependency>\nDrop a library the project uses only a little of. The agent finds the functions in use, pins their behavior with tests, writes small replacements, switches the callers, removes the library and runs the tests again.\n\nNeeds a git repository without uncommitted changes, and passing tests. It stops when the project uses more than a few functions, and undoes its changes when the tests stay red. Nothing is committed.\n\nCryptography, TLS, keys and sign-in are refused. You maintain the replacement from then on."); }
+    else if name == "orchestrate" { out.append("/orchestrate <task>\nCoordinate a larger task with parallel subagents. The agent inspects the repo, splits the task into independent parts with disjoint files, runs them through the subagent tool (up to 64 tasks, 12 at once by default), then integrates the reports, resolves conflicts and verifies the combined result with builds and tests.\n\nSubagents inherit your permission mode and session allow-list. If they cannot edit files, they do research and analysis and the main agent makes the edits."); }
     else if name == "copy" { out.append("/copy\nCopy the last assistant answer to the clipboard (pbcopy, wl-copy, xclip or xsel, plus OSC 52 for terminals over SSH).\n\nIn the chat window you can also drag over any text with the mouse: it is copied when you let go."); }
-    else if name == "review" { out.append("/review\nAsk the agent for a skeptical, read-only review of the current changes."); }
-    else if name == "fix" { out.append("/fix\nRun recovery when the model cannot continue: the agent re-reads the conversation and repo state and continues from where it stopped."); }
+    else if name == "review" { out.append("/review [files or focus]\nAsk the agent for a skeptical, read-only review of the current changes.\n\nOptional text narrows the review, for example /review src/tui.goose."); }
+    else if name == "fix" { out.append("/fix [note]\nRun recovery when the model cannot continue: the agent re-reads the conversation and repo state and continues from where it stopped."); }
     else if name == "triage" { out.append("/triage [focus]\nTriage open GitHub issues for the current repo, then autonomously fix the safe ones.\n\nOptional focus text narrows the triage, for example /triage only crash reports."); }
     else if name == "btw" { out.append("/btw <question>\nAsk a side question without derailing the current session. The question and answer are not kept in history."); }
     else if name == "compact" { out.append("/compact\nForce context compaction now: summarizes the conversation into one exchange."); }
@@ -144,7 +153,8 @@ fn long_help(name: const u8[:], out: u8[>..]&) -> bool {
     else if name == "memory" { out.append("/memory\nShow the instruction files loaded into the system prompt (AGENTS.md, CLAUDE.md, JGOOSE.md) and the global memory path.\n\n#<note>\nAppend a project note to ./JGOOSE.md."); }
     else if name == "permissions" { out.append("/permissions\nShow the permission mode, --yes state and the tools allowed for this session.\n\n/permissions reset\nClear the session allow-list."); }
     else if name == "plan-mode" { out.append("/plan-mode\nToggle plan mode: read-only research and planning, write/edit/bash are refused."); }
-    else if name == "ui" { out.append("/ui [focus|minimal|swarm|light|dark]\nPreview with ↑↓, Enter to save, Esc to cancel. Press 1–3 to switch directly.\nFocus: quiet chat with clickable tool previews. Minimal: compact chat with optional edits and tests. Swarm: agents and tasks.\nCtrl+O toggles tool output. In Minimal and Swarm, Ctrl+B toggles the panel and Ctrl+N/P selects a row.\n/ui light and /ui dark switch the colours of the workspaces. Dark is the default."); }
+    else if name == "thinking" { out.append("/thinking\nShow the current setting.\n\n/thinking short\nShow reasoning as a 3-sentence summary (the default).\n\n/thinking full\nShow the whole reasoning text. Saved in config.json."); }
+    else if name == "ui" { out.append("/ui [focus|minimal|swarm|light|dark]  (also /tui, /themes)\nPreview with ↑↓, Enter to save, Esc to cancel. Press 1–3 to switch directly.\nFocus: quiet chat with clickable tool previews. Minimal: compact chat with optional edits and tests. Swarm: agents and tasks.\nCtrl+O toggles tool output. In Minimal and Swarm, Ctrl+B toggles the panel and Ctrl+N/P selects a row.\n/ui light and /ui dark switch the colours of the workspaces. Dark is the default."); }
     else if cmdsb::help(name, out) || cmdau::help(name, out) || cmdmd::help(name, out) || cmdbr::help(name, out) || cmdtr::help(name, out) {}
     else {
         for u in UNAVAILABLE { if u == name { out.append(str("/", name, "\nNot available in jgoose.")); return true; } }
@@ -169,7 +179,7 @@ fn count_prompts(history: const jc::Msg[:]) -> i64 { return brtree::count_prompt
 // only completes these, and a second Enter runs them: "/c" must not clear the conversation.
 fn completes_first(name: const u8[:]) -> bool {
     let names = ["/clear", "/compact", "/undo", "/rewind", "/logout", "/unsave", "/export", "/init", "/commit", "/commit-push",
-                 "/merge", "/improve", "/refactor", "/fix", "/triage", "/quit", "/exit"];
+                 "/merge", "/improve", "/refactor", "/shed", "/fix", "/triage", "/quit", "/exit"];
     for n in names { if n == name { return true; } }
     return false;
 }
@@ -234,9 +244,9 @@ fn key_set(name: const u8[:]) -> bool { var k: u8[>..] = []; return ::env(name, 
 
 // Sections of /help: a title, a tab, then command names from NAMES. A name missing here is listed under "Other".
 let GROUPS = ["Session\tresume sessions clear compact rewind branch save unsave rename export copy cls info id quit",
-              "Model and cost\tmodel effort local router fallback cost budget usage context",
+              "Model and cost\tmodel effort thinking local router fallback cost budget usage context",
               "Changes and git\tundo git commit commit-push merge review try compare",
-              "Agent tasks\tplan plan-mode orchestrate improve refactor fix triage btw until receipt jobs todos",
+              "Agent tasks\tplan plan-mode orchestrate improve refactor shed fix triage btw until receipt jobs todos",
               "Safety\tpermissions rules sandbox guard hooks audit keys",
               "Setup\thelp ui config auth login logout init memory mcp version"];
 fn help_row(out: u8[>..]&, name: const u8[:]) {
@@ -373,8 +383,8 @@ fn show_models(cfg: const jc::Config&, filter: const u8[:], out: u8[>..]&) {
 }
 
 // Picker rows for the TUI /model picker: "id@provider\tdetails\n" per model.
-// All OpenRouter models (public catalog, with context size and $/1M input+output), plus the
-// direct Anthropic/OpenAI catalogs when their keys are set. Returns false if nothing could be fetched.
+// Direct models first (signed-in Claude account, Ollama, Anthropic/OpenAI when their keys are set),
+// then all OpenRouter models (public catalog, with context size and $/1M input+output). Returns false if nothing could be fetched.
 fn fmt_price(out: u8[>..]&, per_token: const u8[:]) {
     let v, ok = parse_flt(per_token);
     guard ok && v >= 0.0 else { out.append("?"); return; }
@@ -382,28 +392,13 @@ fn fmt_price(out: u8[>..]&, per_token: const u8[:]) {
 }
 fn model_items(cfg: const jc::Config&, out: u8[>..]&) -> bool {
     var any = false;
-    block {
-        var body: u8[>..] = [];
-        let st = sys::http("GET", "https://openrouter.ai/api/v1/models", "", "", 20, body);
-        guard st >= 200 && st < 300 else { break; }
-        var doc: json::Node[>..] = []; var dec: u8[>..] = [];
-        let root, _e = json::parse(body, doc, dec);
-        guard root else { break; }
-        let data = json::member(root, "data");
-        guard data else { break; }
-        json::each(data) { m =>
-            let id, ok = json::as_string(json::member(m, "id"));
-            guard ok;
-            let name, _n = json::as_string(json::member(m, "name"));
-            let ctx, _c = json::as_i64(json::member(m, "context_length"));
-            let pin, _p = json::as_string(json::member(json::member(m, "pricing"), "prompt"));
-            let pout, _q = json::as_string(json::member(json::member(m, "pricing"), "completion"));
-            out.append(id); out.append("@openrouter\t");
-            out.append(name); out.append(" · ");
-            if ctx >= 1000000 { out.append(str(ctx / 1000000, "M")); } else { out.append(str(ctx / 1000, "k")); }
-            out.append(" ctx · "); fmt_price(out, pin); out.append(" in / "); fmt_price(out, pout); out.append(" out per 1M\n");
-            any = true;
-        };
+    block {   // models offered to the signed-in Claude account
+        var rows: u8[>..] = [];
+        guard claude_models(rows) else { break; }
+        each_split(rows, '\n') {
+            guard it.len > 0;
+            let id, details, _h = split_once(it, '\t');
+            out.append(str(id, "@claude\t", details, " · Claude Code (OAuth)\n")); any = true; };
     }
     block {   // local models (Ollama), when the server answers
         var base: u8[>..] = []; cmdmd::local_base(cfg, base);
@@ -426,13 +421,29 @@ fn model_items(cfg: const jc::Config&, out: u8[>..]&) -> bool {
             guard !junk;
             out.append(str(it, "@", prov, "\tdirect ", prov, " API\n")); any = true; };
     }
-    block {   // models offered to the signed-in Claude account
-        var rows: u8[>..] = [];
-        guard claude_models(rows) else { break; }
-        each_split(rows, '\n') {
-            guard it.len > 0;
-            let id, details, _h = split_once(it, '\t');
-            out.append(str(id, "@claude\t", details, " · Claude Code (OAuth)\n")); any = true; };
+    // OpenRouter last: hundreds of rows that would bury the direct models
+    block {
+        var body: u8[>..] = [];
+        let st = sys::http("GET", "https://openrouter.ai/api/v1/models", "", "", 20, body);
+        guard st >= 200 && st < 300 else { break; }
+        var doc: json::Node[>..] = []; var dec: u8[>..] = [];
+        let root, _e = json::parse(body, doc, dec);
+        guard root else { break; }
+        let data = json::member(root, "data");
+        guard data else { break; }
+        json::each(data) { m =>
+            let id, ok = json::as_string(json::member(m, "id"));
+            guard ok;
+            let name, _n = json::as_string(json::member(m, "name"));
+            let ctx, _c = json::as_i64(json::member(m, "context_length"));
+            let pin, _p = json::as_string(json::member(json::member(m, "pricing"), "prompt"));
+            let pout, _q = json::as_string(json::member(json::member(m, "pricing"), "completion"));
+            out.append(id); out.append("@openrouter\t");
+            out.append(name); out.append(" · ");
+            if ctx >= 1000000 { out.append(str(ctx / 1000000, "M")); } else { out.append(str(ctx / 1000, "k")); }
+            out.append(" ctx · "); fmt_price(out, pin); out.append(" in / "); fmt_price(out, pout); out.append(" out per 1M\n");
+            any = true;
+        };
     }
     return any;
 }
@@ -537,7 +548,7 @@ fn compact(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) ->
 fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: const u8[:], prompt: u8[>..]&) -> i32 {
     let t = trim(line);
     let head, rest0, _sp = split_once(t, ' ');
-    let cmd = if head.len > 0 && head[0] == '/' { head[1..head.len] } else { head };
+    let cmd = alias_of(if head.len > 0 && head[0] == '/' { head[1..head.len] } else { head });
     let arg = trim(rest0);
 
     if cmd == "quit" || cmd == "exit" || cmd == "q" { return QUIT; }
@@ -547,7 +558,7 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
             let a = if arg[0] == '/' { arg[1..arg.len] } else { arg };
             var cd: u8[>..] = []; var cb: u8[>..] = [];
             if !is_builtin(a) && cmdx::find_cmd(cfg, a, cd, cb) { ui::info(str("/", a, " (custom)\n", cd, "\n\n", cb)); return NONE; }
-            guard long_help(a, out) else { ui::error(str("unknown command: /", a)); return NONE; }
+            guard long_help(alias_of(a), out) else { ui::error(str("unknown command: /", a)); return NONE; }
         } else { show_help(cfg, out); }
         ui::info(out); return NONE;
     }
@@ -719,12 +730,17 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
         ui::info(if cfg.mode == jc::MODE_PLAN { "plan mode on: read-only, jgoose researches and presents a plan" } else { "plan mode off (normal mode)" });
         return NONE;
     }
-    if cmd == "commit" { cmdp::commit(prompt); return SEND; }
-    if cmd == "commit-push" { cmdp::commit_push(prompt); return SEND; }
+    if cmd == "commit" { cmdp::commit(prompt); cmdp::user_text(arg, prompt); return SEND; }
+    if cmd == "commit-push" { cmdp::commit_push(prompt); cmdp::user_text(arg, prompt); return SEND; }
     if cmd == "merge" { cmdp::merge(prompt); return SEND; }
     if cmd == "plan" { cmdp::plan(arg, prompt); return SEND; }
     if cmd == "improve" { cmdp::improve(arg, prompt); return SEND; }
     if cmd == "refactor" { cmdp::refactor(arg, prompt); return SEND; }
+    if cmd == "shed" {
+        var why: u8[>..] = [];
+        guard shed::ready(cfg.cwd, arg, why) else { ui::error(why); return NONE; }
+        shed::prompt(arg, prompt); return SEND;
+    }
     if cmd == "orchestrate" {
         guard arg.len > 0 else { ui::error("usage: /orchestrate <task>"); return NONE; }
         cmdp::orchestrate(arg, prompt); return SEND;
@@ -742,8 +758,8 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
         if clip::copy(last) { ui::info(str("copied the last answer (", last.len, " characters)")); } else { ui::error("no clipboard available (pbcopy, wl-copy, xclip or xsel)"); }
         return NONE;
     }
-    if cmd == "review" { cmdp::review(prompt); return SEND; }
-    if cmd == "fix" { cmdp::fix(prompt); return SEND; }
+    if cmd == "review" { cmdp::review(prompt); cmdp::user_text(arg, prompt); return SEND; }
+    if cmd == "fix" { cmdp::fix(prompt); cmdp::user_text(arg, prompt); return SEND; }
     if cmd == "triage" { cmdp::triage(arg, prompt); return SEND; }
     if cmd == "btw" {
         guard arg.len > 0 else { ui::error("usage: /btw <question>"); return NONE; }
@@ -797,11 +813,20 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
         if un.len > 0 { out.push('\n'); out.append(un); }
         ui::info(trim_end(out)); return NONE;
     }
+    if cmd == "thinking" {
+        if arg.len == 0 { ui::info(str("thinking: ", if look::think_full { "full" } else { "short" }, " · /thinking short|full")); return NONE; }
+        guard arg == "short" || arg == "full" else { ui::error("Use /thinking short or /thinking full."); return NONE; }
+        look::think_full = arg == "full";
+        tv::lc_dirty = true;   // rows already laid out hold the old summary
+        if config::save_thinking(cfg) { ui::hint(str("Thinking: ", arg)); }
+        else { ui::error("Thinking changed for this session only: cannot write config.json"); }
+        return NONE;
+    }
     if cmd == "ui" {
         if arg.len == 0 { var out: u8[>..] = []; look::show(out); ui::info(out); }
         else if arg == "light" || arg == "dark" {
             guard look::workspace != 0 else { ui::error("Light and dark need a workspace. Choose one first with /ui focus, /ui minimal or /ui swarm."); return NONE; }
-            theme::light = arg == "light";
+            theme::light = arg == "light"; theme::chosen = true;
             tv::lc_dirty = true;   // rows already laid out hold the old colours
             if config::save_theme(cfg) { ui::hint(str("Appearance: ", arg)); }
             else { ui::error("Appearance changed for this session only: cannot write config.json"); }
@@ -843,7 +868,7 @@ fn list(out: u8[>..]&) {
     while i < NAMES.len { out.push('/'); out.append(NAMES[i]); out.push('\t'); out.append(SHORT[i]); out.push('\n'); i++; }
 }
 
-fn is_builtin(name: const u8[:]) -> bool { for n in NAMES { if n == name { return true; } } return name == "q" || name == "?"; }
+fn is_builtin(name: const u8[:]) -> bool { for n in NAMES { if n == name { return true; } } return name == "q" || name == "?" || alias_of(name) != name; }
 
 // Appends "/name\tdescription\n" for every custom command whose name is not a built-in, for TUI autocomplete.
 fn list_custom(cfg: const jc::Config&, out: u8[>..]&) {

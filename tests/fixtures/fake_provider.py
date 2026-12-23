@@ -14,6 +14,7 @@
 #   contains "FAIL500" -> HTTP 500 with an error body
 #   contains "COSTLY"  -> usage also carries "cost": 0.5 (USD, like OpenRouter)
 # GET /page -> "PAGE <query>"; GET /redir?<url> -> 302 to <url> (webfetch tests). Both are logged as {"get": path}.
+# GET /files/<name> -> that file from the folder in env FAKE_FILES (tests/update_test.sh).
 # GET .../api/tags and .../models list local models (fake-local:7b, other:latest).
 #   contains "SAYBLOCK" -> text "BLOCK: <last user text>"
 #   anything else      -> text "pong: <last user text>"
@@ -131,6 +132,15 @@ class H(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
+        name = self.path[len("/files/"):] if self.path.startswith("/files/") else ""
+        if name and os.environ.get("FAKE_FILES") and name in os.listdir(os.environ["FAKE_FILES"]):
+            with open(os.path.join(os.environ["FAKE_FILES"], name), "rb") as f:
+                data = f.read()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if self.path.startswith(("/page", "/redir?")):
             with open(LOG, "a") as f:
                 f.write(json.dumps({"get": self.headers.get("Host", "").split(":")[0] + self.path}) + "\n")

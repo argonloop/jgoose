@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- `jgoose update` updates jgoose the way it was installed, with Homebrew or `install.sh`. The README explains how to update older versions.
+
 ## [0.6.0] - 2026-12-23
 
 **New and lightly tested:** `jgoose compile`, `jgoose tune`, `/shed` and loading MCP tools on demand pass the offline tests, but have not been used much with real models yet. `JGOOSE_TOOLS=all` turns loading on demand off.

@@ -1,6 +1,29 @@
 // Shared data model. Every module speaks these types; change only with the coordinator.
 namespace jc;
 
+// True when url's host is `host` or a subdomain of it. The host is what sits between the scheme (and any user@) and the
+// first ':', '/', '?' or '#', compared without case; the name showing up elsewhere in the URL does not count.
+fn host_is(url: const u8[:], host: const u8[:]) -> bool {
+    var a = find(url, "://");
+    a = if a >= 0 { a + 3 } else { 0 };
+    var e = a;
+    while e < url.len && url[e] != '/' && url[e] != '?' && url[e] != '#' { e++; }
+    var i = a;
+    while i < e { if url[i] == '@' { a = i + 1; } i++; }   // user:password@host
+    i = a;
+    while i < e && url[i] != ':' { i++; }
+    e = i;
+    guard host.len > 0 && e - a >= host.len else { return false; }
+    let off = e - host.len;
+    guard off == a || url[off - 1] == '.' else { return false; }
+    for j in 0..host.len {
+        var c = url[off + j];
+        if c >= 'A' && c <= 'Z' { c = c + 32; }
+        guard c == host[j] else { return false; }
+    }
+    return true;
+}
+
 let VERSION: const u8[:] = "0.6.0";   // the one version string (banner, --version, /version)
 
 // Block kinds.

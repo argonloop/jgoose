@@ -100,10 +100,11 @@ fn complete_once(cfg: const jc::Config&, system: const u8[:], tools_json: const 
     }
     if has_data { sse_dispatch(anthropic, ev, p, cur_id, cur_name, cur_text, blocks, perr); }
     let status = sys::stream_status(h);
+    retry_after = sys::stream_retry_after(h);
     sys::stream_close(h);
     if status == 401 && oauth::supported(cfg.provider) { format(err, "provider: HTTP 401; use /login ", cfg.provider); return false; }
     guard status >= 200 && status < 300 else { format(err, "provider: HTTP ", status, ": "); short_error(raw, err); return false; }
-    guard !p.failed else { format(err, "provider: stream error: ", perr); return false; }
+    guard !p.failed else { format(err, if stream_error_retryable(perr) { "provider: stream error (temporary): " } else { "provider: stream error: " }, perr); return false; }
     // A connection that closes early looks like a normal end of the body. Without an end marker (finish_reason, [DONE],
     // message_stop) the reply is not complete: nothing of it is kept and none of its tool calls run.
     if !p.ended {
@@ -534,10 +535,30 @@ fn redact(s: const u8[:], out: u8[>..]&) {
     }
 }
 
+// An error event inside an HTTP 200 stream that is worth another try: providers and routers report an overloaded or
+// failing upstream this way once the stream has started. Decided by its code or type, not by its wording.
+fn stream_error_retryable(data: const u8[:]) -> bool {
+    var doc: json::Node[>..] = []; var dec: u8[>..] = [];
+    let root, _e = json::parse(data, doc, dec);
+    let e = json::member(root, "error");
+    guard e else { return false; }
+    var code: i64 = 0;
+    let n, hn = json::as_i64(json::member(e, "code"));
+    if hn { code = n; }
+    else { let cs, hs = json::as_string(json::member(e, "code")); if hs { let v, ok = parse_int(cs); if ok { code = v; } } }
+    for c in [408, 429, 500, 502, 503, 504, 529] { if code == c { return true; } }
+    let t, ht = json::as_string(json::member(e, "type"));
+    if ht { for w in ["overloaded_error", "rate_limit_error", "api_error", "server_error", "timeout_error", "service_unavailable"] { if t == w { return true; } } }
+    return false;
+}
+
+var retry_after: i64 = 0;   // seconds the last response asked to wait (Retry-After), 0 if it did not say
+let RETRY_AFTER_MAX: i64 = 60;
+
 fn retryable(err: const u8[:]) -> bool {
     // The post-quantum TLS policy (native/shim.h) fails the same way every time.
     if find(err, "post-quantum TLS is required") >= 0 || find(err, "refusing unencrypted") >= 0 { return false; }
-    for code in ["HTTP 429", "HTTP 500", "HTTP 502", "HTTP 503", "HTTP 504", "HTTP 529", "transport error"] {
+    for code in ["HTTP 429", "HTTP 500", "HTTP 502", "HTTP 503", "HTTP 504", "HTTP 529", "transport error", "stream error (temporary)"] {
         if find(err, code) >= 0 { return true; }
     }
     return false;
@@ -709,11 +730,15 @@ fn complete_retry(cfg: const jc::Config&, system: const u8[:], tools_json: const
         if complete_once(cfg, system, tools_json, history, usage, e) { return true; }
         var red: u8[>..] = []; redact(e, red); e.clear(); e.append(red);
         guard attempt < 4 && retryable(e) else { err.append(e); return false; }
-        let wait_s = 1 << attempt;
+        // Exponential, but never sooner than the server asked for (up to a minute), plus up to a second of jitter so
+        // that parallel subagents do not all come back in the same instant.
+        var wait_s: i64 = 1 << attempt;
+        if retry_after > wait_s { wait_s = min(retry_after, RETRY_AFTER_MAX); }
+        let jitter_ms = ((::clock() * 1000000.0) as i64) % 1000;
         ui::live_retry(e);   // text of the failed attempt may already have been shown
         ui::retry(str("⟳ Retrying in ", wait_s, "s (attempt ", attempt + 1, "/4, esc to stop) · ", e));
-        var waited = 0;
-        while waited < wait_s * 1000 {
+        var waited: i64 = 0;
+        while waited < wait_s * 1000 + jitter_ms {
             ::sleep_ms(100); waited += 100;
             if ui::poll_cancel() { stopped = true; err.append("cancelled"); return false; }
         }

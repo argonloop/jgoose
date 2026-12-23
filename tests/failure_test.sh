@@ -35,6 +35,11 @@ has "$out" '"type":"retry"' && has "$out" '"result":"whole answer"'; check $? "-
 
 run "EMPTYREPLY"; [ $rc != 0 ] && [ "$(field "$out" is_error)" = true ] && has "$out" "empty reply"; check $? "an empty reply is an error in headless mode" "rc=$rc $out"
 
+# errors that arrive inside a stream
+run "MIDERR:2 a"; [ $rc = 0 ] && [ "$(field "$out" result)" = "whole answer" ] && [ "$n" = 3 ]; check $? "an overload error inside a stream is retried" "rc=$rc n=$n $out"
+run "MIDBAD b"; [ $rc != 0 ] && [ "$n" = 1 ] && has "$out" "Upstream said no"; check $? "another error inside a stream is reported at once" "rc=$rc n=$n $out"
+t0=$(date +%s); run "WAIT429 c"; t1=$(date +%s); [ $rc = 0 ] && [ "$n" = 2 ] && [ $((t1 - t0)) -ge 3 ]; check $? "Retry-After is waited for" "rc=$rc n=$n secs=$((t1 - t0)) $out"
+
 # a session that cannot be saved is said so
 run "hello"; [ "$(field "$out" session_saved)" = true ]; check $? "--json says the session was saved" "$out"
 rm -rf "$HOME/.jgoose/sessions"; : > "$HOME/.jgoose/sessions"   # a file where the folder should be (jgoose resets folder modes at start)

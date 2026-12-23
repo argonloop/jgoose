@@ -505,6 +505,15 @@ static int32_t jc_stream_poll(int32_t h, int32_t wait_ms, gs_rref out) {
     return s->done ? 0 : 1;
 }
 
+/* Seconds the server asked to wait before a retry (Retry-After), 0 if it did not say. */
+static int32_t jc_stream_retry_after(int32_t h) {
+    if (h < 0 || h >= JC_MAXSTREAMS || !jc_streams[h].c) return 0;
+#ifdef CURLINFO_RETRY_AFTER
+    curl_off_t w = 0;
+    if (curl_easy_getinfo(jc_streams[h].c, CURLINFO_RETRY_AFTER, &w) == CURLE_OK && w > 0) return w > 3600 ? 3600 : (int32_t)w;
+#endif
+    return 0;
+}
 static int32_t jc_stream_status(int32_t h) {
     if (h < 0 || h >= JC_MAXSTREAMS || !jc_streams[h].c) return -1;
     long st = 0; curl_easy_getinfo(jc_streams[h].c, CURLINFO_RESPONSE_CODE, &st);

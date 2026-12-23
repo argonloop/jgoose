@@ -7,6 +7,7 @@ extern fn url_origin(url: const u8[:], out: u8[>..]&) -> i32 = "jc_url_origin"; 
 extern fn stream_open(url: const u8[:], headers: const u8[:], body: const u8[:]) -> i32 = "jc_stream_open";
 extern fn stream_poll(h: i32, wait_ms: i32, out: u8[>..]&) -> i32 = "jc_stream_poll";
 extern fn stream_status(h: i32) -> i32 = "jc_stream_status";
+extern fn stream_retry_after(h: i32) -> i32 = "jc_stream_retry_after";   // seconds from a Retry-After header, 0 if none
 extern fn stream_close(h: i32) = "jc_stream_close";
 extern fn tls_info(out: u8[>..]&) = "jc_tls_info";
 extern fn tls_curl_config(url: const u8[:], out: u8[>..]&) -> i32 = "jc_tls_curl_config"; // PQ policy as curl -K lines; -1 + reason if refused          // TLS library + post-quantum policy, for --tls-info

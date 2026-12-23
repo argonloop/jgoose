@@ -29,6 +29,13 @@ pack() {  # pack <name> <binary>
     echo "   -> dist/$1.tar.gz"
 }
 
+# What is linked into every binary, for the SBOM: the Goose runtime comes with the compiler.
+GOOSE_VER=${GOOSE_VERSION:-$(goose --version 2>/dev/null | head -1)}
+sbom() {  # sbom <name>, the components on stdin
+    { echo "goose-runtime ${GOOSE_VER:-unknown}"; cat; } | scripts/sbom.sh "$VER" "$1" > "$D/$1.sbom.json"
+    echo "   -> dist/$1.sbom.json"
+}
+
 for t in $TARGETS; do
 case $t in
 macos)
@@ -46,6 +53,7 @@ macos)
     done
     lipo -create "$B/jgoose-arm64" "$B/jgoose-x86_64" -output "$B/jgoose-macos"
     pack "jgoose-$VER-macos-universal" "$B/jgoose-macos"
+    sed -n 's/^OPENSSL_VER=\(.*\)/openssl \1/p; s/^CURL_VER=\(.*\)/curl \1/p' scripts/build-tls-deps.sh | sbom "jgoose-$VER-macos-universal"
     ;;
 linux)
     for p in amd64:x86_64 arm64:arm64; do
@@ -55,8 +63,12 @@ linux)
             apk add -q build-base pkgconf curl-dev curl-static openssl-libs-static nghttp2-static \
                 zlib-static brotli-static zstd-static c-ares-dev libidn2-static libunistring-static libpsl-static >/dev/null
             gcc -O2 -static -w jgoose.c anchor.c pqcrypto.c -o jgoose-linux-'"$name"' $(pkg-config --static --libs libcurl) -lcrypto -lm -pthread
-            strip jgoose-linux-'"$name"''
+            strip jgoose-linux-'"$name"'
+            # the static libraries that were linked, as "name version"
+            apk info -v 2>/dev/null | grep -E "^(musl|curl-static|openssl-libs-static|nghttp2-static|zlib-static|brotli-static|zstd-static|c-ares|libidn2-static|libunistring-static|libpsl-static)-[0-9]" \
+                | sed -E "s/^(.*)-([0-9][^-]*-r[0-9]+)$/\1 \2/" > linked-'"$name"'.txt'
         pack "jgoose-$VER-linux-$name" "$B/jgoose-linux-$name"
+        sbom "jgoose-$VER-linux-$name" < "$B/linked-$name.txt"
     done
     ;;
 *) echo "unknown target: $t (macos | linux)" >&2; exit 2 ;;

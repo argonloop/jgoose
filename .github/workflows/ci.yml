@@ -6,6 +6,11 @@ on:
   pull_request:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      ref:
+        description: 'Commit, branch or tag to test. Empty: the commit that started the run.'
+        type: string
+        default: ''
 
 env:
   GOOSE_VERSION: v2026.6
@@ -20,7 +25,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
 
       - name: System dependencies (Linux)
         if: runner.os == 'Linux'
@@ -38,7 +45,7 @@ jobs:
         run: scripts/install-goose.sh "$GOOSE_VERSION"
 
       - name: Cache Goose build intermediates
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.goose
           key: goose-${{ runner.os }}-${{ env.GOOSE_VERSION }}-${{ hashFiles('src/**', 'native/**', 'jgoose.goose') }}
@@ -62,7 +69,7 @@ jobs:
 
       - name: Upload test logs
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-logs-${{ matrix.os }}
           path: build/test-logs/

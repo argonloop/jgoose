@@ -22,7 +22,7 @@ jobs:
   version:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.TAG }}
       - name: Tag matches src/types.goose VERSION
@@ -34,17 +34,20 @@ jobs:
   test:
     needs: version
     uses: ./.github/workflows/ci.yml
+    # test the tag that is released, not the commit the workflow was started from (they differ on a manual run)
+    with:
+      ref: ${{ github.event.inputs.tag || github.ref_name }}
 
   build-macos:
     needs: test
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.TAG }}
       - run: scripts/install-goose.sh "$GOOSE_VERSION"
       - name: Cache static OpenSSL + libcurl
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/tlsdeps
           key: tlsdeps-macos-${{ hashFiles('scripts/build-tls-deps.sh') }}
@@ -52,19 +55,21 @@ jobs:
         run: scripts/release.sh macos
       - name: Smoke test
         run: tar -xzf dist/jgoose-*-macos-universal.tar.gz -C "$RUNNER_TEMP" && "$RUNNER_TEMP"/jgoose-*/jgoose --version
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-macos
-          path: dist/*.tar.gz
+          path: |
+            dist/*.tar.gz
+            dist/*.sbom.json
 
   build-linux:
     needs: test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.TAG }}
-      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
           platforms: arm64
       - run: scripts/install-goose.sh "$GOOSE_VERSION"
@@ -72,10 +77,17 @@ jobs:
         run: scripts/release.sh linux
       - name: Smoke test (x86_64, no runtime dependencies)
         run: tar -xzf dist/jgoose-*-linux-x86_64.tar.gz -C "$RUNNER_TEMP" && "$RUNNER_TEMP"/jgoose-*/jgoose --version
-      - uses: actions/upload-artifact@v7
+      - name: Smoke test (arm64 under QEMU, no runtime dependencies)
+        run: |
+          mkdir "$RUNNER_TEMP/arm64" && tar -xzf dist/jgoose-*-linux-arm64.tar.gz -C "$RUNNER_TEMP/arm64"
+          docker run --rm --network none --platform linux/arm64 -v "$RUNNER_TEMP/arm64:/j:ro" alpine:3.23 \
+            sh -ec '[ "$(uname -m)" = aarch64 ]; /j/jgoose-*/jgoose --version; /j/jgoose-*/jgoose --help >/dev/null'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-linux
-          path: dist/*.tar.gz
+          path: |
+            dist/*.tar.gz
+            dist/*.sbom.json
 
   publish:
     needs: [build-macos, build-linux]
@@ -85,10 +97,10 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.TAG }}
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: dist-*
           path: dist
@@ -96,7 +108,7 @@ jobs:
       - name: Checksums
         run: cd dist && sha256sum jgoose-*.tar.gz > SHA256SUMS && cat SHA256SUMS
       - name: Build provenance attestation
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/jgoose-*.tar.gz
       - name: Publish GitHub release
@@ -104,9 +116,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/*.tar.gz dist/SHA256SUMS --clobber
+            gh release upload "$TAG" dist/*.tar.gz dist/*.sbom.json dist/SHA256SUMS --clobber
           else
-            gh release create "$TAG" dist/*.tar.gz dist/SHA256SUMS --title "jgoose $TAG" --generate-notes
+            gh release create "$TAG" dist/*.tar.gz dist/*.sbom.json dist/SHA256SUMS --title "jgoose $TAG" --generate-notes
           fi
 
   homebrew:
@@ -114,8 +126,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # the workflow's own commit (has scripts/homebrew-formula.sh even when republishing an older tag)
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: dist-*
           path: dist

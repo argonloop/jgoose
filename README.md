@@ -181,12 +181,14 @@ Type `/help` for the full list, or `/help <command>` for details.
 | Session | `/clear` `/resume` `/sessions` `/rewind` `/save` `/rename` `/export` `/copy` `/compact` `/info` `/cost` `/usage` |
 | Model | `/model` `/effort` `/fallback` `/auth` `/login` `/logout` `/config` |
 | Workspace | `/ui` |
-| Work | `/plan` `/plan-mode` `/review` `/commit` `/commit-push` `/fix` `/improve` `/refactor` `/orchestrate` `/btw` `/todos` `/git` |
+| Work | `/plan` `/plan-mode` `/review` `/commit` `/commit-push` `/fix` `/improve` `/refactor` `/shed` `/orchestrate` `/btw` `/todos` `/git` |
 | Safety | `/undo` `/permissions` `/guard` `/rules` `/hooks` `/hooks trust` |
 | Unattended | `/until` `/receipt` `/jobs` |
 | Project | `/init` `/memory` `/mcp` `/mcp trust` `/context` |
 
 `/orchestrate <task>` makes the agent a coordinator: it splits the task into independent parts with disjoint files, runs them in parallel subagents (up to 64 tasks, 12 at once by default), then checks every report and verifies the combined result with your builds and tests.
+
+`/shed <dependency>` drops a library you use only a little of: the agent pins the behavior of the functions in use with tests, writes small replacements, removes the library and runs your tests again. It needs a clean git worktree and passing tests, stops when you use more than a few functions, and commits nothing. Cryptography, TLS, keys and sign-in libraries are refused. The replacement is yours to maintain.
 
 ### Branching and trying approaches
 

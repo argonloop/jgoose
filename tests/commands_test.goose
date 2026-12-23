@@ -4,6 +4,8 @@ import src.types;
 import src.config;
 import src.session;
 import src.commands;
+import src.sys;
+import src.shed;
 import src.commands_custom;
 import src.provider;
 
@@ -51,6 +53,21 @@ fn main() {
     check(run(cfg, h, u, "/refactor", p) == commands::SEND && find(p, "Focus area") < 0, "/refactor no focus");
     check(run(cfg, h, u, "/orchestrate add a CSV exporter", p) == commands::SEND && find(p, "Task: add a CSV exporter") >= 0 && find(p, "`subagent`") >= 0, "/orchestrate sends the coordinator prompt");
     check(run(cfg, h, u, "/orchestrate add a CSV exporter", p) == commands::SEND && find(p, "up to 64 tasks; 12 run at once by default") >= 0 && find(p, "1-6 tasks") < 0, "/orchestrate states the subagent limits");
+    {   // /shed: what the model must not decide is checked before it is asked
+        let repo = str(home, "/repo"); var o: u8[>..] = []; var why: u8[>..] = [];
+        ::make_dir(repo);
+        check(!shed::ready(repo, "left-pad", why) && find(why, "needs a git repository") >= 0, "/shed needs git");
+        sys::run("git init -q . && echo a > a && git add a && git -c user.name=t -c user.email=t@t commit -qm a", repo, 10000, o);
+        why.clear(); check(shed::ready(repo, "left-pad", why), "/shed starts on a clean repo");
+        ::write_file(str(repo, "/new"), "x"); why.clear(); check(shed::ready(repo, "@scope/left-pad", why), "/shed ignores untracked files");
+        ::write_file(str(repo, "/a"), "b"); why.clear(); check(!shed::ready(repo, "left-pad", why) && find(why, "clean worktree") >= 0, "/shed refuses uncommitted changes");
+        for d in ["rustls", "openssl-sys", "ring", "@noble/curves", "node-forge", "RSA", "crypto-js", "ml-kem", "jsonwebtoken", "aes-gcm", "PyNaCl", "libssh2"] { check(shed::is_crypto(d), str("/shed refuses ", d)); }
+        for d in ["left-pad", "string-builder", "lodash", "itertools", "macro_rules", "caesar"] { check(!shed::is_crypto(d), str("/shed allows ", d)); }
+        for d in ["a b", "x;rm", "$(x)", "-rf", "a\nb"] { check(!shed::valid_name(d), "/shed takes only a package name"); }
+        check(run(cfg, h, u, "/shed", p) == commands::NONE && p.len == 0 && run(cfg, h, u, "/shed rustls", p) == commands::NONE && p.len == 0, "/shed without a name or for TLS sends nothing");
+        var sp: u8[>..] = []; shed::prompt("left-pad", sp);
+        check(find(sp, "`left-pad`") >= 0 && find(sp, "Do not commit") >= 0, "/shed prompt");
+    }
     check(run(cfg, h, u, "/orchestrate", p) == commands::NONE && p.len == 0, "/orchestrate without a task shows usage");
     check(run(cfg, h, u, "/review", p) == commands::SEND && run(cfg, h, u, "/fix", p) == commands::SEND, "/review /fix");
     check(run(cfg, h, u, "/review src/tui.goose", p) == commands::SEND && starts_with(p, "Review the current") && find(p, "added this to the command: src/tui.goose") >= 0, "/review passes its text on");

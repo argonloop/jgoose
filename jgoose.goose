@@ -78,7 +78,7 @@ fn main() {
         let n0 = history.len;
         ui::live_event("start", "session", cfg.session_id, "model", cfg.model, -1);
         let ok = agent::run_turn(cfg, history, usage);
-        session::save(cfg, history);
+        let saved = agent::save_session(cfg, history);
         mcp::stop();
         if !cfg.headless { print(""); exit(if ok { 0 } else { 1 }); }
         // final assistant text: text blocks of the last assistant message
@@ -101,6 +101,7 @@ fn main() {
             json::format_key(o, "output_tokens"); json::format_int(o, usage.output_tokens); o.push('}');
             o.push(','); json::format_key(o, "cost_usd"); format_flt(o, usage.cost_usd, 6);
             o.push(','); json::format_key(o, "is_error"); json::format_bool(o, !ok);
+            o.push(','); json::format_key(o, "session_saved"); json::format_bool(o, saved);
             o.push(','); json::format_key(o, "untrusted"); json::format_bool(o, inj::source.len > 0);
             if proof::check.len > 0 {
                 o.push(','); json::format_key(o, "check_passed"); json::format_bool(o, proof::passed);
@@ -116,7 +117,7 @@ fn main() {
     }
     if sys::isatty(0) != 0 && sys::isatty(1) != 0 && !args.plain {
         tui::run(cfg, history, usage);
-        session::save(cfg, history);
+        agent::save_session(cfg, history);
         mcp::stop();
         return;
     }
@@ -144,7 +145,7 @@ fn main() {
             if notes.len > 0 { ui::error(trim_end(notes)); }
         }
         agent::run_turn(cfg, history, usage);
-        session::save(cfg, history);
+        agent::save_session(cfg, history);
     }
     mcp::stop();
 }

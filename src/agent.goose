@@ -259,6 +259,18 @@ fn exec_tool(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out:
 }
 
 // True when the last message is an assistant reply without any visible text.
+// Every save of the conversation goes through here, so that a failed one is never silent.
+var save_steps  = true;    // save after every step of a turn (off for a turn whose messages are not kept)
+var save_failed = false;   // the last save failed
+fn save_session(cfg: const jc::Config&, history: const jc::Msg[:]) -> bool {
+    let ok = session::save(cfg, history);
+    if !ok && !save_failed {   // once, not at every step
+        ui::error(str("the session could not be saved under ", cfg.home, "/sessions: this conversation will be lost when jgoose exits"));
+    }
+    save_failed = !ok;
+    return ok;
+}
+
 fn last_is_empty(history: const jc::Msg[:]) -> bool {
     var empty = false; var i = 0;
     for m in history { i++; guard i == history.len && m.role == jc::ASSISTANT; empty = true; for b in m.blocks { if b.kind == jc::TEXT && trim(b.text).len > 0 { empty = false; } } }
@@ -356,7 +368,9 @@ fn steps_loop(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&,
         compact_stopped = false;
         maybe_compact(cfg, history, usage);
         if compact_stopped { ui::error("cancelled"); return false; }
-        if cfg.headless { session::save(cfg, history); meta::update(cfg, usage.cost_usd); }   // an unattended run can continue after a crash
+        // Saved at every step, in every mode: a crash or a kill then loses one step at most, not the whole turn.
+        if save_steps { save_session(cfg, history); }
+        if cfg.headless { meta::update(cfg, usage.cost_usd); }   // an unattended run can continue after a crash
         if mcpload::changed { mcpload::changed = false; schema.clear(); tools::schema_json(schema); }
         var err: u8[>..] = [];
         ui::answer = true;

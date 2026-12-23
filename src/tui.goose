@@ -156,7 +156,9 @@ fn turn(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, msg: const 
     tlane::turn_start();
     sys::tool_cancelled = false; tv::turn_failed = false;   // a cancel of an earlier turn must not hide an error of this one
     tv::busy = true; tv::scroll = 0; tv::draw();
+    agent::save_steps = keep;   // a side question is taken out of the history again below
     let finished = agent::run_turn(cfg, history, tv::live);
+    agent::save_steps = true;
     tv::turn_failed = !finished && !sys::tool_cancelled;   // stopped by the user is not failed
     usage = tv::live;
     tv::busy = false;
@@ -169,7 +171,7 @@ fn turn(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, msg: const 
     var answered = false;
     for m in history { answered = m.role != jc::USER; }
     if !finished || !answered || agent::last_is_empty(history) { unqueue(); }
-    if keep { session::save(cfg, history); return; }
+    if keep { agent::save_session(cfg, history); return; }
     var kept: jc::Msg[>..] = [];
     var i = 0;
     for m in history { if i < n0 { kept.push(copy(m)); } i++; }

@@ -240,6 +240,15 @@ fn apply(cfg: const jc::Config&, m: i32, warn: u8[>..]&) -> bool {
         if strict { bwrap_strict(cfg, dirs, prot, spec); }
         enforced = true; git_safe = bwrap_covers(cfg);
     } else {
+        // Only the network is cut here. With --yes nobody approves a command, so file writes would be unchecked:
+        // that needs the user's word.
+        var weak: u8[>..] = [];
+        if cfg.auto_approve && !(::env("JGOOSE_SANDBOX_UNSHARE", weak) && weak == "1") {
+            warn.append("sandbox: bwrap not found, and the `unshare -rn` fallback does not restrict file writes, so with --yes shell commands are blocked. Install bubblewrap, or accept it with JGOOSE_SANDBOX_UNSHARE=1, or use --no-sandbox");
+            blocked = true;
+            sys::sandbox_set("", warn);
+            return false;
+        }
         arg(spec, backend_path); arg(spec, "-rn");
         warn.append("sandbox: bwrap not found, using `unshare -rn` (network only, file writes are not restricted)");
     }

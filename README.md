@@ -293,7 +293,7 @@ Shell commands run by the bash tool can be sandboxed. It is on by default with `
 - Backends: macOS `sandbox-exec` (generated SBPL profile), Linux `bwrap` (read-only `/`, writable binds, `--unshare-net`), or `unshare -rn` (network only, mode `on`). Backends must be installed in a protected system directory (`/usr/bin` or Linux `/bin`) outside the writable paths. If no trusted backend can enforce the mode, shell commands are blocked until you change the mode or explicitly disable the sandbox.
 - Subagents inherit the mode through `JGOOSE_SANDBOX`. `/try` approaches run without asking, so they are sandboxed unless you chose a mode yourself. A blocked command's output ends with a `[sandbox]` note saying how to allow it.
 
-Not covered: reads (secrets in `~/.ssh` etc. are readable), MCP servers, hooks and subagent processes themselves (only bash-tool style `jc_run` commands are wrapped), the built-in write/edit tools (they run in-process), unix-socket access (e.g. a Docker socket), and data sent through allowed writable dirs. With the `unshare` fallback file writes are not restricted.
+Not covered: reads (secrets in `~/.ssh` etc. are readable), MCP servers, hooks and subagent processes themselves (only bash-tool style `jc_run` commands are wrapped), the built-in write/edit tools (they run in-process), unix-socket access (e.g. a Docker socket), and data sent through allowed writable dirs. With the `unshare` fallback file writes are not restricted; for that reason an unattended run (`--yes`) blocks shell commands instead of using it, unless you set `JGOOSE_SANDBOX_UNSHARE=1`.
 
 ## Configuration
 

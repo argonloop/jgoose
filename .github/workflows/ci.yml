@@ -73,3 +73,32 @@ jobs:
         with:
           name: test-logs-${{ matrix.os }}
           path: build/test-logs/
+
+  sanitize:
+    name: sanitizers (ASan + UBSan)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: System dependencies
+        run: sudo apt-get update -q && sudo apt-get install -y -q libcurl4-openssl-dev clang
+
+      - name: Install Goose ${{ env.GOOSE_VERSION }}
+        run: scripts/install-goose.sh "$GOOSE_VERSION"
+
+      # The unit suites and the parser fuzz test, built with the sanitizers. The end-to-end suites run in the test job.
+      - name: Unit suites under the sanitizers
+        run: scripts/sanitize.sh _unit_test
+
+      - name: Parser fuzz test under the sanitizers
+        run: scripts/sanitize.sh fuzz_parsers
+
+      - name: Upload test logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-logs-sanitize
+          path: build/test-logs/

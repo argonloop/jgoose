@@ -360,6 +360,7 @@ fn steps_loop(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&,
     var steps = 0;
     var limit = STEP_LIMIT;
     var calls = 0; var reminded = false;
+    var overflowed = false;   // a full context was compacted once in this turn already
     var owed = tv::live_mode(cfg) != jc::MODE_PLAN || proof::carried(cfg);   // --until: a turn that only planned has nothing to check
     loop {
         steps++;
@@ -378,7 +379,15 @@ fn steps_loop(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&,
         if mcpload::changed { mcpload::changed = false; schema.clear(); tools::schema_json(schema); }
         var err: u8[>..] = [];
         ui::answer = true;
-        let replied = provider::complete(cfg, system, schema, history, usage, err);
+        var replied = provider::complete(cfg, system, schema, history, usage, err);
+        // A window jgoose does not know (local models) or has wrong is found out here: compact once, then ask again.
+        if !replied && !overflowed && !provider::stopped && context_overflow(err) {
+            overflowed = true;
+            if compact_overflow(cfg, history, usage, err) {
+                err.clear();
+                replied = provider::complete(cfg, system, schema, history, usage, err);
+            }
+        }
         ui::answer = false;
         guard replied else { ui::error(err); return false; }
         var results: jc::Block[>..] = [];

@@ -38,7 +38,18 @@ run "EMPTYREPLY"; [ $rc != 0 ] && [ "$(field "$out" is_error)" = true ] && has "
 # errors that arrive inside a stream
 run "MIDERR:2 a"; [ $rc = 0 ] && [ "$(field "$out" result)" = "whole answer" ] && [ "$n" = 3 ]; check $? "an overload error inside a stream is retried" "rc=$rc n=$n $out"
 run "MIDBAD b"; [ $rc != 0 ] && [ "$n" = 1 ] && has "$out" "Upstream said no"; check $? "another error inside a stream is reported at once" "rc=$rc n=$n $out"
-t0=$(date +%s); run "WAIT429 c"; t1=$(date +%s); [ $rc = 0 ] && [ "$n" = 2 ] && [ $((t1 - t0)) -ge 3 ]; check $? "Retry-After is waited for" "rc=$rc n=$n secs=$((t1 - t0)) $out"
+t0=$(date +%s); run "WAIT429 c"; t1=$(date +%s); [ $rc = 0 ] && [ "$n" = 2 ] && [ $((t1 - t0)) -ge 5 ] && has "$out" "Retrying in 5s"; check $? "Retry-After is waited for" "rc=$rc n=$n secs=$((t1 - t0)) $out"
+
+# a model with an unknown context window: when the provider says the context is full, the conversation is summarized
+# and the request sent again; the window can also be set, so it is summarized before that happens
+run "CTXFULL:6000 BASHCMD: head -c 20000 /dev/zero | tr '\\0' x"
+[ $rc = 0 ] && has "$out" "context is full" && has "$(field "$out" result)" "pong" && [ "$n" = 4 ]; check $? "a full context is compacted and the request repeated" "rc=$rc n=$n $(printf '%s' "$out" | head -c 600)"
+run "CTXFULL:10 nothing to drop here"; [ $rc != 0 ] && [ "$n" = 1 ] && has "$out" "maximum context length"; check $? "a context error that compacting cannot fix is reported once" "rc=$rc n=$n $out"
+run "BASHCMD: echo hi"; ! has "$out" "% full"; check $? "no automatic compaction while the window is unknown" "$out"
+echo '{"context_window": 110}' > "$HOME/.jgoose/config.json"
+run "BASHCMD: echo hi"; has "$out" "context 90% full"; check $? "context_window in config.json sets the window" "$out"
+rm -f "$HOME/.jgoose/config.json"
+JGOOSE_CONTEXT_WINDOW=110 run "BASHCMD: echo hi"; has "$out" "context 90% full"; check $? "JGOOSE_CONTEXT_WINDOW sets the window" "$out"
 
 # a session that cannot be saved is said so
 run "hello"; [ "$(field "$out" session_saved)" = true ]; check $? "--json says the session was saved" "$out"

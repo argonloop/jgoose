@@ -17,7 +17,9 @@
 #       finish_reason and no [DONE]: half a sentence, or a whole-looking tool call write(drop.txt). Later ones: "whole answer"
 #   contains "MIDERR:<n>" -> the first n replies are HTTP 200 streams that carry an error event with code 502
 #   contains "MIDBAD" -> an error event with code 400 in the stream, every time
-#   contains "WAIT429" -> the first reply is HTTP 429 with "Retry-After: 3"
+#   contains "CTXFULL:<n>" -> HTTP 400 "context_length_exceeded" while the messages are over <n> bytes; a request to
+#                       summarize such a conversation gets the text "short summary"
+#   contains "WAIT429" -> the first reply is HTTP 429 with "Retry-After: 5"
 #   contains "EMPTYREPLY" -> a complete reply with no text and no tool call
 # GET /page -> "PAGE <query>"; GET /redir?<url> -> 302 to <url> (webfetch tests). Both are logged as {"get": path}.
 # GET /files/<name> -> that file from the folder in env FAKE_FILES (tests/update_test.sh).
@@ -241,12 +243,26 @@ class H(BaseHTTPRequestHandler):
             else:
                 self.sse([{"choices": [{"index": 0, "delta": {"content": "whole answer"}, "finish_reason": "stop"}]}, usage])
             return
+        if "CTXFULL:" in text:
+            if text.startswith("Summarize this conversation"):
+                self.sse([{"choices": [{"index": 0, "delta": {"content": "short summary"}, "finish_reason": "stop"}]}, usage])
+                return
+            size = len(json.dumps([m for m in msgs if m.get("role") != "system"]))
+            if size > int(text.split("CTXFULL:", 1)[1].split()[0]):
+                data = json.dumps({"error": {"message": "This model's maximum context length is 4096 tokens. However, your messages resulted in %d tokens." % (size // 4),
+                                             "type": "invalid_request_error", "code": "context_length_exceeded"}}).encode()
+                self.send_response(400)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
         if "WAIT429" in text:
             DROPS[text] = DROPS.get(text, 0) + 1
             if DROPS[text] == 1:
                 data = b'{"error":{"message":"slow down"}}'
                 self.send_response(429)
-                self.send_header("Retry-After", "3")
+                self.send_header("Retry-After", "5")
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()

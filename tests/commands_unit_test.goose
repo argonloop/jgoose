@@ -55,6 +55,17 @@ fn main() {
         check(config::provider_label(c) == "openai", "label openai");
         config::set_provider_defaults(c, "openrouter");
         check(c.provider == "openai" && c.base_url == "https://openrouter.ai/api/v1" && config::provider_label(c) == "openrouter", "openrouter defaults + label");
+        // the provider is told by the URL's host, not by the name showing up somewhere in the URL (issue #34)
+        check(jc::host_is("https://openrouter.ai/api/v1", "openrouter.ai") && jc::host_is("https://OpenRouter.ai:443/api", "openrouter.ai")
+              && jc::host_is("https://eu.openrouter.ai/api/v1", "openrouter.ai") && jc::host_is("https://u:p@openrouter.ai/x", "openrouter.ai")
+              && jc::host_is("openrouter.ai", "openrouter.ai"), "host_is: the host and its subdomains");
+        check(!jc::host_is("https://openrouter.ai.evil.example/v1", "openrouter.ai") && !jc::host_is("https://evil.example/openrouter.ai/v1", "openrouter.ai")
+              && !jc::host_is("https://openrouter.ai@evil.example/v1", "openrouter.ai") && !jc::host_is("https://notopenrouter.ai/v1", "openrouter.ai")
+              && !jc::host_is("https://evil.example/?u=https://openrouter.ai/", "openrouter.ai") && !jc::host_is("", "openrouter.ai"), "host_is: lookalikes are not the host");
+        c.base_url.clear(); c.base_url.append("https://openrouter.ai.evil.example/v1");
+        check(config::provider_label(c) == "openai" && !effort::openrouter(c), "a lookalike host is not openrouter");
+        c.base_url.clear(); c.base_url.append("https://evil.example/api.openai.com/v1");
+        check(!effort::openai_host(c), "a lookalike path is not api.openai.com");
         config::set_provider_defaults(c, "whatever"); check(c.provider == "anthropic" && config::provider_label(c) == "anthropic", "unknown -> anthropic"); }
     { var e: u8[>..] = [];
         check(config::fits("abc", 3, "x", e) && e.len == 0, "fits at cap");
@@ -94,7 +105,7 @@ fn main() {
         ::write_file(str(home, "/config.json"), "{\"max_tokens\": 999, \"junk\": [1]}");
         check(config::save_default(c), "save_default");
         let t = rd(str(home, "/config.json"));
-        check(t == "{\n  \"provider\":\"openai\",\n  \"model\":\"m\\\"q\",\n  \"max_tokens\":999\n}\n", str("save_default content: ", t));
+        check(t == "{\n  \"provider\":\"openai\",\n  \"model\":\"m\\\"q\",\n  \"max_tokens\":999,\n  \"junk\":[1]\n}\n", str("save_default content: ", t));
         c.base_url.clear(); c.base_url.append("http://localhost:1/v1"); c.fallback_model.append("fb@openai");
         config::save_default(c);
         let t2 = rd(str(home, "/config.json"));
@@ -102,9 +113,23 @@ fn main() {
         c.fallback_model.clear(); c.fallback_model.append("other");
         check(config::save_fallback(c), "save_fallback");
         let t3 = rd(str(home, "/config.json"));
-        check(t3 == "{\n  \"provider\":\"openai\",\n  \"model\":\"m\\\"q\",\n  \"base_url\":\"http://localhost:1/v1\",\n  \"max_tokens\":999,\n  \"fallback_model\":\"other\"\n}\n", str("save_fallback content: ", t3));
+        check(t3 == "{\n  \"provider\":\"openai\",\n  \"model\":\"m\\\"q\",\n  \"base_url\":\"http://localhost:1/v1\",\n  \"max_tokens\":999,\n  \"fallback_model\":\"other\",\n  \"junk\":[1]\n}\n", str("save_fallback content: ", t3));
         c.fallback_model.clear(); config::save_fallback(c);
         check(find(rd(str(home, "/config.json")), "fallback") < 0, "save_fallback removes when empty");
+        // keys jgoose does not write itself survive every writer
+        ::write_file(str(home, "/config.json"), "{\"provider\":\"openai\",\"model\":\"old\",\"context_window\":32000,\"mine\":{\"a\":[1,2]},\"max_tokens\":999}");
+        c.fallback_model.clear(); c.fallback_model.append("fb");
+        check(config::save_default(c), "save_default with unknown keys");
+        let u1 = rd(str(home, "/config.json"));
+        check(find(u1, "\"context_window\":32000") >= 0 && find(u1, "\"mine\":{\"a\":[1,2]}") >= 0 && find(u1, "\"max_tokens\":999") >= 0 && find(u1, "\"old\"") < 0, str("save_default keeps unknown keys: ", u1));
+        c.fallback_model.clear(); check(config::save_fallback(c), "save_fallback with unknown keys");
+        let u2 = rd(str(home, "/config.json"));
+        check(find(u2, "\"context_window\":32000") >= 0 && find(u2, "\"mine\":{\"a\":[1,2]}") >= 0 && find(u2, "fallback") < 0, str("save_fallback keeps unknown keys: ", u2));
+        check(config::save_member(c, "effort", "high") && find(rd(str(home, "/config.json")), "\"context_window\":32000") >= 0, "save_member keeps unknown keys");
+        { let u3 = rd(str(home, "/config.json")); var r2 = json::reader(u3); var n = 0; json::each_member(r2) { _k => n++; json::skip(r2); };
+          check(json::finish(r2) && n == 7, str("the result is valid JSON with every key once: ", n)); }
+        ::write_file(str(home, "/config.json"), "{broken");
+        check(!config::save_default(c) && !config::save_fallback(c) && rd(str(home, "/config.json")) == "{broken", "a broken config.json is not overwritten");
         ::write_file(str(home, "/config.json"), "");
         c.fallback_model.append("z"); config::save_fallback(c);
         check(rd(str(home, "/config.json")) == "{\n  \"fallback_model\":\"z\"\n}\n", "save_fallback on empty file");

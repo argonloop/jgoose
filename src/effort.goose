@@ -15,13 +15,15 @@ fn set(s: const u8[:]) -> bool {
     return false;
 }
 
-fn openrouter(cfg: const jc::Config&) -> bool { return find(cfg.base_url, "openrouter.ai") >= 0; }
+fn openrouter(cfg: const jc::Config&) -> bool { return jc::host_is(cfg.base_url, "openrouter.ai"); }
+// The OpenAI API itself (also when no base URL is set), not another server that speaks its protocol.
+fn openai_host(cfg: const jc::Config&) -> bool { return cfg.base_url.len == 0 || jc::host_is(cfg.base_url, "api.openai.com"); }
 // Only OpenRouter and OpenAI get the level. Other servers may reject unknown members. The Anthropic API is left out on
 // purpose: some of its models refuse the setting, and with thinking on it wants the thinking blocks back after a tool
 // call, which jgoose does not keep.
 fn sent_to(cfg: const jc::Config&) -> bool {
     guard cfg.provider != "anthropic" && cfg.provider != "claude" else { return false; }
-    return openrouter(cfg) || cfg.base_url.len == 0 || find(cfg.base_url, "api.openai.com") >= 0;
+    return openrouter(cfg) || openai_host(cfg);
 }
 // Request members for the chat/completions APIs.
 fn openai(cfg: const jc::Config&, out: u8[>..]&) {

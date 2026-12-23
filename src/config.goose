@@ -319,48 +319,96 @@ fn provider_label(cfg: const jc::Config&) -> const u8[:] {
     if oauth::supported(cfg.provider) { return cfg.provider[..]; }
     if cfg.provider == "claude" { return "claude"; }
     if cfg.provider == "local" { return "local"; }
-    if find(cfg.base_url, "openrouter.ai") >= 0 { return "openrouter"; }
+    if jc::host_is(cfg.base_url, "openrouter.ai") { return "openrouter"; }
     if cfg.provider == "anthropic" { return "anthropic"; }
     return "openai";
 }
 
-// Persists the current provider + model to <home>/config.json so the next jgoose start uses it.
-// Keeps max_tokens from the existing file; writes base_url only when it is not the provider default.
-fn save_default(cfg: const jc::Config&) -> bool {
-    let path = str(cfg.home, "/config.json");
-    var max_tok: i64     = 0;
-    var text:    u8[>..] = [];
-    if ::read_file(path, text) {
-        var r = json::reader(text);
-        json::each_member(r) { key => if key == "max_tokens" { max_tok = json::read_int(r); } else { json::skip(r); } };
+// Changes to members of config.json, one per line as "<mode><name>\t<raw JSON value>": SET writes raw, DROP removes
+// the member, KEEP leaves it as the file has it and only fixes its place in the file.
+let SET:  u8 = 'S';
+let DROP: u8 = 'D';
+let KEEP: u8 = 'K';
+fn edit_str(edits: u8[>..]&, name: const u8[:], value: const u8[:]) {   // a string member; an empty value removes it
+    edits.push(if value.len > 0 { SET } else { DROP }); edits.append(name); edits.push('\t');
+    if value.len > 0 { json::format_string(edits, value); }
+    edits.push('\n');
+}
+fn edit_keep(edits: u8[>..]&, name: const u8[:]) { edits.push(KEEP); edits.append(name); edits.append("\t\n"); }
+fn edit_drop(edits: u8[>..]&, name: const u8[:]) { edits.push(DROP); edits.append(name); edits.append("\t\n"); }
+
+// The raw JSON value of member name in text; strings are written out again, so an escaped one comes out plain.
+fn raw_member(text: const u8[:], name: const u8[:], out: u8[>..]&) -> bool {
+    var found = false;
+    var r = json::reader(text);
+    json::each_member(r) { key =>
+        let hit = !found && key == name;
+        let a = r.pos;
+        json::skip(r);
+        if hit && r.pos > a { found = true; out.append(trim(text[a..r.pos])); }
+    };
+    if found && out.len > 0 && out[0] == '"' {
+        var r2 = json::reader(out); var scratch: u8[>..] = []; var plain: u8[>..] = [];
+        plain.append(json::read_string(r2, scratch));
+        out.clear(); json::format_string(out, plain);
     }
-    let label = provider_label(cfg);
-    var def = new_config();
-    set_provider_defaults(def, label);
-    var out: u8[>..] = [];
-    out.append("{\n  "); json::format_key(out, "provider"); json::format_string(out, label);
-    out.append(",\n  "); json::format_key(out, "model"); json::format_string(out, cfg.model);
-    if cfg.base_url != def.base_url { out.append(",\n  "); json::format_key(out, "base_url"); json::format_string(out, cfg.base_url); }
-    if max_tok > 0 { out.append(",\n  "); json::format_key(out, "max_tokens"); json::format_int(out, max_tok); }
-    if cfg.fallback_model.len > 0 { out.append(",\n  "); json::format_key(out, "fallback_model"); json::format_string(out, cfg.fallback_model); }
-    keep_router_keys(text, out);
+    return found;
+}
+
+fn emit_edit(text: const u8[:], e: const u8[:], body: u8[>..]&) {
+    guard e.len > 1 else { return; }
+    let name, raw, _f = split_once(e[1..], '\t');
+    if e[0] == SET { body.append(",\n  "); json::format_key(body, name); body.append(raw); }
+    else if e[0] == KEEP {
+        var v: u8[>..] = [];
+        if raw_member(text, name, v) { body.append(",\n  "); json::format_key(body, name); body.append(v); }
+    }
+}
+
+// The only writer of <home>/config.json. The first `head` edits are written first, in their order, then every member
+// of the file that no edit names, untouched and in the file's order, then the rest of the edits. So a key jgoose does
+// not know (or one a newer jgoose wrote) is never lost. False, with the file left alone, when it is not valid JSON.
+fn write_config(cfg: const jc::Config&, edits: const u8[:], head: i64) -> bool {
+    let path = str(cfg.home, "/config.json");
+    var text: u8[>..] = [];
+    var rest: u8[>..] = [];
+    if ::read_file(path, text) && trim(text).len > 0 {
+        var r = json::reader(text);
+        json::each_member(r) { key =>
+            var k: u8[>..] = []; k.append(key);
+            var named = false;
+            each_split(edits, '\n') { if it.len > 1 { let n, _v, _f = split_once(it[1..], '\t'); if n == k { named = true; } } };
+            let a = r.pos;
+            json::skip(r);
+            if !named && r.pos > a { rest.append(",\n  "); json::format_key(rest, k); rest.append(trim(text[a..r.pos])); }
+        };
+        if !json::finish(r) { return false; }
+    } else { text.clear(); }
+    var body: u8[>..] = [];   // every member as ",\n  key: value"; the leading comma is dropped below
+    var i = 0;
+    each_split(edits, '\n') { if i < head { emit_edit(text, it, body); } i++; };
+    body.append(rest);
+    i = 0;
+    each_split(edits, '\n') { if i >= head { emit_edit(text, it, body); } i++; };
+    var out: u8[>..] = []; out.push('{');
+    if body.len > 0 { out.append(body[1..]); }
     out.append("\n}\n");
     return ::write_file_atomic(path, out);
 }
 
-// Re-emits the models-lane keys (budget, router, router_cheap, router_strong) and the /ui keys of an existing
-// config.json as ",\n  "key": <raw value>" so save_default/save_fallback do not drop them.
-fn keep_router_keys(text: const u8[:], out: u8[>..]&) {
-    guard text.len > 0 else { return; }
-    var r = json::reader(text);
-    json::each_member(r) { key =>
-        let keep = key == "budget" || key == "effort" || key == "thinking" || key == "router" || key == "router_cheap" || key == "router_strong"
-            || key == "theme" || key == "spinner" || key == "ui" || key == "tui" || key == "appearance";
-        var k: u8[>..] = []; k.append(key);
-        let a = r.pos;
-        json::skip(r);
-        if keep && r.pos > a { out.append(",\n  "); json::format_key(out, k); out.append(trim(text[a..r.pos])); }
-    };
+// Persists the current provider + model to <home>/config.json so the next jgoose start uses it.
+// Writes base_url only when it is not the provider default; every other key of the file stays.
+fn save_default(cfg: const jc::Config&) -> bool {
+    let label = provider_label(cfg);
+    var def = new_config();
+    set_provider_defaults(def, label);
+    var edits: u8[>..] = [];
+    edit_str(edits, "provider", label);
+    edit_str(edits, "model", cfg.model);
+    edit_str(edits, "base_url", if cfg.base_url != def.base_url { cfg.base_url[..] } else { "" });
+    edit_keep(edits, "max_tokens");
+    edit_str(edits, "fallback_model", cfg.fallback_model);
+    return write_config(cfg, edits, 99);
 }
 
 // Writes the /effort choice into <home>/config.json and keeps every other key as it is. False when the file is broken.
@@ -369,78 +417,31 @@ fn save_effort(cfg: const jc::Config&) -> bool { return save_member(cfg, "effort
 fn save_thinking(cfg: const jc::Config&) -> bool { return save_member(cfg, "thinking", if look::think_full { "full" } else { "" }); }
 // Sets one string member of <home>/config.json, or removes it when value is empty, keeping every other key.
 fn save_member(cfg: const jc::Config&, name: const u8[:], value: const u8[:]) -> bool {
-    let path = str(cfg.home, "/config.json");
-    var text: u8[>..] = [];
-    var body: u8[>..] = [];   // every member as ",\n  key: value"; the leading comma is dropped below
-    if ::read_file(path, text) && trim(text).len > 0 {
-        var r = json::reader(text);
-        json::each_member(r) { key =>
-            var k: u8[>..] = []; k.append(key);
-            let a = r.pos;
-            json::skip(r);
-            if k != name && r.pos > a { body.append(",\n  "); json::format_key(body, k); body.append(trim(text[a..r.pos])); }
-        };
-        if !json::finish(r) { return false; }
-    }
-    if value.len > 0 { body.append(",\n  "); json::format_key(body, name); json::format_string(body, value); }
-    var out: u8[>..] = []; out.push('{');
-    if body.len > 0 { out.append(body[1..]); }
-    out.append("\n}\n");
-    return ::write_file_atomic(path, out);
+    var edits: u8[>..] = [];
+    edit_str(edits, name, value);
+    return write_config(cfg, edits, 0);
 }
 
 // Writes the /ui choice into <home>/config.json and keeps every other key as it is. False when the file is broken.
 fn save_theme(cfg: const jc::Config&) -> bool {
-    let path = str(cfg.home, "/config.json");
-    var text: u8[>..] = [];
-    var out:  u8[>..] = []; out.append("{\n  ");
-    if ::read_file(path, text) && trim(text).len > 0 {
-        var r = json::reader(text);
-        json::each_member(r) { key =>
-            var k: u8[>..] = []; k.append(key);
-            let a = r.pos;
-            json::skip(r);
-            if k != "appearance" && k != "theme" && k != "spinner" && k != "ui" && k != "tui" && r.pos > a { json::format_key(out, k); out.append(trim(text[a..r.pos])); out.append(",\n  "); }
-        };
-        if !json::finish(r) { return false; }
-    }
-    if theme::chosen && look::workspace != 0 { json::format_key(out, "appearance"); json::format_string(out, if theme::light { "light" } else { "dark" }); out.append(",\n  "); }   // without it the terminal decides
+    var edits: u8[>..] = [];
+    edit_str(edits, "appearance", if theme::chosen && look::workspace != 0 { if theme::light { "light" } else { "dark" } } else { "" });   // without it the terminal decides
     if look::workspace == 0 {
-        json::format_key(out, "theme"); json::format_string(out, theme::COLORS[theme::color]);
-        out.append(",\n  "); json::format_key(out, "spinner"); json::format_string(out, theme::SHAPES[theme::shape]);
-        out.append(",\n  "); json::format_key(out, "ui"); json::format_string(out, look::NAMES[look::cur]);
-    } else { json::format_key(out, "tui"); json::format_string(out, look::VIEWS[look::workspace]); }
-    out.append("\n}\n");
-    return ::write_file_atomic(path, out);
+        edit_str(edits, "theme", theme::COLORS[theme::color]);
+        edit_str(edits, "spinner", theme::SHAPES[theme::shape]);
+        edit_str(edits, "ui", look::NAMES[look::cur]);
+        edit_drop(edits, "tui");
+    } else {
+        edit_drop(edits, "theme"); edit_drop(edits, "spinner"); edit_drop(edits, "ui");
+        edit_str(edits, "tui", look::VIEWS[look::workspace]);
+    }
+    return write_config(cfg, edits, 0);
 }
 
-// Writes cfg.fallback_model into <home>/config.json as "fallback_model" (removed when empty),
-// keeping the file's provider, model, base_url and max_tokens.
+// Writes cfg.fallback_model into <home>/config.json as "fallback_model" (removed when empty), keeping every other key.
 fn save_fallback(cfg: const jc::Config&) -> bool {
-    let path = str(cfg.home, "/config.json");
-    var prov:    u8[>..] = []; var model: u8[>..] = []; var url: u8[>..] = [];
-    var max_tok: i64     = 0;
-    var text:    u8[>..] = [];
-    if ::read_file(path, text) {
-        var r = json::reader(text);
-        var scratch: u8[>..] = [];
-        json::each_member(r) { key =>
-            if key == "provider" { prov.append(json::read_string(r, scratch)); }
-            else if key == "model" { model.append(json::read_string(r, scratch)); }
-            else if key == "base_url" { url.append(json::read_string(r, scratch)); }
-            else if key == "max_tokens" { max_tok = json::read_int(r); }
-            else { json::skip(r); }
-        };
-    }
-    var body: u8[>..] = [];   // every member as ",\n  key: value"; the leading comma is dropped below
-    if prov.len > 0 { body.append(",\n  "); json::format_key(body, "provider"); json::format_string(body, prov); }
-    if model.len > 0 { body.append(",\n  "); json::format_key(body, "model"); json::format_string(body, model); }
-    if url.len > 0 { body.append(",\n  "); json::format_key(body, "base_url"); json::format_string(body, url); }
-    if max_tok > 0 { body.append(",\n  "); json::format_key(body, "max_tokens"); json::format_int(body, max_tok); }
-    if cfg.fallback_model.len > 0 { body.append(",\n  "); json::format_key(body, "fallback_model"); json::format_string(body, cfg.fallback_model); }
-    keep_router_keys(text, body);
-    var out: u8[>..] = []; out.push('{');
-    if body.len > 0 { out.append(body[1..]); }
-    out.append("\n}\n");
-    return ::write_file_atomic(path, out);
+    var edits: u8[>..] = [];
+    edit_keep(edits, "provider"); edit_keep(edits, "model"); edit_keep(edits, "base_url"); edit_keep(edits, "max_tokens");
+    edit_str(edits, "fallback_model", cfg.fallback_model);
+    return write_config(cfg, edits, 99);
 }

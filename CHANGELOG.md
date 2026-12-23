@@ -29,6 +29,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - With `--yes` and no `bwrap`, jgoose no longer falls back to `unshare -rn`, which cuts the network but leaves file writes unrestricted. Shell commands are blocked instead, unless `JGOOSE_SANDBOX_UNSHARE=1` accepts the weaker sandbox.
 - A session can be open in one jgoose at a time. Resuming a session that another jgoose has open is refused, so two runs no longer overwrite each other's saves.
 - Session files now carry a format number (`{"format":2,"messages":[...]}`). Older files, a bare array, still load; a file from a newer jgoose is refused with a clear message instead of being half-read.
+- The provider is told from the host of the base URL, not from the name appearing anywhere in it, so `https://openrouter.ai.example.com` or a path containing `api.openai.com` is no longer treated as OpenRouter or OpenAI (#34).
+- `/model`, `/fallback`, `/effort`, `/thinking` and `/ui` now write `config.json` through one writer that keeps every key it does not know, such as `context_window`. Before, `/model` and `/fallback` dropped them. A `config.json` that is not valid JSON is left alone instead of being overwritten.
 
 ## [0.6.0] - 2026-12-23
 

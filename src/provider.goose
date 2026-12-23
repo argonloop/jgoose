@@ -296,10 +296,10 @@ fn openai_body(cfg: const jc::Config&, system: const u8[:], tools_json: const u8
     json::format_key(out, "model"); json::format_string(out, cfg.model);
     if cfg.max_tokens > 0 || raised > 0 {
         // api.openai.com rejects max_tokens for newer models (gpt-5+, o-series); OpenRouter etc. take max_tokens.
-        out.push(','); json::format_key(out, if cfg.base_url.len == 0 || find(cfg.base_url, "api.openai.com") >= 0 { "max_completion_tokens" } else { "max_tokens" }); json::format_int(out, out_limit(cfg));
+        out.push(','); json::format_key(out, if effort::openai_host(cfg) { "max_completion_tokens" } else { "max_tokens" }); json::format_int(out, out_limit(cfg));
     }
     out.append(",\"stream\":true,\"stream_options\":{\"include_usage\":true}");
-    if find(cfg.base_url, "openrouter.ai") >= 0 {
+    if effort::openrouter(cfg) {
         out.append(",\"usage\":{\"include\":true}");
         // Claude models cache only on request; the others do it by themselves.
         if (starts_with(cfg.model, "anthropic/") || starts_with(cfg.model, "~anthropic/")) && caches(tools_json) { out.push(','); out.append(CACHE_MARK); }

@@ -285,6 +285,7 @@ fn usage() {
     print("  watch <glob>... -p TASK [--yes] [--debounce ms]   rerun TASK headlessly when matching files change");
     print("  hook install|uninstall pre-commit [--task T] [--force]   review staged diffs; a reply starting BLOCK stops the commit");
     print("  ssh [--forward-keys] HOST [args...]   copy or install jgoose on HOST, then run it there over ssh -t");
+    print("  update [--yes]                     update jgoose the way it was installed (Homebrew or install.sh)");
     print("  keys init|show                     ML-KEM-768 + ML-DSA-65 keys; when present, sessions are saved encrypted and signed");
     print("  audit [verify] [SESSION]           show or verify the hash-chained tool audit log");
     print("  receipt [list | FILE | verify FILE [--pub KEY]]   receipts written by --until");

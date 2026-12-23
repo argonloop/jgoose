@@ -86,6 +86,16 @@ For Claude subscription OAuth, install [Claude Code](https://code.claude.com/doc
 start `jgoose`, and run `/login claude`. Already signed in? Use `/model sonnet@claude`.
 The CLI handles OAuth and inference; `/auth` checks status. [Details](docs/oauth.md#claude).
 
+### Updating
+
+From 0.6.1 on, one command updates jgoose the way it was installed, with Homebrew or with the installer into the same folder:
+
+```sh
+jgoose update                    # asks first when it runs the installer; --yes skips the question
+```
+
+An older version is updated the way you installed it: run the `curl` line above again, with the same `JGOOSE_INSTALL_DIR` if you set one, or `brew update && brew upgrade jgoose`. Your sessions, settings and keys stay. Restart open jgoose windows afterwards, and check with `jgoose --version`.
+
 ## Usage
 
 ```sh
@@ -308,6 +318,8 @@ Environment variables: `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY` and `OPENAI_API
 Every HTTPS connection jgoose makes (model providers, MCP over HTTP, web fetch and search, pricing) agrees its session keys with a hybrid post-quantum key exchange: X25519MLKEM768, which pairs classical X25519 with ML-KEM-768 (FIPS 203). Prompts, code and API keys recorded in transit today stay unreadable even to a future quantum computer ("harvest now, decrypt later").
 
 This is enforced, not just offered. jgoose offers only ML-KEM groups, so a server without them fails the handshake and the request is refused with a hint. Plain `http://` is refused except to localhost. A build whose TLS library has no ML-KEM (macOS system libcurl uses LibreSSL) refuses HTTPS instead of falling back. Anthropic, OpenAI and OpenRouter support it. Some sites, such as github.com at the time of writing, do not, which affects `webfetch` of those sites.
+
+`jgoose update` is an exception: github.com does not support ML-KEM yet, so the installer it runs downloads the release with your system's `curl` over classical TLS and checks its SHA-256. jgoose says so and asks first. Homebrew uses its own connections.
 
 ```sh
 jgoose --tls-info                # TLS library and the active policy

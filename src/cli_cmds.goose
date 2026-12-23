@@ -4,6 +4,7 @@ import std;
 import os;
 import src.sys;
 import src.mcp_rpc;
+import src.update;
 
 let HOOK_MARK = "# jgoose-hook: pre-commit";
 let DEFAULT_HOOK_TASK = "Review this staged git diff (in <stdin>) for bugs, leaked secrets and broken code. Reply BLOCK on the first line followed by the reasons if this commit must not go in; otherwise reply OK on the first line with a one-line summary.";
@@ -26,6 +27,10 @@ fn maybe_run() -> i32 {
     if a[1] == "watch" { return watch(a); }
     if a[1] == "hook" { return hook(a); }
     if a[1] == "ssh" { return ssh(a); }
+    if a[1] == "update" {
+        var rest: const u8[:][>..] = []; for i in 2..a.len { rest.push(a[i]); }
+        if update::ours(rest) { return update::cli(rest); }
+    }
     return -1;
 }
 

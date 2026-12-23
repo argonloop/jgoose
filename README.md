@@ -14,7 +14,7 @@ It is one small native binary with a full-screen chat, file and shell tools, MCP
 
 ```
  ╭──────────────────────────────────────────────────────────────────────╮
- │    __     jgoose v0.5.0                                              │
+ │    __     jgoose v0.6.0                                              │
  │  >(o )___ model openrouter · deepseek/deepseek-v4.1-flash-1214       │
  │   ( ._> / cwd   ~/code/my-app                                        │
  │    `---'  session 20261220-072355-c347                               │
@@ -58,7 +58,7 @@ brew install argonloop/tap/jgoose
 Pin a version or pick the install directory:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/argonloop/jgoose/master/install.sh | JGOOSE_VERSION=0.5.0 JGOOSE_INSTALL_DIR=/usr/local/bin sh
+curl -fsSL https://raw.githubusercontent.com/argonloop/jgoose/master/install.sh | JGOOSE_VERSION=0.6.0 JGOOSE_INSTALL_DIR=/usr/local/bin sh
 ```
 
 <!-- coderabbit-ai-generated:v1 -->
@@ -68,7 +68,7 @@ curl -fsSL https://raw.githubusercontent.com/argonloop/jgoose/master/install.sh 
 To install an archive you built with `scripts/release.sh` or downloaded yourself, pass its path explicitly:
 
 ```sh
-./install.sh dist/jgoose-0.5.0-linux-x86_64.tar.gz
+./install.sh dist/jgoose-0.6.0-linux-x86_64.tar.gz
 ```
 
 With no archive argument, the installer downloads the release archive for your OS and CPU. Set `JGOOSE_REPO` to download from a different `owner/repo` and `JGOOSE_VERSION` to pin the download. The installer requires a matching entry in `SHA256SUMS` before extraction. For local installs, keep `SHA256SUMS` beside the archive. It installs to `~/.local/bin/jgoose` by default; set `JGOOSE_INSTALL_DIR` to change the destination.

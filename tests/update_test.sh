@@ -86,19 +86,13 @@ if [ "$(id -u)" != 0 ]; then
     [ $rc = 1 ] && has "$o" "may not write"; check $? "a folder without write access: says so" "$o"
 fi
 
-# ---- the script is only run from a private folder ----
-if [ "$(id -u)" != 0 ]; then
-    o=$(JGOOSE_HOME=/usr "$mine" update --yes 2>&1 </dev/null); rc=$?
-    [ $rc = 1 ] && same && has "$o" "not a private folder"; check $? "a jgoose home of another user: the installer is not run" "$o"
-fi
-chmod 777 "$JGOOSE_HOME"
-
 # ---- the update ----
-export JGOOSE_VERSION=0.5.0   # a pinned version in the environment does not hold it back
+# neither a pinned version nor another repo in the environment changes what it installs
+export JGOOSE_VERSION=0.5.0 JGOOSE_REPO=someone/else
+before=$(ls -A "$JGOOSE_HOME" 2>/dev/null)
 o=$("$mine" update --yes 2>&1 </dev/null); rc=$?
 [ $rc = 0 ] && [ "$("$mine" --version)" = "jgoose 9.9.9" ]; check $? "install.sh replaces the copy in its own folder, spaces included" "$o"
-[ -z "$(ls "$JGOOSE_HOME" | grep '^install-')" ]; check $? "the downloaded installer is removed"
-[ "$(ls -ld "$JGOOSE_HOME" | cut -c1-10)" = "drwx------" ]; check $? "a jgoose home that others could write to is made private first" "$(ls -ld "$JGOOSE_HOME")"
+[ "$(ls -A "$JGOOSE_HOME" 2>/dev/null)" = "$before" ]; check $? "the installer is never written to the jgoose home" "$(ls -A "$JGOOSE_HOME" 2>/dev/null)"
 o=$("$bin" update --help 2>&1); has "$o" "usage: jgoose update"; check $? "--help" "$o"
 
 if [ $fails = 0 ]; then echo "update_test: all passed"; else echo "$fails failed"; exit 1; fi

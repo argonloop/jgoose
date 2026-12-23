@@ -6,8 +6,6 @@ import std;
 import os;
 import src.types;
 import src.sys;
-import src.config;
-import src.pqcrypto;
 import src.mcp_rpc;
 import src.ui;
 
@@ -69,14 +67,11 @@ fn cli(argv: const u8[:][:]) -> i32 {
         ::write_stderr(str("jgoose: cannot download the installer (", if status > 0 { str("HTTP ", status) } else { str(trim(body)) }, "). By hand:\n  ", hand, "\n"));
         return 1;
     }
-    var cfg = config::new_config(); config::home_only(cfg); ::make_dir(cfg.home);
-    // The script is run from here, so nobody else may be able to change it first.
-    guard pq::native_mkdir_private(cfg.home, 1) == 0 else { ::write_stderr(str("jgoose: ", cfg.home, " is not a private folder of yours, so the installer is not run from it. By hand:\n  ", hand, "\n")); return 1; }
-    let file = str(cfg.home, "/install-", sys::getpid(), ".sh");
-    guard ::write_file_atomic(file, body) else { ::write_stderr(str("jgoose: cannot write ", file, "\n")); return 1; }
-    var cmd: u8[>..] = []; cmd.append("JGOOSE_VERSION= JGOOSE_INSTALL_DIR="); mcprpc::shell_quote(cmd, dir); cmd.append(" sh "); mcprpc::shell_quote(cmd, file);
+    // The script goes to sh as an argument, never through a file that somebody else could swap before it runs.
+    // The two empty settings make it the latest release of argonloop/jgoose, whatever the environment says.
+    var cmd: u8[>..] = []; cmd.append("JGOOSE_REPO= JGOOSE_VERSION= JGOOSE_INSTALL_DIR="); mcprpc::shell_quote(cmd, dir);
+    cmd.append(" sh -c "); mcprpc::shell_quote(cmd, body);
     let rc = sys::system(cmd);
-    ::delete_file(file);
     if rc != 0 { ::write_stderr("jgoose: the installer failed. Check which version you have with jgoose --version\n"); return 1; }
     ::write_stdout("Restart open jgoose windows to use it.\n");
     return 0;

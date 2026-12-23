@@ -689,7 +689,7 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
         }
         guard save_bookmarks(cfg, bms) else { ui::error("cannot write bookmarks.json"); return NONE; }
         // make sure the session itself exists on disk so it can be resumed
-        if cmd == "save" && history.len > 0 { session::save(cfg, history); }
+        if cmd == "save" && history.len > 0 { guard agent::save_session(cfg, history) else { ui::error(str("cannot save session ", cfg.session_id)); return NONE; } }
         if cmd == "save" && arg.len > 0 { ui::info(str("saved ", cfg.session_id, " as \"", arg, "\"")); }
         else if cmd == "save" { ui::info(str("saved ", cfg.session_id)); }
         else if cmd == "unsave" { ui::info("bookmark removed"); }

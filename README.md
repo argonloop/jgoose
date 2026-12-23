@@ -112,7 +112,7 @@ jgoose -p "bump the version" --yes --json
 git diff | jgoose -p - --model anthropic/claude-sonnet-5.5@openrouter
 ```
 
-`--json` prints one object: `{"result", "session", "model", "usage": {"input_tokens", "output_tokens"}, "cost_usd", "is_error"}`.
+`--json` prints one object: `{"result", "session", "model", "usage": {"input_tokens", "output_tokens"}, "cost_usd", "is_error", "session_saved"}`. `session_saved` is false when the conversation could not be written to disk.
 
 `--stream-json` prints one event per line: `start`, `text` (a piece of the reply), `tool_start`, `tool_end`, `retry` (the reply starts again, so text may repeat) and last `result`, with the same fields as `--json`. `result` always holds the complete final answer.
 

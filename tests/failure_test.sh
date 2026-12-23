@@ -35,4 +35,18 @@ has "$out" '"type":"retry"' && has "$out" '"result":"whole answer"'; check $? "-
 
 run "EMPTYREPLY"; [ $rc != 0 ] && [ "$(field "$out" is_error)" = true ] && has "$out" "empty reply"; check $? "an empty reply is an error in headless mode" "rc=$rc $out"
 
+# a session that cannot be saved is said so
+run "hello"; [ "$(field "$out" session_saved)" = true ]; check $? "--json says the session was saved" "$out"
+rm -rf "$HOME/.jgoose/sessions"; : > "$HOME/.jgoose/sessions"   # a file where the folder should be (jgoose resets folder modes at start)
+run "hello"; [ "$(field "$out" session_saved)" = false ] && has "$out" "could not be saved" && [ "$(printf '%s' "$out" | grep -c 'could not be saved')" = 1 ]; check $? "a failed save is reported once, and in --json" "$out"
+rm -f "$HOME/.jgoose/sessions"; mkdir -p "$HOME/.jgoose/sessions"
+
+# every step is saved, in --plain mode too: a kill during a turn keeps the steps before it
+rm -f "$HOME"/.jgoose/sessions/*
+( printf 'SEQ: [["bash",{"command":"echo one"}],["bash",{"command":"sleep 37.31"}]]\n'; sleep 37.31 ) | "$bin" --plain --yes --no-sandbox >/dev/null 2>&1 &
+pid=$!
+for i in $(seq 50); do grep -qs 'echo one' "$HOME"/.jgoose/sessions/*.json 2>/dev/null && break; sleep 0.2; done
+pkill -9 -P $pid 2>/dev/null; kill -9 $pid 2>/dev/null; pkill -9 -f "sleep 37.31" 2>/dev/null
+grep -qs 'echo one' "$HOME"/.jgoose/sessions/*.json; check $? "a kill during an interactive turn keeps the steps already done" "$(ls "$HOME/.jgoose/sessions")"
+
 [ $fails = 0 ]

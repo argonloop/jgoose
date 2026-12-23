@@ -5,6 +5,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ## [Unreleased]
 
 ### Added
+- The `claude` provider shows the reply as it arrives, in the chat window and in headless mode.
 - `jgoose -p` shows the reply as it arrives when stdout is a terminal. Pipes and `--json` still get only the final answer. New `--stream-json` prints one JSON event per line.
 - `jgoose update` updates jgoose the way it was installed, with Homebrew or `install.sh`. The README explains how to update older versions.
 

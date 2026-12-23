@@ -6,6 +6,7 @@ import json;
 import src.sys;
 import src.ui;
 import src.tui_view;
+import src.claude_stream;
 
 // Don't let API keys intended for @anthropic silently change the billing source.
 // The repo is untrusted: --safe-mode still applies the env block of its .claude/settings.json, which could
@@ -18,7 +19,8 @@ fn no_mentions(js: const u8[:], out: u8[>..]&) {
     for c in js { if c == '@' { out.append("\\u0040"); } else { out.push(c); } }
 }
 
-fn run(args: const u8[:], input: const u8[:], seconds: i64, out: u8[>..]&) -> i32 {
+// live: the output is stream-json. Text is shown as it arrives, and out gets only the final result line.
+fn run(args: const u8[:], input: const u8[:], seconds: i64, out: u8[>..]&, live: bool = false) -> i32 {
     let h = sys::proc_open(str(CLI, args), "", 0);
     guard h >= 0 else { return -1; }
     let sent = sys::proc_write(h, input);
@@ -28,8 +30,10 @@ fn run(args: const u8[:], input: const u8[:], seconds: i64, out: u8[>..]&) -> i3
     while rc == 1 && ::time() < end && out.len < 16777216 {
         if seconds > 10 && ui::poll_cancel() { sys::proc_close(h); return -2; }
         rc = sys::proc_read(h, 100, out);
+        if live { cstream::feed(out, false); }
         ui::tick();
     }
+    if live { cstream::feed(out, true); out.clear(); out.append(cstream::closing); }
     let code = sys::proc_exit_code(h);
     sys::proc_close(h);
     if code == 127 { return 127; }

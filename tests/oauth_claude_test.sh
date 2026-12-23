@@ -29,7 +29,7 @@ elif args == ['auth', 'logout']:
 else:
     assert state.exists() and '--no-session-persistence' in args and '--strict-mcp-config' in args
     assert args[args.index('--tools')+1] == '' and args[args.index('--model')+1] == os.getenv('WANT_MODEL', 'sonnet')
-    assert '--json-schema' in args and 'test prompt' not in ' '.join(args)
+    assert args[args.index('--output-format')+1] == 'stream-json' and '--json-schema' in args and 'test prompt' not in ' '.join(args)
     raw = sys.stdin.read()
     assert '@' not in raw  # claude -p would attach the file behind an @path
     data = json.loads(raw.split('\n', 1)[1])
@@ -40,7 +40,7 @@ else:
         reply = dict(text='done', tool='', arguments='{}')
     else:
         reply = dict(text='', tool='read', arguments=json.dumps(dict(file_path='fixture.txt')))
-    print(json.dumps(dict(structured_output=reply, usage=dict(input_tokens=12, output_tokens=5))))
+    print(json.dumps(dict(type='result', structured_output=reply, usage=dict(input_tokens=12, output_tokens=5))))
 PY
 chmod +x claude
 echo 'fixture content' > fixture.txt

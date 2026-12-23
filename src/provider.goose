@@ -6,6 +6,7 @@ import src.types;
 import src.sys;
 import src.oauth;
 import src.oauth_claude;
+import src.claude_stream;
 import src.ui;
 import src.pricing;
 import src.config;
@@ -765,7 +766,8 @@ fn claude_reply(raw: const u8[:], tools: const u8[:], history: jc::Msg[>..]&, us
         blocks.push(jc::Block { kind: jc::TOOL_USE, is_error: false, id: str("cli_", history.len), name: name, text: args });
     }
     usage.input_tokens += input; usage.last_input_tokens = last_prompt_tokens(u); usage.output_tokens += output; usage.cost_usd += cost;
-    if text.len > 0 { ui::stream_text(text); }
+    var full: u8[>..] = []; full.append(text);   // a copy: showing text can redraw the chat window
+    cstream::finish(full);   // what was not shown live
     history.push(jc::Msg { role: jc::ASSISTANT, blocks: copy(blocks) });
     return true;
 }
@@ -775,14 +777,15 @@ fn claude_turn(cfg: const jc::Config&, system: const u8[:], tools: const u8[:], 
     let auth = oclaude::status();
     guard auth == "signed in" else { format(err, "Claude: ", auth, "; use /login claude"); return false; }
     var cmd: u8[>..] = [];
-    format(cmd, "-p --output-format json --tools '' --strict-mcp-config --disable-slash-commands --no-session-persistence --model '", cfg.model, "'");
+    format(cmd, "-p --output-format stream-json --verbose --include-partial-messages --tools '' --strict-mcp-config --disable-slash-commands --no-session-persistence --model '", cfg.model, "'");
     if trim(tools).len > 2 { format(cmd, " --json-schema '", CLAUDE_SCHEMA, "'"); }
     var prompt: u8[>..] = [];
     prompt.append("Respond as the assistant to the following conversation. Follow its system instructions. For structured output, return text, tool (empty for final answers), and arguments (JSON object encoded as a string). Only request tools listed in the conversation.\n");
     var body: u8[>..] = []; anthropic_body(cfg, system, tools, history, body);
     oclaude::no_mentions(body, prompt);
     var raw: u8[>..] = [];
-    let rc = oclaude::run(cmd, prompt, 600, raw);
+    cstream::begin(trim(tools).len > 2);
+    let rc = oclaude::run(cmd, prompt, 600, raw, true);
     if rc == -2 { stopped = true; err.append("cancelled"); return false; }
     guard rc == 0 else { format(err, "Claude CLI failed (exit ", rc, "); check /auth and /model"); return false; }
     return claude_reply(raw, tools, history, usage, err);

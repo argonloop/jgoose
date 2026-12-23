@@ -7,6 +7,7 @@ import src.types;
 import src.sys;
 import src.ui;
 import src.config;
+import src.router;
 import src.mcp_rpc;
 import src.pqcrypto;
 import src.tui_view;
@@ -112,6 +113,10 @@ fn kill_all(kids: Child[>..<]&) {
     }
 }
 
+// --budget covers the children too. The agent sets parent_spent before the call and adds `spent` to its usage after it.
+var parent_spent: f64 = 0.0;   // cost of the run so far
+var spent:        f64 = 0.0;   // cost of the children of calls the agent has not counted yet
+
 // Runs the subagent tool: spawns `jgoose -p <task> --json --mode M [--yes] [--allow ..]` children (parallel), appends their results.
 fn exec(cfg: const jc::Config&, input: const u8[:], out: u8[>..]&) -> bool {
     var doc: json::Node[>..] = []; var dec: u8[>..] = [];
@@ -135,6 +140,16 @@ fn exec(cfg: const jc::Config&, input: const u8[:], out: u8[>..]&) -> bool {
     if csv.len > 0 { perm.append(" --allow "); mcprpc::shell_quote(perm, csv); }
     var exe: u8[>..] = [];
     if exe_override.len > 0 { exe.append(exe_override); } else { sys::self_exe(exe); }
+
+    // Each child gets an equal share of what is left of the budget. A child cannot know its cost before its first
+    // request, so a share only stops the requests after that one.
+    var share = 0.0;
+    if router::budget_usd > 0.0 {
+        let left = router::budget_usd - parent_spent - spent;
+        guard left > 0.0 else { out.append("budget reached: no subagent was started. Raise it with /budget <usd> or /budget off"); return false; }
+        share = max(left / (n as f64), 0.0001);
+        perm.append(" --budget "); format_flt(perm, share, 4);
+    }
 
     untrusted = false;
     var kids: Child[>..<] = [];
@@ -233,6 +248,7 @@ fn exec(cfg: const jc::Config&, input: const u8[:], out: u8[>..]&) -> bool {
         var res: u8[>..] = [];
         var cost = 0.0;
         let hr = outcome(k.out, res, cost);
+        if !hr && k.started && share > 0.0 { cost = share; }   // nobody knows what it spent: all of its share counts
         let is_err = k.is_err;
         if !is_err { any_ok = true; }
         total_cost += cost;
@@ -250,6 +266,7 @@ fn exec(cfg: const jc::Config&, input: const u8[:], out: u8[>..]&) -> bool {
         out.append("\n\n");
     }
     out.append("total cost: $"); format(out, total_cost);
+    spent += total_cost;
     return any_ok;
 }
 

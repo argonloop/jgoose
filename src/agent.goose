@@ -376,7 +376,9 @@ fn steps_loop(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&,
             } else {
                 ui::tool_start(b.name, b.text);
                 sys::tool_cancelled = false;
+                subagent::parent_spent = usage.cost_usd;
                 ok = exec_tool(cfg, b.name, b.text, out, denied);
+                if subagent::spent > 0.0 { usage.cost_usd += subagent::spent; subagent::spent = 0.0; }   // children count against --budget
                 ui::tool_end(b.name, out, !ok, tools::bash_exit);
                 cancelled = sys::tool_cancelled;
                 calls++;

@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# End-to-end: failures must be reported as failures, and must not lose work or money. Real ./jgoose against the fake provider.
+set -u
+root=$(pwd); bin="${JGOOSE_BIN:-$root/jgoose}"
+[ -x "$bin" ] || { echo "FAIL jgoose binary missing (goose build jgoose.goose)"; exit 1; }
+work=$(cd "$(mktemp -d)" && pwd -P)
+source "$root/tests/fixtures/start_fake_provider.sh"
+trap 'cd /; stop_fake_provider; chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"' EXIT
+start_fake_provider "$work/requests.log" || exit 1
+unset ANTHROPIC_API_KEY OPENROUTER_API_KEY JGOOSE_HOME
+export HOME="$work/home" JGOOSE_PROVIDER=openai OPENAI_API_KEY=sk-test JGOOSE_BASE_URL="http://127.0.0.1:$port/v1" JGOOSE_MODEL=fake-model
+mkdir -p "$HOME/.jgoose" "$work/proj"; cd "$work/proj"
+fails=0
+check() { if [ "$1" = 0 ]; then echo "ok   $2"; else echo "FAIL $2"; echo "  got: $3"; fails=$((fails+1)); fi; }
+has() { case "$1" in *"$2"*) return 0;; *) return 1;; esac; }
+field() { printf '%s\n' "$1" | grep '^{' | tail -1 | python3 "$root/tests/fixtures/json_field.py" "$2"; }
+
+# --budget covers subagents: every COSTLY request costs $0.50
+kids='{"tasks":[{"description":"a","prompt":"COSTLY a"},{"description":"b","prompt":"COSTLY b"},{"description":"c","prompt":"COSTLY c"},{"description":"d","prompt":"COSTLY d"}]}'
+out=$("$bin" -p "COSTLY SEQ: [[\"subagent\",$kids]]" --yes --no-sandbox --json --budget 5 2>&1 </dev/null); rc=$?
+[ $rc = 0 ] && [ "$(field "$out" cost_usd)" = 3.0 ]; check $? "the cost of subagents is part of the run's cost" "rc=$rc $out"
+out=$("$bin" -p "COSTLY SEQ: [[\"subagent\",$kids]]" --yes --no-sandbox --json --budget 1.2 2>&1 </dev/null); rc=$?
+[ $rc != 0 ] && has "$out" "budget reached" && [ "$(field "$out" cost_usd)" = 2.5 ]; check $? "subagents count against --budget" "rc=$rc $out"
+: > "$work/requests.log"
+out=$("$bin" -p "COSTLY SEQ: [[\"subagent\",$kids],[\"subagent\",$kids]]" --yes --no-sandbox --json --budget 2.6 2>&1 </dev/null)
+has "$out" "no subagent was started" || [ "$(grep -c '"path"' "$work/requests.log")" -le 6 ]; check $? "no more subagents once the budget is spent" "$out"
+
+[ $fails = 0 ]

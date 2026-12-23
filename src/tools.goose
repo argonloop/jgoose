@@ -326,17 +326,25 @@ fn t_read(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
     var lim, h2 = json::as_i64(json::member(root, "limit"));
     if !h2 || lim <= 0 { lim = 2000; }
     let start = out.len;
-    var ln = 0; var shown = 0;
+    var ln = 0; var shown = 0; var full = false;
     let body = if data.len > 0 && data[data.len - 1] == '\n' { data[..data.len - 1] } else { data[..] };
     if data.len > 0 { each_split(body, '\n') { line =>
         ln++;
-        if ln >= sl && shown < lim {
-            format_int(out, ln, 10, 6, ' '); out.push('\t'); out.append(line); out.push('\n');
-            shown++;
+        // whole lines only, so that the note below can name the line to read on from; one line longer than the
+        // limit is cut by truncate
+        if ln >= sl && shown < lim && !full {
+            if shown > 0 && out.len - start + line.len + 8 > MAX_OUT { full = true; }
+            else {
+                format_int(out, ln, 10, 6, ' '); out.push('\t'); out.append(line); out.push('\n');
+                shown++;
+            }
         }
     }; }
     truncate(out, start);
     if shown == 0 { out.append("(no lines in range; file has "); format(out, ln); out.append(" lines)"); }
+    else if sl + shown - 1 < ln {   // never silent about the rest of the file
+        out.append(str("[lines ", sl, "-", sl + shown - 1, " of ", ln, " shown; read on with start_line ", sl + shown, "]"));
+    }
     return true;
 }
 
@@ -374,6 +382,8 @@ fn t_edit(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
 // Bytes of one file a grep reads (and searches) at most. A 54 MB binary would otherwise be read whole just
 // to be thrown away by the binary probe; real source files are far smaller.
 let GREP_READ_MAX: i64 = 4194304;
+var grep_part_n: i64     = 0;    // files of the current grep that were longer than that, and so only partly searched
+var grep_part:   u8[>..] = [];   // the first few of them, ", "-separated
 
 fn grep_line(out: u8[>..]&, hits: i64&, shown: const u8[:], ln: i64, line: const u8[:]) {
     out.append(shown); out.push(':'); format(out, ln); out.push(':');
@@ -387,6 +397,10 @@ fn grep_file(full: const u8[:], shown: const u8[:], query: const u8[:], use_re: 
     guard sys::read_prefix(full, GREP_READ_MAX, data) >= 0 else { return; }   // bounded: never the whole huge file
     let probe = if data.len > 8000 { data[..8000] } else { data[..] };
     if find(probe, "\x00") >= 0 { return; }   // binary
+    if data.len >= GREP_READ_MAX {
+        grep_part_n++;
+        if grep_part_n <= 5 { if grep_part.len > 0 { grep_part.append(", "); } grep_part.append(shown); }
+    }
     if !use_re {
         // Plain substring: skip files with no hit in one buffer-wide search; only then walk the lines to
         // number and print the matches, stopping as soon as out is full (or no match is left).
@@ -428,6 +442,7 @@ fn t_grep(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
     if err.len > 0 { out.append(err); return false; }
     let start = out.len;
     var hits = 0;
+    grep_part_n = 0; grep_part.clear();
     if ::file_exists(base) {
         grep_file(base, base, q, use_re, re, out, hits);
     } else if ::is_dir(base) {
@@ -445,6 +460,9 @@ fn t_grep(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
     } else { out.append("no such path: "); out.append(base); return false; }
     truncate(out, start);
     if hits == 0 { out.append("no matches"); }
+    if grep_part_n > 0 {   // "no matches" must not be read as "not in these files"
+        out.append(str("\n[only the first 4 MB of ", grep_part_n, " large file", if grep_part_n == 1 { " was" } else { "s were" }, " searched: ", grep_part, if grep_part_n > 5 { ", ..." } else { "" }, "]"));
+    }
     return true;
 }
 

@@ -26,6 +26,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Commands, hooks and MCP servers no longer inherit an ignored SIGPIPE, so pipelines like `yes | head` end quietly again.
 - A stdio MCP server that exited is started again on the next call to one of its tools (up to 3 times), instead of failing every call for the rest of the session. A call the server died in is reported as an error and not sent twice.
 - New `context_window` setting (config.json, or `JGOOSE_CONTEXT_WINDOW`) gives the context size of a model jgoose cannot look up, such as a local one, so its conversation is compacted at 80% like any other. When a provider answers that the context is full, jgoose now compacts the conversation and repeats the request once instead of ending the turn.
+- With `--yes` and no `bwrap`, jgoose no longer falls back to `unshare -rn`, which cuts the network but leaves file writes unrestricted. Shell commands are blocked instead, unless `JGOOSE_SANDBOX_UNSHARE=1` accepts the weaker sandbox.
 
 ## [0.6.0] - 2026-12-23
 

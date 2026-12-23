@@ -91,5 +91,20 @@ fn main() {
         var o5: u8[>..] = [];
         check(sys::run("echo $JGOOSE_SANDBOX", dir, 10000, o5) == 0 && has(o5, "off"), "off exported");
     } else { print("ok   skip enforcement (no backend)"); }
+    // The `unshare -rn` fallback only cuts the network. Unattended (--yes) that is not a sandbox to rely on.
+    var bn0: u8[>..] = []; bn0.append(sandbox::backend_name); var bp0: u8[>..] = []; bp0.append(sandbox::backend_path);
+    sandbox::backend_name.clear(); sandbox::backend_name.append("unshare");
+    sandbox::backend_path.clear(); sandbox::backend_path.append("/usr/bin/unshare");
+    var wu: u8[>..] = []; var ou: u8[>..] = [];
+    cfg.auto_approve = true;
+    check(!sandbox::apply(cfg, sandbox::ON, wu) && sandbox::blocked && has(wu, "JGOOSE_SANDBOX_UNSHARE=1")
+          && sys::run(":", dir, 5000, ou) == 127, "--yes does not fall back to unshare");
+    sys::setenv("JGOOSE_SANDBOX_UNSHARE", "1"); wu.clear();
+    check(sandbox::apply(cfg, sandbox::ON, wu) && !sandbox::blocked && has(wu, "file writes are not restricted"), "unless the user opted in");
+    sys::setenv("JGOOSE_SANDBOX_UNSHARE", ""); wu.clear();
+    cfg.auto_approve = false;
+    check(sandbox::apply(cfg, sandbox::ON, wu) && !sandbox::blocked, "with approval prompts the fallback stays");
+    sandbox::apply(cfg, sandbox::OFF, wu);
+    sandbox::backend_name.clear(); sandbox::backend_name.append(bn0); sandbox::backend_path.clear(); sandbox::backend_path.append(bp0);
     if fails > 0 { exit(1); }
 }

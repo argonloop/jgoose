@@ -73,6 +73,21 @@ fn main() {
     u.clear(); undo::undo(cfg, u);
     var mm: u8[>..] = []; ::read_file(str(cfg.cwd, "/m.txt"), mm);
     check("undo: missing backup skipped", mm == "changed" && find(u, "backup missing") >= 0, u);
+    // a restore that fails keeps the checkpoint, the only copy of the original
+    ::make_dir(str(cfg.cwd, "/ro"));
+    ::write_file(str(cfg.cwd, "/ro/r.txt"), "original");
+    undo::begin_turn(cfg, "read-only folder");
+    undo::snapshot(cfg, str(cfg.cwd, "/ro/r.txt"));
+    sys::run(str("printf changed > ", cfg.cwd, "/ro/r.txt && chmod 555 ", cfg.cwd, "/ro && chmod 444 ", cfg.cwd, "/ro/r.txt"), "", 5000, o);
+    u.clear(); undo::undo(cfg, u);
+    var l3: u8[>..] = []; undo::list(cfg, l3);
+    if trim(uid) == "0" { print("skip undo: failed restore (root can write to a read-only folder)"); }
+    else { check("undo: failed restore keeps the checkpoint", find(u, "FAILED to restore") >= 0 && find(u, "was kept") >= 0 && find(l3, "read-only folder (1 files)") >= 0, str(u, " | ", l3)); }
+    sys::run(str("chmod 755 ", cfg.cwd, "/ro && chmod 644 ", cfg.cwd, "/ro/r.txt"), "", 5000, o);
+    u.clear(); undo::undo(cfg, u);
+    var rr: u8[>..] = []; ::read_file(str(cfg.cwd, "/ro/r.txt"), rr);
+    l3.clear(); undo::list(cfg, l3);
+    check("undo: a second /undo restores it and removes the checkpoint", rr == "original" && find(l3, "read-only folder") < 0, str(u, " | ", l3));
 
     // O9 hooks
     ::write_file(str(dir, "/block.sh"), "#!/bin/sh\nin=$(cat)\ncase \"$in\" in *rm*) echo \"no rm allowed\" >&2; exit 2;; esac\nexit 0\n");

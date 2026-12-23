@@ -135,6 +135,43 @@ fn utf8_cut(s: const u8[:], start: i64, end: i64) -> i64 {
     return k;
 }
 
+// Length of the valid UTF-8 character at s[i], 0 if the bytes there are not one (also overlong forms, surrogates
+// and values above U+10FFFF).
+fn utf8_len(s: const u8[:], i: i64) -> i64 {
+    let c = s[i];
+    if c < 0x80 { return 1; }
+    var n: i64 = 0; var lo: u8 = 0x80; var hi: u8 = 0xBF;
+    if c >= 0xC2 && c <= 0xDF { n = 2; }
+    else if c >= 0xE0 && c <= 0xEF { n = 3; if c == 0xE0 { lo = 0xA0; } if c == 0xED { hi = 0x9F; } }
+    else if c >= 0xF0 && c <= 0xF4 { n = 4; if c == 0xF0 { lo = 0x90; } if c == 0xF4 { hi = 0x8F; } }
+    else { return 0; }
+    if i + n > s.len { return 0; }
+    if s[i + 1] < lo || s[i + 1] > hi { return 0; }
+    var k: i64 = 2;
+    while k < n { if (s[i + k] & 0xC0) != 0x80 { return 0; } k++; }
+    return n;
+}
+
+// Replaces every byte of out that is not part of valid UTF-8 with U+FFFD. A tool result goes into the request as a
+// JSON string, and providers reject a request that is not UTF-8: one binary byte would end the session's turn.
+fn utf8_clean(out: u8[>..]&) {
+    var i: i64 = 0;
+    while i < out.len {   // most results are clean: find the first bad byte without copying
+        let n = utf8_len(out, i);
+        if n == 0 { break; }
+        i += n;
+    }
+    guard i < out.len else { return; }
+    var fixed: u8[>..] = [];
+    fixed.append(out[..i]);
+    while i < out.len {
+        let n = utf8_len(out, i);
+        if n == 0 { fixed.append("\xEF\xBF\xBD"); i++; }
+        else { fixed.append(out[i..i + n]); i += n; }
+    }
+    out.clear(); out.append(fixed);
+}
+
 fn truncate(out: u8[>..]&, start: i64) {
     if out.len - start > MAX_OUT {
         let cut = utf8_cut(out, start, start + MAX_OUT);

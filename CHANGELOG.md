@@ -22,6 +22,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - The output of a bash command is kept small while it is read (the first and last 15 KB), so a command that prints hundreds of megabytes no longer uses that much memory. The result now shows the end of the output as well as the start.
 - `read` now says how many lines the file has and where to read on when it did not show all of it. `grep` says when a file was larger than 4 MB and only its start was searched.
 - With OpenAI-compatible providers, stored tool arguments that are not valid JSON are sent as `{}`, as with Anthropic, so one cut-off tool call no longer breaks every later request of the session.
+- Tool results are made valid UTF-8 before they are stored: a command that prints binary bytes no longer makes the provider refuse the request.
+- Commands, hooks and MCP servers no longer inherit an ignored SIGPIPE, so pipelines like `yes | head` end quietly again.
 
 ## [0.6.0] - 2026-12-23
 

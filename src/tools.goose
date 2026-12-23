@@ -264,7 +264,10 @@ fn t_bash(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
     if !has || to <= 0 { to = 120000; }
     let start = out.len;
     var code: i32 = -1; bash_exit = -1;
-    if sys::run_start(cmd, cfg.cwd, to, out) == 0 {
+    sys::env_scrub(1);   // the model chose the command: it gets no provider API keys
+    let started = sys::run_start(cmd, cfg.cwd, to, out);
+    sys::env_scrub(0);
+    if started == 0 {
         // poll_cancel also passes typed keys to the composer and redraws. It consumes Esc, so the kill happens here.
         while sys::run_step(50, out) != 0 {
             if ui::poll_cancel() { sys::run_kill(); break; }

@@ -16,6 +16,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - In headless mode an empty reply is an error (`is_error: true`, exit code 1) instead of an empty answer.
 - The session is saved after every step in the chat window and in `--plain` mode too, so a crash or a kill no longer loses the whole turn.
 - A session that cannot be saved is reported in the chat, and `--json` has a new `session_saved` field. `/save` no longer says "saved" when the write failed.
+- Provider API keys no longer reach the commands the model runs, hooks or MCP servers. `JGOOSE_KEEP_KEYS=1` passes them on as before.
 
 ## [0.6.0] - 2026-12-23
 

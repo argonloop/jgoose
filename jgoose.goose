@@ -53,6 +53,8 @@ fn main() {
     }
     var usage = jc::Usage { 0, 0 };
     ui::headless = cfg.headless;
+    if args.stream { ui::live = ui::LIVE_JSON; }
+    else if cfg.headless && !args.json && sys::isatty(1) != 0 { ui::live = ui::LIVE_TEXT; }
     guard !args.go_on || (args.resume.len > 0 && cfg.headless) else { ui::error("--continue needs --resume ID and -p or --json"); exit(2); }
     mcp::start(cfg);
     if args.go_on {   // an interrupted unattended run: the cost so far counts against the budget
@@ -74,6 +76,7 @@ fn main() {
         history.push(att::build(cfg, args.prompt, notes));
         if notes.len > 0 { ui::error(trim_end(notes)); }
         let n0 = history.len;
+        ui::live_event("start", "session", cfg.session_id, "model", cfg.model, -1);
         let ok = agent::run_turn(cfg, history, usage);
         session::save(cfg, history);
         mcp::stop();
@@ -88,7 +91,9 @@ fn main() {
             if t.len > 0 { result.clear(); result.append(t); } }
         if args.json {
             var o: u8[>..] = [];
-            o.push('{'); json::format_key(o, "result"); json::format_string(o, result);
+            o.push('{');
+            if args.stream { json::format_key(o, "type"); json::format_string(o, "result"); o.push(','); }
+            json::format_key(o, "result"); json::format_string(o, result);
             o.push(','); json::format_key(o, "session"); json::format_string(o, cfg.session_id);
             o.push(','); json::format_key(o, "model"); json::format_string(o, cfg.model);
             o.push(','); json::format_key(o, "usage"); o.push('{');
@@ -104,6 +109,7 @@ fn main() {
             }
             o.append("}\n");
             ::write_stdout(o);
+        } else if ui::live == ui::LIVE_TEXT { ui::end_line();   // already shown as it arrived
         } else if result.len > 0 { ::write_stdout(trim_end(result)); ::write_stdout("\n"); }
         ::flush_stdout();
         exit(if ok { 0 } else { 1 });

@@ -623,6 +623,7 @@ fn complete(cfg: const jc::Config&, system: const u8[:], tools_json: const u8[:]
             err.append(str("the reply was cut off at the output token limit (", lim, ") ", tries, " times; try a smaller step or another model"));
             return false;
         }
+        if !half { ui::live_retry("the reply was cut off at the output token limit"); }   // asked again from the start
         ui::info(str("the reply was cut off at the output token limit (", lim, "); ", if half { "continuing" } else { "retrying" }, " with ", out_limit(cfg)));
     }
 }
@@ -682,6 +683,7 @@ fn complete_model(cfg: const jc::Config&, system: const u8[:], tools_json: const
     fb.fallback_model.clear();
     ui::info(str("↪ ", e, " · falling back to ", fb.model));
     var e2: u8[>..] = [];
+    ui::live_retry(str("fallback ", fb.model));
     guard complete_retry(fb, system, tools_json, history, usage, e2) else { format(err, e, "; fallback ", fb.model, ": ", e2); return false; }
     ui::info(str("↪ answered by ", fb.model));
     return true;

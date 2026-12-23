@@ -1824,9 +1824,9 @@ fn blue(f: u8[>..]&) { theme::token(theme::INFO, f); }
 fn focus_header(f: u8[>..]&, w: i64) {
     var l: u8[>..] = []; var r: u8[>..] = [];
     mint(l); l.append("  \x1b[1mjgoose\x1b[22m"); muted(l); l.append("  /  "); ink(l);
-    var path: u8[>..] = []; sanitize(bn_cwd, path);
+    var path:  u8[>..] = []; sanitize(bn_cwd, path);
     var clean: u8[>..] = []; for c in path { if c >= 32 { clean.push(c); } }
-    var b: u8[>..] = [];
+    var b:     u8[>..] = [];
     if branch.len > 0 {
         muted(b); b.append("  ·  "); blue(b); b.append("⎇ ");
         var br: u8[>..] = []; sanitize(branch, br);

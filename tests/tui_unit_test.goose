@@ -474,8 +474,8 @@ fn main() {
         theme::light = true;
         var lf: u8[>..] = []; tv::on_surface(frame, lf);
         theme::light = false;
-        var df:  u8[>..] = []; tv::on_surface(frame, df);
-        var dm:  u8[>..] = []; tv::on_surface("\x1b[2ma\x1b[22mb\x1b[0;2mc\x1b[0md \x1b[1me\x1b[22mf", dm);
+        var df: u8[>..] = []; tv::on_surface(frame, df);
+        var dm: u8[>..] = []; tv::on_surface("\x1b[2ma\x1b[22mb\x1b[0;2mc\x1b[0md \x1b[1me\x1b[22mf", dm);
         check(find(dm, "\x1b[2m") < 0 && find(dm, ";2m") < 0 && find(dm, "\x1b[38;5;247ma\x1b[22m\x1b[38;5;252mb") >= 0 && find(dm, "\x1b[38;5;247mc") >= 0 && find(dm, "e\x1b[22mf") >= 0,
               "dim text takes the secondary colour and ends in the normal one");
         var inp: u8[>..] = []; theme::token(theme::INPUT, inp, true); inp.append("y");

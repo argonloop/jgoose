@@ -10,7 +10,7 @@ let COMPACT: i64 = 2;
 let CARDS:   i64 = 3;
 let FOCUS:   i64 = 4;
 
-var cur: i64 = 0;
+var cur:        i64  = 0;
 var think_full: bool = false;   // /thinking full: the whole reasoning in the flow, not a 3-sentence summary
 
 fn index(name: const u8[:]) -> i64 { for i in 0..NAMES.len { if NAMES[i] == name { return i; } } return -1; }

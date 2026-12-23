@@ -72,8 +72,8 @@ let TOKEN_256 = [234, 236, 235, 237, 252, 247, 243, 80, 252, 183,
                  111, 115, 222, 210, 216,
                  231, 255, 255, 254, 235, 240, 244, 23, 238, 55,
                  25, 22, 94, 124, 88];
-var light: bool = false;   // use the light set
-var chosen: bool = false;       // the user picked light or dark (config.json or /ui): the terminal does not decide
+var light:      bool = false; // use the light set
+var chosen:     bool = false;   // the user picked light or dark (config.json or /ui): the terminal does not decide
 var term_light: bool = false;   // the terminal said its background is light
 
 // Reads the terminal's answer to "which background colour?" (OSC 11): "11;rgb:RRRR/GGGG/BBBB", 1 to 4 hex digits each.

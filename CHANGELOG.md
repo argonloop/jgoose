@@ -12,6 +12,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Fixed
 - `/undo` keeps the checkpoint when a file could not be restored, so the only copy of the original is not lost. A second `/undo` tries again.
 - `--budget` covers subagents: their cost is added to the run, each one gets a share of what is left, and none is started once the budget is spent.
+- A reply whose stream closes before its end marker (`finish_reason`, `[DONE]` or `message_stop`) is no longer taken as complete. It is asked for again, and after four tries it is an error. Tool calls from such a reply are not run, and `--stream-json` sends `retry`.
 
 ## [0.6.0] - 2026-12-23
 

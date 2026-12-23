@@ -13,6 +13,9 @@
 #   contains "SPLITJOB" -> text: a JSON array of two tasks that each write a file
 #   contains "FAIL500" -> HTTP 500 with an error body
 #   contains "COSTLY"  -> usage also carries "cost": 0.5 (USD, like OpenRouter)
+#   contains "DROP:<text|tool>[:<n>]" -> the first n replies (default: all) close the connection mid-reply, with no
+#       finish_reason and no [DONE]: half a sentence, or a whole-looking tool call write(drop.txt). Later ones: "whole answer"
+#   contains "EMPTYREPLY" -> a complete reply with no text and no tool call
 # GET /page -> "PAGE <query>"; GET /redir?<url> -> 302 to <url> (webfetch tests). Both are logged as {"get": path}.
 # GET /files/<name> -> that file from the folder in env FAKE_FILES (tests/update_test.sh).
 # GET .../api/tags and .../models list local models (fake-local:7b, other:latest).
@@ -29,6 +32,7 @@ import json, os, signal, ssl, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from socketserver import TCPServer
 
+DROPS = {}  # DROP: replies sent so far, by prompt
 PORT = int(sys.argv[1])
 LOG = sys.argv[2]
 
@@ -56,7 +60,7 @@ class H(BaseHTTPRequestHandler):
             except (OSError, ValueError):
                 pass
 
-    def sse(self, chunks):
+    def sse(self, chunks, done=True):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
@@ -65,7 +69,8 @@ class H(BaseHTTPRequestHandler):
                 time.sleep(c)
                 continue
             self.wfile.write(b"data: " + json.dumps(c).encode() + b"\n\n")
-        self.wfile.write(b"data: [DONE]\n\n")
+        if done:
+            self.wfile.write(b"data: [DONE]\n\n")
 
     def anthropic(self, body):
         msgs = body.get("messages", [])
@@ -214,6 +219,19 @@ class H(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return
+        if "DROP:" in text:
+            kind, times = (text.split("DROP:", 1)[1].split()[0].split(":") + ["0"])[:2]
+            DROPS[text] = DROPS.get(text, 0) + 1
+            if int(times) == 0 or DROPS[text] <= int(times):
+                delta = {"content": "The answer is NOT"} if kind == "text" else {"tool_calls": [{"index": 0, "id": "call_x", "type": "function", "function": {
+                    "name": "write", "arguments": json.dumps({"file_path": "drop.txt", "content": "ran"})}}]}
+                self.sse([{"choices": [{"index": 0, "delta": delta}]}, usage], done=False)
+            else:
+                self.sse([{"choices": [{"index": 0, "delta": {"content": "whole answer"}, "finish_reason": "stop"}]}, usage])
+            return
+        if "EMPTYREPLY" in text:
+            self.sse([{"choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": "stop"}]}, usage])
+            return
         if "CUTOFF" in text:
             # CUTOFF:<think|text|tool|both>:<limit the model needs>[:<limit above which the API says 400>[:bad]] (bad: the 400 is about something else)
             kind, need, top, why = (text.split("CUTOFF:", 1)[1].split()[0].split(":") + ["0", ""])[:4]
@@ -260,6 +278,10 @@ class H(BaseHTTPRequestHandler):
             self.wfile.write(b"data: " + json.dumps(usage).encode() + b"\n\n")
             self.wfile.flush()
             time.sleep(4)
+            try:
+                self.wfile.write(b"data: [DONE]\n\n")  # an empty reply, but a finished one
+            except OSError:
+                pass
             return
         if "DELAY1" in text:
             time.sleep(1)

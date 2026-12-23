@@ -9,6 +9,9 @@ All notable changes to this project are documented here. The format follows [Kee
 - `jgoose -p` shows the reply as it arrives when stdout is a terminal. Pipes and `--json` still get only the final answer. New `--stream-json` prints one JSON event per line.
 - `jgoose update` updates jgoose the way it was installed, with Homebrew or `install.sh`. The README explains how to update older versions.
 
+### Fixed
+- `/undo` keeps the checkpoint when a file could not be restored, so the only copy of the original is not lost. A second `/undo` tries again.
+
 ## [0.6.0] - 2026-12-23
 
 **New and lightly tested:** `jgoose compile`, `jgoose tune`, `/shed` and loading MCP tools on demand pass the offline tests, but have not been used much with real models yet. `JGOOSE_TOOLS=all` turns loading on demand off.

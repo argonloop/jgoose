@@ -102,6 +102,7 @@ fn undo(cfg: const jc::Config&, out: u8[>..]&) -> bool {
         if ::read_file(str(d, "/manifest"), man) && trim(man).len > 0 {
             var label: u8[>..] = []; ::read_file(str(d, "/label"), label);
             out.append(str("undid checkpoint ", n, " \"", label, "\":\n"));
+            var failed: i64 = 0;
             each_split(man, '\n') {
                 guard it.len > 0;
                 let i, rest, _h = split_once(it, '\t');
@@ -109,13 +110,15 @@ fn undo(cfg: const jc::Config&, out: u8[>..]&) -> bool {
                 if k == "E" {
                     var data: u8[>..] = [];
                     if !::read_file(str(d, "/f", i), data) { out.append(str("  SKIPPED ", p, " (backup missing)\n")); }
-                    else if ::write_file_atomic(p, data) { out.append(str("  restored ", p, "\n")); } else { out.append(str("  FAILED to restore ", p, "\n")); }
+                    else if ::write_file_atomic(p, data) { out.append(str("  restored ", p, "\n")); } else { failed++; out.append(str("  FAILED to restore ", p, "\n")); }
                 } else {
                     ::delete_file(p);
                     out.append(str("  deleted ", p, " (did not exist before)\n"));
                 }
             };
             out.append("note: changes made by bash commands are not tracked and were not undone");
+            // A failed restore keeps the checkpoint: it holds the only copy of the original content.
+            if failed > 0 { out.append(str("\ncheckpoint ", n, " was kept because ", failed, " file(s) could not be restored; fix the cause and run /undo again")); return true; }
             remove_dir(d);
             if n == cur_n { cur_n = 0; }
             return true;

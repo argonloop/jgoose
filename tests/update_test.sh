@@ -59,17 +59,17 @@ if command -v tmux >/dev/null; then
     for _ in $(seq 50); do s=$(tmux -L "upd$$" capture-pane -p); has "$s" "[y/N]" && break; sleep 0.1; done
     tmux -L "upd$$" send-keys n Enter
     for _ in $(seq 50); do s=$(tmux -L "upd$$" capture-pane -p); has "$s" "rc=" && break; sleep 0.1; done
-    has "$s" "Nothing was changed" && has "$s" "rc=1" && same; check $? "answering n changes nothing" "$s"
+    has "$s" "with the latest release?" && has "$s" "Nothing was changed" && has "$s" "rc=1" && same; check $? "answering n changes nothing" "$s"
 fi
 
 # ---- a bad download leaves the old copy ----
 o=$(JGOOSE_INSTALL_URL="$site/none.sh" "$mine" update --yes 2>&1 </dev/null); rc=$?
-[ $rc = 1 ] && same && has "$o" "HTTP 404" && has "$o" "JGOOSE_INSTALL_DIR='$work/my bin' sh"; check $? "a missing installer: old copy kept, command to paste shown" "$o"
+[ $rc = 1 ] && same && has "$o" "HTTP 404" && has "$o" "JGOOSE_VERSION= JGOOSE_INSTALL_DIR='$work/my bin' sh"; check $? "a missing installer: old copy kept, command to paste shown" "$o"
 o=$(JGOOSE_INSTALL_URL="$site/bad.sh" "$mine" update --yes 2>&1 </dev/null); rc=$?
 [ $rc = 1 ] && same; check $? "a page that is not a script is not run" "$o"
 echo "0000000000000000000000000000000000000000000000000000000000000000  jgoose-9.9.9-$plat.tar.gz" > "$FIX/SHA256SUMS"
 o=$("$mine" update --yes 2>&1 </dev/null); rc=$?
-[ $rc = 1 ] && same && has "$o" "checksum mismatch" && has "$o" "not replaced"; check $? "a wrong checksum: old copy kept" "$o"
+[ $rc = 1 ] && same && has "$o" "checksum mismatch" && has "$o" "installer failed"; check $? "a wrong checksum: old copy kept" "$o"
 sums
 
 # ---- other ways it was installed ----
@@ -86,10 +86,19 @@ if [ "$(id -u)" != 0 ]; then
     [ $rc = 1 ] && has "$o" "may not write"; check $? "a folder without write access: says so" "$o"
 fi
 
+# ---- the script is only run from a private folder ----
+if [ "$(id -u)" != 0 ]; then
+    o=$(JGOOSE_HOME=/usr "$mine" update --yes 2>&1 </dev/null); rc=$?
+    [ $rc = 1 ] && same && has "$o" "not a private folder"; check $? "a jgoose home of another user: the installer is not run" "$o"
+fi
+chmod 777 "$JGOOSE_HOME"
+
 # ---- the update ----
+export JGOOSE_VERSION=0.5.0   # a pinned version in the environment does not hold it back
 o=$("$mine" update --yes 2>&1 </dev/null); rc=$?
 [ $rc = 0 ] && [ "$("$mine" --version)" = "jgoose 9.9.9" ]; check $? "install.sh replaces the copy in its own folder, spaces included" "$o"
 [ -z "$(ls "$JGOOSE_HOME" | grep '^install-')" ]; check $? "the downloaded installer is removed"
+[ "$(ls -ld "$JGOOSE_HOME" | cut -c1-10)" = "drwx------" ]; check $? "a jgoose home that others could write to is made private first" "$(ls -ld "$JGOOSE_HOME")"
 o=$("$bin" update --help 2>&1); has "$o" "usage: jgoose update"; check $? "--help" "$o"
 
 if [ $fails = 0 ]; then echo "update_test: all passed"; else echo "$fails failed"; exit 1; fi

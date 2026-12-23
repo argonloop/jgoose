@@ -1,11 +1,13 @@
 // `jgoose update`: replaces this binary the way it was installed. Homebrew updates its own copy; a copy from install.sh
-// runs that installer again for the same folder; a source build is left to its owner.
+// runs that installer again for the same folder; a source build is left to its owner. Nothing marks a binary that was copied
+// out of its checkout, so it counts as an installer copy: the question says what replaces it.
 namespace update;
 import std;
 import os;
 import src.types;
 import src.sys;
 import src.config;
+import src.pqcrypto;
 import src.mcp_rpc;
 import src.ui;
 
@@ -32,7 +34,7 @@ fn kind(exe: const u8[:]) -> i64 {
 
 // The command a person can paste, for a copy in dir.
 fn by_hand(dir: const u8[:], out: u8[>..]&) {
-    out.append(str("curl -fsSL ", URL, " | JGOOSE_INSTALL_DIR=")); mcprpc::shell_quote(out, dir); out.append(" sh");
+    out.append(str("curl -fsSL ", URL, " | JGOOSE_VERSION= JGOOSE_INSTALL_DIR=")); mcprpc::shell_quote(out, dir); out.append(" sh");
 }
 
 // `jgoose update the docs` stays a prompt.
@@ -57,7 +59,7 @@ fn cli(argv: const u8[:][:]) -> i32 {
     ::flush_stdout();
     if !yes {
         guard sys::isatty(0) != 0 else { ::write_stdout("Nothing was changed. Run it with --yes to update without a question.\n"); return 1; }
-        guard ui::confirm(str("Update ", exe, "?")) else { ::write_stdout("Nothing was changed.\n"); return 1; }
+        guard ui::confirm(str("Replace ", exe, " with the latest release?")) else { ::write_stdout("Nothing was changed.\n"); return 1; }
     }
     // The script itself comes over jgoose's own connection. JGOOSE_INSTALL_URL is for the tests.
     var url:  u8[>..] = []; if !::env("JGOOSE_INSTALL_URL", url) || url.len == 0 { url.clear(); url.append(URL); }
@@ -68,12 +70,14 @@ fn cli(argv: const u8[:][:]) -> i32 {
         return 1;
     }
     var cfg = config::new_config(); config::home_only(cfg); ::make_dir(cfg.home);
-    let file = str(cfg.home, "/install-", sys::getpid(), ".sh");   // the jgoose home is private to this user
+    // The script is run from here, so nobody else may be able to change it first.
+    guard pq::native_mkdir_private(cfg.home, 1) == 0 else { ::write_stderr(str("jgoose: ", cfg.home, " is not a private folder of yours, so the installer is not run from it. By hand:\n  ", hand, "\n")); return 1; }
+    let file = str(cfg.home, "/install-", sys::getpid(), ".sh");
     guard ::write_file_atomic(file, body) else { ::write_stderr(str("jgoose: cannot write ", file, "\n")); return 1; }
-    var cmd: u8[>..] = []; cmd.append("JGOOSE_INSTALL_DIR="); mcprpc::shell_quote(cmd, dir); cmd.append(" sh "); mcprpc::shell_quote(cmd, file);
+    var cmd: u8[>..] = []; cmd.append("JGOOSE_VERSION= JGOOSE_INSTALL_DIR="); mcprpc::shell_quote(cmd, dir); cmd.append(" sh "); mcprpc::shell_quote(cmd, file);
     let rc = sys::system(cmd);
     ::delete_file(file);
-    if rc != 0 { ::write_stderr("jgoose: the update failed; this copy was not replaced\n"); return 1; }
+    if rc != 0 { ::write_stderr("jgoose: the installer failed. Check which version you have with jgoose --version\n"); return 1; }
     ::write_stdout("Restart open jgoose windows to use it.\n");
     return 0;
 }

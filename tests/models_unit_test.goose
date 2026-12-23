@@ -88,6 +88,16 @@ fn main() {
     check(config::provider_label(cfg) == "local", "label local");
     check(router::budget_usd == 2.5, "--budget sets cap");
     check(pricing::cost(cfg, 1000000, 1000000) == 0.0, "local cost 0");
+    // a local model is not in the OpenRouter list: nothing is downloaded for it and no cache file appears
+    var lhome: u8[>..] = []; ::env("TMPDIR", lhome); if lhome.len == 0 { lhome.append("/tmp"); }
+    lhome.append(str("/jgoose-local-", ::time() as i64)); ::make_dir(lhome);
+    cfg.home.clear(); cfg.home.append(lhome);
+    var ltext: u8[>..] = [];
+    pricing::fetch_failed = false;
+    check(!pricing::load_cache(cfg, ltext) && ltext.len == 0, "local model: no model list is loaded");
+    check(!pricing::fetch_failed, "local model: no download was tried");
+    check(!::read_file(str(lhome, "/models_cache.json"), ltext), "local model: no cache file is written");
+    check(pricing::context_window(cfg) == 0, "local model: window unknown without the setting");
     var cfg2 = config::new_config(); var args2 = config::new_args(); err.clear();
     sys::setenv("JGOOSE_BUDGET", "0.75"); sys::setenv("JGOOSE_ROUTER", "1");
     let av1 = ["jgoose", "--provider", "ollama"];

@@ -133,6 +133,9 @@ fn cache_path(cfg: const jc::Config&, out: u8[>..]&) {
 var fetch_failed = false;
 
 fn load_cache(cfg: const jc::Config&, out: u8[>..]&) -> bool {
+    // A local model is not in the OpenRouter list, so nothing is downloaded for it: no request leaves the machine
+    // and the first start does not wait for one.
+    if config::provider_label(cfg) == "local" { return false; }
     var path: u8[>..] = [];
     cache_path(cfg, path);
     if path.len > 0 && ::read_file(path, out) {

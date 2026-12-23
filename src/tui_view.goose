@@ -577,8 +577,8 @@ fn render_styled(kind: u8, text: const u8[:], width: i64, live: bool, prev: u8, 
             else if kind == K_FAIL { red(left); left.append("✗ "); }
             else { mint(left); left.append("○ "); }
             ink(left);
+            cap_name(left, name); left.append("  ");
             if name == "edit" || name == "write" || name == "multiedit" { blue(left); }
-            else { cap_name(left, name); left.append("  "); }
             left.append(summ);
             right.clear(); muted(right);
             if file_delta.len > 0 { right.append(file_delta); muted(right); } else { right.append(dur); }

@@ -320,6 +320,7 @@ fn main() {
         for v in 1..3 {   // Focus and Minimal
             look::workspace = v; tv::lc_dirty = true; tv::layout(100);
             check(find(tv::vl, "+25") >= 0 && find(tv::vl, " −0") >= 0, str("a long edit shows its line counts in ", look::VIEWS[v]));
+            if v == look::QUIET { check(find(tv::vl, "Write  ") >= 0, "a Focus edit row names the tool"); }
         }
         look::workspace = was; tv::clear_transcript();
     }

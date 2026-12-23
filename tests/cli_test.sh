@@ -22,6 +22,9 @@ cd "$work/proj"
 out=$("$bin" --version); check $? "--version exits 0"
 has "$out" "jgoose " ; check $? "--version prints name" "$out"
 out=$("$bin" --help); has "$out" "usage: jgoose"; check $? "--help prints usage" "$out"
+n=0; for w in tune compile fleet improve; do echo "$out" | grep -E "^  $w .*\(experimental\)" > /dev/null && n=$((n+1)); done
+[ $n = 4 ]; check $? "--help marks tune, compile, fleet and improve as experimental" "$(echo "$out" | grep -E '^  (tune|compile|fleet|improve) ')"
+echo "$out" | grep -E "^  (replay|bg|receipt|audit|keys) " | grep -q experimental; [ $? != 0 ]; check $? "--help does not mark the other subcommands"
 "$bin" --mode bogus -p x >/dev/null 2>&1; [ $? = 2 ]; check $? "bad --mode exits 2"
 "$bin" --provider nope -p x >/dev/null 2>&1; [ $? = 2 ]; check $? "unknown provider exits 2"
 

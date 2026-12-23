@@ -304,10 +304,12 @@ fn usage() {
     print("  audit [verify] [SESSION]           show or verify the hash-chained tool audit log");
     print("  receipt [list | FILE | verify FILE [--pub KEY]]   receipts written by --until");
     print("  replay SESSION --model M[,M2] [--runs N] [--until CMD] [--at COMMIT]   rerun a past task and compare");
-    print("  tune [--budget USD] [--list] | tune show | tune off   try other prompt wordings on this project's past tasks, keep only a better one");
-    print("  compile SESSION | run NAME [input=value ...] | list | show | approve | remove   turn a session that worked into a job of fixed steps");
+    print("  tune [--budget USD] [--list] | tune show | tune off   (experimental) try other prompt wordings on this project's past tasks, keep only a better one");
+    print("  compile SESSION | run NAME [input=value ...] | list | show | approve | remove   (experimental) turn a session that worked into a job of fixed steps");
     print("  bg -p TASK [options]               run in the background; jobs [show|log|stop|resume] [ID] manages the runs");
-    print("  fleet --hosts A,B (--task T ... | --split N -p TASK) [--forward-keys] [options]   share a job between machines");
+    print("  fleet --hosts A,B (--task T ... | --split N -p TASK) [--forward-keys] [options]   (experimental) share a job between machines");
+    print("  improve [--budget USD] [--goal TEXT]   (experimental) one change to jgoose's own source, kept only if a benchmark calls it better");
+    print("  experimental: it works and has tests, but it is new and little used; commands and file formats may still change");
     print("env: ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY JGOOSE_PROVIDER JGOOSE_MODEL JGOOSE_BASE_URL JGOOSE_HOME JGOOSE_SANDBOX=on|off|net JGOOSE_GUARD=off");
     print("     JGOOSE_BUDGET=<usd>  spend cap   JGOOSE_ROUTER=1  cheap/strong model router   JGOOSE_CONTEXT_WINDOW=<tokens>");
     print("     JGOOSE_PQ_TLS=require|prefer|off  post-quantum (ML-KEM) TLS key exchange, default require");

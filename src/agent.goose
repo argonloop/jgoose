@@ -257,6 +257,7 @@ fn exec_tool(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out:
     mark_untrusted(cfg, name, input);
     hooks::post_tool(cfg, name, input, out, ok);
     if hooks::warn.len > 0 { ui::error(hooks::warn); hooks::warn.clear(); }
+    tools::utf8_clean(out);   // whatever the tool, the server or the hook printed
     audit::record(cfg, name, input, out, !ok);   // O6 hash-chained audit log
     return ok;
 }

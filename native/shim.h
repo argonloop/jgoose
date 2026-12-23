@@ -714,6 +714,7 @@ static int32_t jc_run_start(sl_u8 cmd, sl_u8 cwd, int64_t timeout_ms, gs_rref ou
         /* Own session, so no controlling terminal: otherwise a sandboxed command could open /dev/tty and push
            keystrokes (TIOCSTI) into jgoose or the user's shell. Also makes pid a process group for kill(-pid). */
         if (setsid() < 0) _exit(127);
+        signal(SIGPIPE, SIG_DFL);   /* jgoose ignores it for its own pipes; an ignored signal would be inherited */
         dup2(fds[1], 1); dup2(fds[1], 2);
         close(fds[0]); close(fds[1]);
         int devnull = open("/dev/null", O_RDONLY); if (devnull >= 0) { dup2(devnull, 0); close(devnull); }
@@ -1060,6 +1061,7 @@ static int32_t jc_proc_open(sl_u8 cmd, sl_u8 cwd, int32_t merge_stderr) {
     if (pid < 0) { free(c); free(d); jc_child_env_free(envp); close(pin[0]); close(pin[1]); close(pout[0]); close(pout[1]); return -1; }
     if (pid == 0) {
         setpgid(0, 0);
+        signal(SIGPIPE, SIG_DFL);   /* not inherited as ignored, see jc_run_start */
         dup2(pin[0], 0); dup2(pout[1], 1);
         if (merge_stderr) dup2(pout[1], 2); else { int dn = open("/dev/null", O_WRONLY); if (dn >= 0) { dup2(dn, 2); close(dn); } }
         close(pin[0]); close(pin[1]); close(pout[0]); close(pout[1]);

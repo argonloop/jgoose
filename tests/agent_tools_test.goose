@@ -171,6 +171,13 @@ fn main() {
     let c = agent::maybe_compact(cfg, hist, usage);
     check("compact: triggers, failure leaves history intact", !c && hist.len == 3, "");
 
+    // by now hooks have run, so jgoose itself ignores SIGPIPE: commands must not inherit that
+    out.clear(); ok = agent::exec_tool(cfg, "bash", "{\"command\":\"yes | head -n 1; echo rc=$?\"}", out, denied);
+    check("bash: a pipeline that closes early ends quietly", ok && find(out, "Broken pipe") < 0 && find(out, "rc=0") >= 0, out);
+    // bytes that are not UTF-8 do not reach the conversation
+    out.clear(); ok = agent::exec_tool(cfg, "bash", "{\"command\":\"printf 'a\\\\377b\\\\303(c\\\\342\\\\202'\"}", out, denied);
+    var bad = false; for c in out { if c == 0xFF { bad = true; } }
+    check("tool results are valid UTF-8", ok && !bad && starts_with(out, "a\xEF\xBF\xBDb\xEF\xBF\xBD(c\xEF\xBF\xBD\xEF\xBF\xBD"), out);
     sys::run(str("rm -rf ", dir), "", 10000, o);
     if fails == 0 { print("ALL PASS"); } else { print(fails, " FAILED"); }
 }

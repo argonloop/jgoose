@@ -182,7 +182,7 @@ fn truncate(out: u8[>..]&, start: i64) {
 
 // Output of a command, kept small while it is read: the first and the last KEEP_HALF bytes. What a command prints
 // last usually says why it failed, and a command that prints without end must not fill the memory.
-let KEEP_HALF: i64 = 15000;      // 2 * KEEP_HALF = MAX_OUT
+let KEEP_HALF:  i64 = 15000;     // 2 * KEEP_HALF = MAX_OUT
 let SQUEEZE_AT: i64 = 1048576;   // squeeze when this much has piled up
 // Drops the middle of out[start..], adds the number of bytes dropped to `dropped`.
 fn squeeze(out: u8[>..]&, start: i64, dropped: i64&) {
@@ -330,7 +330,7 @@ fn t_bash(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
     var to, has = json::as_i64(json::member(root, "timeout_ms"));
     if !has || to <= 0 { to = 120000; }
     let start = out.len;
-    var code: i32 = -1; bash_exit = -1;
+    var code:    i32 = -1; bash_exit = -1;
     var dropped: i64 = 0;
     sys::env_scrub(1);   // the model chose the command: it gets no provider API keys
     let started = sys::run_start(cmd, cfg.cwd, to, out);

@@ -12,17 +12,17 @@ import src.hooks;
 let TIMEOUT_S: f64 = 60.0;
 
 struct Server {
-    name:    u8[..64],
-    h:       i32,         // stdio process handle, -1 if none
-    http:    bool,
-    ok:      bool,
-    next_id: i64,
-    ntools:  i64,
-    url:     u8[..2048],
-    headers: u8[..8192],  // "K: v\n" lines (user headers)
-    sid:     u8[..256],   // Mcp-Session-Id
-    err:     u8[..1024],
-    cmd:     u8[..8192],  // stdio command line (shell)
+    name:     u8[..64],
+    h:        i32,        // stdio process handle, -1 if none
+    http:     bool,
+    ok:       bool,
+    next_id:  i64,
+    ntools:   i64,
+    url:      u8[..2048],
+    headers:  u8[..8192], // "K: v\n" lines (user headers)
+    sid:      u8[..256],  // Mcp-Session-Id
+    err:      u8[..1024],
+    cmd:      u8[..8192], // stdio command line (shell)
     restarts: i64 = 0,    // times a dead stdio server was started again
 }
 struct Tool { srv: i64, full: u8[..64], tool: u8[..256], from: i64 = 0, to: i64 = 0 }   // from..to: its entry in schema_buf
@@ -31,7 +31,7 @@ var servers:    Server[>..<] = [];
 var mtools:     Tool[>..<]   = [];
 var schema_buf: u8[>..]      = [];
 var started = false;
-var unsent  = false;      // the last rpc failed before its message reached the server, so sending it again is safe
+var unsent = false;       // the last rpc failed before its message reached the server, so sending it again is safe
 let RESTART_MAX: i64 = 3; // a server that keeps dying is given up on
 
 fn new_server(name: const u8[:]) -> Server {

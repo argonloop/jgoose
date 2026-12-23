@@ -127,7 +127,7 @@ fn main() {
         check(find(u2, "\"context_window\":32000") >= 0 && find(u2, "\"mine\":{\"a\":[1,2]}") >= 0 && find(u2, "fallback") < 0, str("save_fallback keeps unknown keys: ", u2));
         check(config::save_member(c, "effort", "high") && find(rd(str(home, "/config.json")), "\"context_window\":32000") >= 0, "save_member keeps unknown keys");
         { let u3 = rd(str(home, "/config.json")); var r2 = json::reader(u3); var n = 0; json::each_member(r2) { _k => n++; json::skip(r2); };
-          check(json::finish(r2) && n == 7, str("the result is valid JSON with every key once: ", n)); }
+            check(json::finish(r2) && n == 7, str("the result is valid JSON with every key once: ", n)); }
         ::write_file(str(home, "/config.json"), "{broken");
         check(!config::save_default(c) && !config::save_fallback(c) && rd(str(home, "/config.json")) == "{broken", "a broken config.json is not overwritten");
         ::write_file(str(home, "/config.json"), "");

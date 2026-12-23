@@ -43,7 +43,7 @@ fn exists(cfg: const jc::Config&, id: const u8[:]) -> bool {
 // resuming the same id is refused instead of the two overwriting each other's saves.
 var lock_id: u8[>..] = [];   // session whose lock this process holds
 var lock_fd: i32     = -1;
-var in_use           = false;   // the last claim or save failed because another jgoose has the session open
+var in_use = false;             // the last claim or save failed because another jgoose has the session open
 
 // Takes the lock of session id and lets go of the one held before. False if another process has it.
 fn claim(cfg: const jc::Config&, id: const u8[:]) -> bool {

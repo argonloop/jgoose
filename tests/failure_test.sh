@@ -85,4 +85,36 @@ printf '{"hooks":{"PreToolUse":[{"matcher":"bash","hooks":[{"type":"command","co
 run 'BASHCMD: true'; [ "$(cat "$work/hook.out" 2>/dev/null)" = "hookkey=[]" ]; check $? "hooks do not get the provider API key" "$(cat "$work/hook.out" 2>&1) $out"
 rm -f "$HOME/.jgoose/hooks.json"
 
+# lines that are not JSON inside a stream do not crash jgoose or turn into text of the answer
+run "BADJSON a"; { [ $rc = 0 ] && [ "$(field "$out" result)" = "whole answer" ]; } || { [ $rc = 1 ] && [ "$(field "$out" is_error)" = true ]; }; check $? "garbage lines in a stream are skipped or reported, not shown" "rc=$rc n=$n $out"
+
+# a full disk: the write of the session fails, jgoose says so, and the copy from before is still whole
+valid() { [ "$(python3 "$root/tests/fixtures/json_field.py" format < "$1")" = 2 ]; }
+rm -rf "$HOME/.jgoose/sessions"
+run "small start"; sid=$(field "$out" session); f="$HOME/.jgoose/sessions/$sid.json"; sum0=$(cksum < "$f")
+big=$(head -c 6000 /dev/zero | tr '\0' 'x')
+out=$(trap '' XFSZ; ulimit -f 2; "$bin" -p "big $big" --yes --no-sandbox --json --resume "$sid" 2>&1 </dev/null); rc=$?
+[ "$(field "$out" session_saved)" = false ] && has "$out" "could not be saved"; check $? "a session that does not fit on the disk is reported as not saved" "rc=$rc $(printf '%s' "$out" | tail -c 400)"
+valid "$f" && [ "$sum0" = "$(cksum < "$f")" ]; check $? "and the session from before the full disk is untouched" "$(head -c 200 "$f")"
+out=$("$bin" -p "room again" --yes --no-sandbox --json --resume "$sid" 2>&1 </dev/null); rc=$?
+[ $rc = 0 ] && [ "$(field "$out" session_saved)" = true ] && valid "$f"; check $? "and the session works again once there is room" "rc=$rc $out"
+
+# a kill at any moment, also in the middle of a save, never leaves a session file that cannot be read
+rm -rf "$HOME/.jgoose/sessions"; bad=0; made=0; last=
+steps='["bash",{"command":"echo '"$(head -c 3000 /dev/zero | tr '\0' 'y')"'"}]'
+for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    "$bin" -p "SEQ: [$steps,$steps,$steps,$steps,$steps,$steps,$steps,$steps]" --yes --no-sandbox --json --session "kill-$i" >/dev/null 2>&1 </dev/null & pid=$!
+    sleep "0.$(( (i * 37) % 60 + 5 ))"; kill -9 $pid 2>/dev/null; wait $pid 2>/dev/null
+    f="$HOME/.jgoose/sessions/kill-$i.json"
+    if [ -e "$f" ]; then made=$((made+1)); last="kill-$i"; valid "$f" || { bad=$((bad+1)); cp "$f" "$work/bad-$i.json"; }; fi
+done
+[ $bad = 0 ] && [ $made -ge 3 ]; check $? "a session file is whole after a kill -9 at any moment" "bad=$bad made=$made $(ls "$work" | grep bad-)"
+out=$("$bin" -p "after the kill" --yes --no-sandbox --json --resume "$last" 2>&1 </dev/null); rc=$?
+[ $rc = 0 ] && [ "$(field "$out" is_error)" = false ]; check $? "a killed session is resumed, its lock does not outlive the process" "rc=$rc $(printf '%s' "$out" | tail -c 300)"
+
+# the provider goes away: an error and a non-zero exit, not a hang and not an empty answer
+stop_fake_provider; srv=
+t0=$(date +%s); out=$("$bin" -p "anyone there" --yes --no-sandbox --json 2>&1 </dev/null); rc=$?; t1=$(date +%s)
+[ $rc != 0 ] && [ "$(field "$out" is_error)" = true ] && [ $((t1 - t0)) -lt 60 ]; check $? "a provider that is gone is an error" "rc=$rc secs=$((t1 - t0)) $out"
+
 [ $fails = 0 ]

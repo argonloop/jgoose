@@ -73,6 +73,9 @@ class H(BaseHTTPRequestHandler):
             if isinstance(c, float):  # a pause
                 time.sleep(c)
                 continue
+            if isinstance(c, bytes):  # sent as it is: a line that is not JSON
+                self.wfile.write(b"data: " + c + b"\n\n")
+                continue
             self.wfile.write(b"data: " + json.dumps(c).encode() + b"\n\n")
         if done:
             self.wfile.write(b"data: [DONE]\n\n")
@@ -242,6 +245,10 @@ class H(BaseHTTPRequestHandler):
                 self.sse([{"choices": [{"index": 0, "delta": {"content": "half "}}]}, {"error": {"code": code, "message": "Upstream said no"}}])
             else:
                 self.sse([{"choices": [{"index": 0, "delta": {"content": "whole answer"}, "finish_reason": "stop"}]}, usage])
+            return
+        if "BADJSON" in text:  # garbage lines inside an otherwise complete stream
+            self.sse([b'{"choices": [{"index": 0, "delta": {"content": "bro', b"\xff\xfe not json at all", b"[1, 2",
+                      {"choices": [{"index": 0, "delta": {"content": "whole answer"}, "finish_reason": "stop"}]}, usage])
             return
         if "CTXFULL:" in text:
             if text.startswith("Summarize this conversation"):

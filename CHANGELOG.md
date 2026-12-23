@@ -22,7 +22,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - The footer shows accept-edits in amber and plan in blue, a context meter that warns at 50% and 80%, and the keys of the current workspace.
 - The header shows a state only when it matters: working, needs an answer, or failed after an error. A turn you stop yourself is not called failed.
 - Diff previews show line numbers instead of hunk headers, in every layout but `classic`. Other output that starts with `-` or `+` is no longer colored as a diff there.
-- Swarm uses spare rows for more agents, shows the visible range and names failed agents. Minimal marks the selected file, shows the parent folder of files with the same name, and hides its panel until there is something to show. Its sidebar shows the diff of the selected file above the tests, and one line for the session.
+- Swarm uses spare rows for more agents, shows the visible range and names failed agents. Minimal marks the selected file, shows the parent folder of files with the same name, and opens its panel once there is an edit or a test run to show (`Ctrl+B` hides it). Its sidebar shows the diff of the selected file above the tests, and one line for the session. Its edit rows show the added and removed lines. Focus now shows them for long edits too, where it showed the duration.
 - Minimal and Swarm limit text to 96 columns, as Focus does. Long table cells wrap instead of being cut.
 - The workspaces paint their own background and take their status colors from one table.
 - The dark colors of the three workspaces are warmer and softer: light beige text on a warm dark background, for long sessions. The breathing spinner, and code blocks in 24-bit color, follow the theme background in dark mode too.

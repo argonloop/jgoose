@@ -114,11 +114,12 @@ workspaces() {
     say w 'WRITE a small file'; wait_for w 'done writing' 20 && ! cap w | grep -qF 'created 15 bytes'
     check $? "Focus collapses tool output" "$(cap w)"
     key w C-o; wait_for w 'created 15 bytes' 5; check $? "Ctrl+O expands previews" "$(cap w)"
-    key w C-o; say w '/ui minimal'; wait_for w 'Workspace: Minimal' 5 && ! cap w | grep -qF 'CHANGES'
-    check $? "Minimal starts without a panel" "$(cap w)"
-    key w C-b; wait_for w '1 file changed' 5 && cap w | grep -qE 'M out\.txt +\+1 −0' && cap w | grep -qF 'created 15 bytes'
-    check $? "Minimal retains edits across view changes" "$(cap w)"
-    key w C-b; say w '/ui'; wait_for w '❯ 2. Minimal' 5; key w 3
+    key w C-o; say w '/ui minimal'; wait_for w 'CHANGES 1' 5 && cap w | grep -qE 'M out\.txt +\+1 −0' && cap w | grep -qF 'created 15 bytes'
+    check $? "Minimal opens the edits panel once there are edits" "$(cap w)"
+    cap w | grep -qE '✓ write out\.txt +\+1 −0'; check $? "Minimal edit rows show the line counts" "$(cap w)"
+    key w C-b; say w 'WRITE it again'; sleep 2; ! cap w | grep -qF 'CHANGES'
+    check $? "Ctrl+B hides the panel and the next edit keeps it hidden" "$(cap w)"
+    say w '/ui'; wait_for w '❯ 2. Minimal' 5; key w 3
     wait_for w 'No subagents yet' 5 && grep -qs '"tui":"swarm"' "$work/home-w/config.json"
     check $? "number key saves Swarm with its own panel state" "$(cap w)"
     open_win w2 w "$work/w/proj" --yes

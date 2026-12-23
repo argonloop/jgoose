@@ -137,7 +137,7 @@ jgoose ssh --forward-keys devbox                    # also sends your API key en
 | Shortcut | Workspace | Best for |
 |---|---|---|
 | `1` · `/ui focus` | Focus · mint | Quiet reading, a bounded text column, clickable tool previews and a context meter. Default for new users. |
-| `2` · `/ui minimal` | Minimal · mist | Compact chat and one-line tool calls. `Ctrl+B` opens recent edits, diffs and tests. |
+| `2` · `/ui minimal` | Minimal · mist | Compact chat and one-line tool calls. Recent edits, diffs and tests open beside it, `Ctrl+B` hides them. |
 | `3` · `/ui swarm` | Swarm · lavender | Parallel agents, progress, costs and a checklist alongside chat. |
 
 `Ctrl+O` toggles successful tool previews; failures stay visible. In Minimal and Swarm, click a row or press `Ctrl+N` / `Ctrl+P` to select an edit or agent. `Ctrl+B` toggles the panel. Below 96 columns the panel stacks above chat; below 18 rows it hides. Edits show the last 32 successful writes and edits, not a Git working tree diff. In Minimal the panel appears once there is an edit or a test run to show. The selection is saved as `tui` in `config.json`. Older chat layouts still load until you choose a preset.

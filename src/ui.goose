@@ -184,7 +184,8 @@ fn tool_end(name: const u8[:], output: const u8[:], is_error: bool, exit: i32 = 
         var preview: u8[>..] = []; tv::sanitize(prev, preview);
         let plus, minus = desk::delta(output);   // counted on the full output: the preview is cut
         desk::record(name, label, preview, !failed, name == "bash" && tlane::testing, plus, minus, edit_path);
-        tv::finish_tool(!failed);
+        // A shell command can print a diff too: only edits show counts.
+        if !failed && tools::is_edit(name) { tv::finish_tool(true, plus, minus); } else { tv::finish_tool(!failed); }
         tlane::tool_end(name, output, is_error, ::clock(), exit);
         if name == "todo" { tv::todo.clear(); tools::todo_lines(tv::todo); }
         if name == "subagent" && find(output, "## Subagent ") >= 0 {

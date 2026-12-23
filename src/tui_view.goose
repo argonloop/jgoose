@@ -275,19 +275,27 @@ fn fmt_dur(out: u8[>..]&, d: f64) {
     else { let n = d as i64; out.append(str(n / 60, "m ", n % 60, "s")); }
 }
 // Marks the oldest still-running tool row as finished, and adds how long it took as a third field.
-fn finish_tool(ok: bool) {
+// Edits also get a fourth field, their added and removed lines ("25 0").
+fn finish_tool(ok: bool, plus: i64 = 0, minus: i64 = 0) {
     var i = 0;
     while i + 1 < tr.len {
         if tr[i] == 1 && tr[i + 1] == K_RUN {
             tr[i + 1] = if ok { K_OK } else { K_FAIL };
+            var more: u8[>..] = [];
             if run_t0.len > 0 && !replaying {
-                let d = ::clock() - run_t0[0];
+                more.push(0x1f); fmt_dur(more, ::clock() - run_t0[0]);
                 var rest: f64[>..] = [];
                 for k in 1..run_t0.len { rest.push(run_t0[k]); }
                 run_t0.clear(); for x in rest { run_t0.push(x); }
+            }
+            if plus + minus > 0 {
+                if more.len == 0 { more.push(0x1f); }   // a replayed row has no duration
+                more.push(0x1f); more.append(str(plus, " ", minus));
+            }
+            if more.len > 0 {
                 var j = i + 2;
                 while j < tr.len && tr[j] != 1 { j++; }
-                var t: u8[>..] = []; t.append(tr[0..j]); t.push(0x1f); fmt_dur(t, d); t.append(tr[j..]);
+                var t: u8[>..] = []; t.append(tr[0..j]); t.append(more); t.append(tr[j..]);
                 tr.clear(); tr.append(t);
             }
             lc_dirty = true; return;
@@ -498,7 +506,7 @@ fn cap_name(out: u8[>..]&, name: const u8[:]) {
     out.append(name[1..]);
 }
 // One line of tool output summed up: the first line, then how many more or the size of a diff.
-fn preview_summary(text: const u8[:], out: u8[>..]&, delta_only: bool = false) {
+fn preview_summary(text: const u8[:], out: u8[>..]&) {
     var n = 0; var plus = 0; var minus = 0; var diff = false;
     var firstl: u8[>..] = [];
     each_split(text, '\n') {
@@ -510,12 +518,6 @@ fn preview_summary(text: const u8[:], out: u8[>..]&, delta_only: bool = false) {
             else if starts_with(it, "-") && !starts_with(it, "---") { minus++; }
         }
     };
-    if delta_only {
-        if diff && find(text, " lines, ") < 0 {
-            green(out); out.append(str("+", plus)); red(out); out.append(str(" −", minus));
-        }
-        return;
-    }
     out.append(firstl);
     if diff { out.append(str(" · +", plus, " -", minus)); }
     else if n > 1 { out.append(str(" · +", n - 1, " more line", if n == 2 { "" } else { "s" })); }
@@ -557,7 +559,13 @@ fn render_styled(kind: u8, text: const u8[:], width: i64, live: bool, prev: u8, 
     }
     if kind == K_RUN || kind == K_OK || kind == K_FAIL {
         let name, rest, _f = split_once(text, 0x1f);
-        let summ, dur, _g = split_once(rest, 0x1f);
+        let summ, times, _g = split_once(rest, 0x1f);
+        let dur, counts, _h = split_once(times, 0x1f);
+        var file_delta: u8[>..] = [];
+        if counts.len > 0 {
+            let plus, minus, _i = split_once(counts, ' ');
+            green(file_delta); file_delta.append(str("+", plus)); red(file_delta); file_delta.append(str(" −", minus));
+        }
         let mc = if kind == K_OK { "\x1b[32m" } else if kind == K_FAIL { "\x1b[31m" } else { "\x1b[33m" };
         var left:  u8[>..] = [];
         var right: u8[>..] = [];
@@ -582,7 +590,9 @@ fn render_styled(kind: u8, text: const u8[:], width: i64, live: bool, prev: u8, 
         } else if st == look::COMPACT {
             left.append(lead); left.append(mc); left.append(if kind == K_OK { "✓" } else if kind == K_FAIL { "✗" } else { "○" }); left.append(RESET);
             left.append(" "); left.append(name); left.append(" \x1b[2m"); left.append(summ); left.append(RESET);
-            if dur.len > 0 { tail.append(str("\x1b[2m · ", dur, RESET)); right.clear(); }
+            right.clear();
+            if look::workspace == look::MINIMAL && file_delta.len > 0 { tail.append("  "); tail.append(file_delta); tail.append(RESET); }
+            else if dur.len > 0 { tail.append(str("\x1b[2m · ", dur, RESET)); }
         } else if st == look::CARDS {
             let bc = if kind == K_OK { "\x1b[2m" } else { mc };
             left.append(lead); left.append(bc); left.append(if next == K_PREV { "╭─" } else { "──" }); left.append(RESET);
@@ -720,7 +730,6 @@ struct Disclosure { row: i64, offset: i64 }
 var links:   Disclosure[>..];
 var toggled: i64[>..];
 var detail_open = false;
-var file_delta: u8[>..];
 fn is_open(offset: i64) -> bool {
     for n in toggled { if n == offset { return !desk::expanded; } }
     return desk::expanded;
@@ -771,15 +780,7 @@ fn layout(width: i64) {
                 if !vis { next = 0; }
             }
             if look::workspace == look::QUIET {
-                file_delta.clear();
-                if kind == K_OK && next == K_PREV {
-                    links.push(Disclosure { row: vo.len, offset: j });
-                    let name, _rest, _found = split_once(body, 0x1f);
-                    if name == "edit" || name == "write" || name == "multiedit" {
-                        var end = j + 2; while end < tr.len && tr[end] != 1 { end++; }
-                        preview_summary(tr[j + 2..end], file_delta, true);
-                    }
-                }
+                if kind == K_OK && next == K_PREV { links.push(Disclosure { row: vo.len, offset: j }); }
                 if kind == K_OK || kind == K_PREV { detail_open = is_open(if kind == K_OK { j } else { i }); }
             }
             render_seg(kind, body, width, busy && j >= tr.len, prev, next);
@@ -1440,17 +1441,9 @@ fn edits_panel(out: u8[>..]&, width: i64, rows: i64) {
     let n = desk::edits.len;
     let short = rows < 12;    // stacked above the chat: changed files only
     let airy = rows >= 18;    // room for blank rows between the sections
-    if !short {
-        section(out, "WORKSPACE");
-        let plus, minus = desk::totals();
-        var l: u8[>..] = []; ink(l); l.append(str(n, if n == 1 { " file changed" } else { " files changed" }));
-        var r: u8[>..] = []; if n > 0 { delta_text(r, plus, minus); }
-        panel_row(out, l, r, width);
-        if airy { out.push('\n'); }
-    }
-    section(out, "CHANGES");
+    if n > 0 { section(out, str("CHANGES ", n)); } else { section(out, "CHANGES"); }
     // the short panel is a heading, the files and a blank row, so every other row can hold a file
-    panel_list(n, desk::selected, if short { (rows - 2) * 4 } else { rows }, if short { 2 } else if airy { 5 } else { 4 });
+    panel_list(n, desk::selected, if short { (rows - 2) * 4 } else { rows }, 2);
     if n == 0 { out.append("\x1b[2mNo file edits yet\x1b[0m\n"); }
     for i in panel_start..panel_start + panel_count {
         let on = i == desk::selected;
@@ -1833,7 +1826,7 @@ fn footer_hint(r: u8[>..]&) {
     if busy { r.append("esc interrupt"); return; }
     if look::workspace == look::QUIET { r.append("ctrl+o details · / commands"); return; }
     if !tall { r.append("/ commands"); return; }
-    if look::workspace == look::MINIMAL && desk::panel_visible() && edits_empty() { r.append("no edits yet · ctrl+b hide"); return; }
+    if look::workspace == look::MINIMAL && desk::panel_visible() && edits_empty() { r.append("/ commands"); return; }
     if desk::panel_visible() {
         r.append(if look::workspace == look::MINIMAL && desk::edits.len > 0 { "ctrl+n/p file · ctrl+b hide" } else { "ctrl+b hide" }); return;
     }

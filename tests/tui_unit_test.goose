@@ -309,6 +309,20 @@ fn main() {
         check(ne >= 2 && desk::edits[ne - 2].label[..] == "m1.txt" && desk::edits[ne - 1].label[..] == "m2.txt", "multiedits of two files are listed by file name");
         tv::clear_transcript();
     }
+    {   // counts come from the whole output, also when the preview is cut and when a session is replayed
+        var big: u8[>..] = []; big.append("created 9 bytes to big.txt\n@@ -0,0 +1,25 @@\n"); for k in 25 { big.append("+x\n"); }
+        let was = look::workspace; tv::active = true; tv::replaying = true; tv::clear_transcript();
+        ui::tool_start("write", "{\"file_path\":\"big.txt\"}"); ui::tool_end("write", big, false);
+        ui::tool_start("bash", "{\"command\":\"git diff\"}"); ui::tool_end("bash", big, false);
+        tv::replaying = false; tv::active = false;
+        print("");   // as above: the calls drew the window
+        check(find(tv::tr, "write\x1fbig.txt\x1f\x1f25 0") >= 0 && find(tv::tr, "git diff\x1f") < 0, "edit rows carry the counts of the whole diff, other tools none");
+        for v in 1..3 {   // Focus and Minimal
+            look::workspace = v; tv::lc_dirty = true; tv::layout(100);
+            check(find(tv::vl, "+25") >= 0 && find(tv::vl, " −0") >= 0, str("a long edit shows its line counts in ", look::VIEWS[v]));
+        }
+        look::workspace = was; tv::clear_transcript();
+    }
     {   // a long language name above plain code stays inside the width
         md::code_mode = 2;
         var src: u8[>..] = []; src.append("```"); for k in 40 { src.push('a'); } src.append("\nx\n```");
@@ -357,6 +371,7 @@ fn main() {
               "changed files with the same name show their parent folder");
         check(find(panel, "❯ ") >= 0, "the selected file has a marker");
         check(!tv::edits_empty(), "the Minimal panel has something to show");
+        check(find(panel, "CHANGES 32") >= 0 && find(panel, "WORKSPACE") < 0 && tv::panel_first == 2, "the sidebar starts with the changed files");
         look::workspace = look::SWARM;
         desk::publish("run\tfirst\t0\t0\nwait\tsecond\t0\t0\n"); tv::edit_key(14);
         desk::publish("ok\tfirst\t2\t0.01\nrun\tsecond\t1\t0\n"); desk::publish("");

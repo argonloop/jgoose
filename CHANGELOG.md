@@ -11,6 +11,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 - `/undo` keeps the checkpoint when a file could not be restored, so the only copy of the original is not lost. A second `/undo` tries again.
+- `--budget` covers subagents: their cost is added to the run, each one gets a share of what is left, and none is started once the budget is spent.
 
 ## [0.6.0] - 2026-12-23
 

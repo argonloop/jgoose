@@ -144,7 +144,7 @@ jgoose ssh --forward-keys devbox                    # also sends your API key en
 
 `/ui light` and `/ui dark` switch the colors of the three workspaces. Until you choose, jgoose asks the terminal for its background and uses the matching colors, or dark when the terminal does not answer. Your choice is saved as `appearance` in `config.json`. The older layouts are always dark.
 
-**Tools.** `bash`, `read`, `write`, `edit`, `multiedit`, `grep`, `glob`, `ls`, `todo`, `webfetch`, `websearch`, `subagent` (up to 6 parallel child agents) and any tools from your MCP servers.
+**Tools.** `bash`, `read`, `write`, `edit`, `multiedit`, `grep`, `glob`, `ls`, `todo`, `webfetch`, `websearch`, `subagent` (up to 64 child agents per call, 12 at once by default) and any tools from your MCP servers.
 
 **Input.** `@file` attaches files and images, Ctrl+V pastes a clipboard image, `!cmd` runs a shell command and keeps its output as context, `#note` saves a memory to `JGOOSE.md`. Large pastes collapse to a single tag. Enter during a turn queues the message and sends it when the turn completes; after a cancel, an error or a denied tool call it goes back into the composer. Slash commands can't be queued. Ctrl+R searches prompt history. The transcript scrolls with the mouse wheel, PgUp/PgDn and Shift+↑↓. Home and End on an empty prompt jump to the top and bottom, and a scrolled view stays put while new output streams in. Drag over any text with the mouse to copy it (it goes to the clipboard when you let go), or use `/copy` for the last answer. Shift+drag (Option+drag in iTerm2) still uses the terminal's own selection, and `JGOOSE_MOUSE=0` turns mouse capture off. Messages, reasoning, tool calls, notes and errors sit on their own pastel backgrounds, and model reasoning is shown as a fixed-height 3-sentence summary so the text above it stays still.
 
@@ -185,7 +185,7 @@ Type `/help` for the full list, or `/help <command>` for details.
 | Unattended | `/until` `/receipt` `/jobs` |
 | Project | `/init` `/memory` `/mcp` `/mcp trust` `/context` |
 
-`/orchestrate <task>` makes the agent a coordinator: it splits the task into independent parts with disjoint files, runs them in parallel subagents (up to 6 at once), then checks every report and verifies the combined result with your builds and tests.
+`/orchestrate <task>` makes the agent a coordinator: it splits the task into independent parts with disjoint files, runs them in parallel subagents (up to 64 tasks, 12 at once by default), then checks every report and verifies the combined result with your builds and tests.
 
 ### Branching and trying approaches
 

@@ -328,11 +328,14 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
             tv::clear_input(); tv::scroll = 0;
             var text: u8[>..] = []; tv::expand_pastes(shown, text);
             let tc = trim(text);
-            if tc != "/ui" && !starts_with(tc, "/ui ") { tv::add(tv::K_USER, shown); }   // /ui leaves no row in the chat
+            let th, trest, _ts = split_once(tc, ' ');
+            let tcmd = if th.len > 0 && th[0] == '/' { commands::alias_of(th[1..th.len]) } else { "" };
+            let bare = trim(trest).len == 0;
+            if tcmd != "ui" { tv::add(tv::K_USER, shown); }   // /ui leaves no row in the chat
             if text[0] == '/' {
                 if tc == "/resume" { resume_picker(cfg, history); continue; }
-                if tc == "/ui" { ui_picker(cfg); continue; }
-                if tc == "/model" { model_picker(cfg); update_status(cfg, history, usage); continue; }
+                if tcmd == "ui" && bare { ui_picker(cfg); continue; }
+                if tcmd == "model" && bare { model_picker(cfg); update_status(cfg, history, usage); continue; }
                 var p: u8[>..] = [];
                 tv::draw();
                 let before = tv::last_total;

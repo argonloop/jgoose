@@ -50,8 +50,17 @@ fn main() {
     check(run(cfg, h, u, "/improve tests", p) == commands::SEND && find(p, "Focus area: tests") >= 0, "/improve focus");
     check(run(cfg, h, u, "/refactor", p) == commands::SEND && find(p, "Focus area") < 0, "/refactor no focus");
     check(run(cfg, h, u, "/orchestrate add a CSV exporter", p) == commands::SEND && find(p, "Task: add a CSV exporter") >= 0 && find(p, "`subagent`") >= 0, "/orchestrate sends the coordinator prompt");
+    check(run(cfg, h, u, "/orchestrate add a CSV exporter", p) == commands::SEND && find(p, "up to 64 tasks; 12 run at once by default") >= 0 && find(p, "1-6 tasks") < 0, "/orchestrate states the subagent limits");
     check(run(cfg, h, u, "/orchestrate", p) == commands::NONE && p.len == 0, "/orchestrate without a task shows usage");
     check(run(cfg, h, u, "/review", p) == commands::SEND && run(cfg, h, u, "/fix", p) == commands::SEND, "/review /fix");
+    check(run(cfg, h, u, "/review src/tui.goose", p) == commands::SEND && starts_with(p, "Review the current") && find(p, "added this to the command: src/tui.goose") >= 0, "/review passes its text on");
+    check(run(cfg, h, u, "/commit only the docs", p) == commands::SEND && starts_with(p, "Make interactive") && find(p, "added this to the command: only the docs") >= 0, "/commit passes its text on");
+    check(run(cfg, h, u, "/commit-push only the docs", p) == commands::SEND && find(p, "never force-push") >= 0 && find(p, "added this to the command: only the docs") >= 0, "/commit-push passes its text on");
+    check(run(cfg, h, u, "/fix the build broke", p) == commands::SEND && starts_with(p, "The previous turn") && find(p, "added this to the command: the build broke") >= 0, "/fix passes its text on");
+    check(run(cfg, h, u, "/review", p) == commands::SEND && find(p, "added this to the command") < 0, "/review without text adds nothing");
+    check(run(cfg, h, u, "/commit", p) == commands::SEND && find(p, "added this to the command") < 0, "/commit without text adds nothing");
+    check(run(cfg, h, u, "/commit-push", p) == commands::SEND && find(p, "added this to the command") < 0, "/commit-push without text adds nothing");
+    check(run(cfg, h, u, "/fix", p) == commands::SEND && find(p, "added this to the command") < 0, "/fix without text adds nothing");
     check(run(cfg, h, u, "/triage crashes", p) == commands::SEND && find(p, "Additional focus from the user: crashes") >= 0, "/triage focus");
     check(run(cfg, h, u, "/btw what is 2+2", p) == commands::SIDE && p == "what is 2+2", "/btw SIDE");
     check(run(cfg, h, u, "/btw", p) == commands::NONE, "/btw without question");
@@ -65,6 +74,16 @@ fn main() {
     check(cfg.model == "openai/gpt-4o", "/model bad provider rejected");
     run(cfg, h, u, "/model claude-sonnet-4-5@anthropic", p);
     check(cfg.base_url == "https://api.anthropic.com", "/model back to anthropic");
+
+    // aliases
+    check(commands::alias_of("tui") == "ui" && commands::alias_of("themes") == "ui" && commands::alias_of("models") == "model", "aliases resolve");
+    check(commands::alias_of("commit") == "commit" && commands::alias_of("bogus") == "bogus" && commands::alias_of("") == "", "other names are unchanged");
+    check(commands::is_builtin("tui") && commands::is_builtin("themes") && commands::is_builtin("models") && !commands::is_builtin("bogus"), "aliases count as built-in");
+    run(cfg, h, u, "/models claude-opus-4-5", p);
+    check(cfg.model == "claude-opus-4-5" && cfg.provider == "anthropic", "/models <name> switches like /model");
+    run(cfg, h, u, "/model claude-sonnet-4-5", p);
+    check(run(cfg, h, u, "/tui", p) == commands::NONE && run(cfg, h, u, "/themes", p) == commands::NONE && p.len == 0, "/tui and /themes send nothing to the model");
+    { var ho: u8[>..] = []; check(commands::long_help(commands::alias_of("themes"), ho) && starts_with(ho, "/ui ") && find(ho, "also /tui, /themes") >= 0, "/help themes shows /ui"); }
 
     // rewind
     h.push(umsg(jc::USER, "one")); h.push(umsg(jc::ASSISTANT, "r1"));

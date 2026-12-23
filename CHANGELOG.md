@@ -5,6 +5,12 @@ All notable changes to this project are documented here. The format follows [Kee
 ## [Unreleased]
 
 ### Added
+- Large MCP servers load on demand: when their tool descriptions pass about 6 KB, the model sees a list of the servers and loads one with `load_tools`. `JGOOSE_TOOLS=all` sends everything, as before.
+- Prompt caching for Claude models, on the Anthropic API and OpenRouter. `/cost` and `--budget` price cached tokens separately. `JGOOSE_PROMPT_CACHE=0` turns it off.
+- `jgoose compile <session>`: turns a session that worked into a job of fixed steps, saved only if it makes the session's files again. When a run fails its check, nothing is written and the agent does the work.
+- `jgoose tune`: tries other prompt wordings on this project's past sessions and keeps one only when the benchmark says it is better. `jgoose tune off` removes it.
+- `/shed <dependency>`: replaces a library you use only a little of with your own code, checked by your tests. Cryptography, TLS, keys and sign-in libraries are refused.
+- `/review`, `/commit`, `/commit-push` and `/fix` take extra text. `/tui` and `/themes` open `/ui`, and `/models` opens `/model`.
 - The footer of Minimal and Swarm mentions `Ctrl+O`, which shows or hides tool output.
 - `jgoose bench run|compare|collect` and `jgoose improve`: a benchmark of tasks with checks, a verdict between two runs, failed sessions turned into new tasks, and one proposed change to jgoose kept on a branch only when the benchmark says it helped. Five starter tasks in `bench/tasks`.
 - `/ui`: five chat layouts, `classic` (the default), `airy`, `compact`, `cards` and `focus`, with a live preview. The choice is saved in `config.json` as `ui`, and the `/themes` colors carry through.

@@ -114,6 +114,11 @@ fn main() {
         check(pricing::context_window(c) == 200000, "context_window");
         let cost = pricing::cost(c, 1000000, 1000);
         check(cost > 3.0149 && cost < 3.0151, "cost");
+        // 1M prompt tokens, 800k of them read from the cache (0.1x) and 100k written to it (1.25x)
+        let cc = pricing::cost(c, 1000000, 0, 800000, 100000);
+        check(cc > 0.9149 && cc < 0.9151, "cached tokens at their own prices");
+        let o56 = mkcfg("anthropic", "claude-opus-5-6", DIR); let f51 = mkcfg("anthropic", "claude-fable-5-1", DIR);
+        check(pricing::cache_read_rate(o56) == 0.05 && pricing::cache_read_rate(f51) == 0.025 && pricing::cache_read_rate(c) == 0.1, "cache read price per model");
         let g = mkcfg("openai", "gpt-5", DIR);
         check(pricing::context_window(g) == 400000, "context_window openai");
         let u = mkcfg("openai", "nope", DIR);

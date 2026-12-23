@@ -57,12 +57,13 @@ fn load(cfg: const jc::Config&, out: u8[>..]&) {
     };
 }
 
-// Date, OS, git branch, for the system prompt.
+// Date, OS, git branch, for the system prompt. No time of day: the prompt is the start of every request, and a clock in it
+// would invalidate the provider's prompt cache each minute. The model can run `date`.
 fn env_info(cfg: const jc::Config&, out: u8[>..]&) {
     var d:   u8[>..] = []; sys::local_date(d);
     var os_: u8[>..] = []; sys::uname_sm(os_);
     var br:  u8[>..] = []; gitinfo::branch_of(cfg.cwd, br);
-    out.append("\n\n# Environment\nDate: "); out.append(d);
+    out.append("\n\n# Environment\nDate: "); out.append(if d.len > 10 { d[..10] } else { d[..] });
     out.append("\nOS: "); out.append(os_);
     out.append("\nWorking directory: "); out.append(cfg.cwd);
     if br.len > 0 {

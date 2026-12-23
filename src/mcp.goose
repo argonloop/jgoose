@@ -24,7 +24,7 @@ struct Server {
     err:     u8[..1024],
     cmd:     u8[..8192],  // stdio command line (shell)
 }
-struct Tool { srv: i64, full: u8[..64], tool: u8[..256] }
+struct Tool { srv: i64, full: u8[..64], tool: u8[..256], from: i64 = 0, to: i64 = 0 }   // from..to: its entry in schema_buf
 
 var servers:    Server[>..<] = [];
 var mtools:     Tool[>..<]   = [];
@@ -347,12 +347,14 @@ fn add_tools(si: i64, result: const u8[:]) {
             if !dup {
                 var t = Tool { srv: si, full: [], tool: [] };
                 t.full.append(full); t.tool.append(name);
-                mtools.push(t);
                 servers[si].ntools = servers[si].ntools + 1;
+                t.from = schema_buf.len;
                 schema_buf.append(",{\"name\":"); json::format_string(schema_buf, full);
                 schema_buf.append(",\"description\":");
                 if draw.len > 0 && draw[0] == '"' { schema_buf.append(draw); } else { json::format_string(schema_buf, str("MCP tool ", name, " (server ", servers[si].name, ")")); }
                 schema_buf.append(",\"input_schema\":"); schema_buf.append(sraw); schema_buf.push('}');
+                t.to = schema_buf.len;
+                mtools.push(t);
             }
         }
     };

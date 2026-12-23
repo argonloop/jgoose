@@ -107,6 +107,28 @@ fn main() {
         let c9 = mkcfg("openai", "https://api.openai.com/v1", 9); provider::openai_body(c9, "", "", empty, o4, e4);
         check(find(o4, "\"max_completion_tokens\":9") >= 0, "openai_body api.openai.com uses max_completion_tokens");
     }
+    // ---- prompt caching ----
+    {
+        var h: jc::Msg[>..] = [];
+        for t in ["one", "two", "three"] {
+            var u: jc::Block[>..] = []; u.push(blk(jc::TEXT, "", "", t, false)); h.push(jc::Msg { role: jc::USER, blocks: copy(u) });
+            var a: jc::Block[>..] = []; a.push(blk(jc::TEXT, "", "", "ok", false)); h.push(jc::Msg { role: jc::ASSISTANT, blocks: copy(a) });
+        }
+        let c = mkcfg("anthropic", "", 100);
+        var plain:  u8[>..] = []; provider::anthropic_body(c, "sys", "[{\"name\":\"ls\"}]", h, plain);
+        var marked: u8[>..] = []; provider::anthropic_body(c, "sys", "[{\"name\":\"ls\"}]", h, marked, true);
+        check(find(plain, "cache_control") < 0, "no cache marks by default (Claude CLI body)");
+        let mk = "\"cache_control\":{\"type\":\"ephemeral\"}";
+        check(find(marked, str("\"system\":[{\"type\":\"text\",\"text\":\"sys\",", mk, "}]")) >= 0, "system carries a cache mark");
+        check(find(marked, "\"text\":\"one\"}") >= 0 && find(marked, str("\"text\":\"two\",", mk, "}")) >= 0 && find(marked, str("\"text\":\"three\",", mk, "}")) >= 0, "the last two user messages carry cache marks");
+        var doc: json::Node[>..] = []; var dec: u8[>..] = []; let root, _e = json::parse(marked, doc, dec);
+        check(root != null, "marked body is valid json");
+        check(provider::caches("[{\"name\":\"ls\"}]") && !provider::caches("[]"), "only requests with tools are cached");
+        var o1: u8[>..] = []; var e1: u8[>..] = [];
+        var orc = mkcfg("openai", "https://openrouter.ai/api/v1", 7); orc.model.clear(); orc.model.append("anthropic/claude-x");
+        provider::openai_body(orc, "", "[{\"name\":\"a\"}]", h, o1, e1);
+        check(find(o1, mk) >= 0, "OpenRouter Claude request asks for caching");
+    }
     // ---- anthropic events ----
     {
         var p = newp(); var s: u8[>..] = []; var perr: u8[>..] = [];
@@ -131,6 +153,7 @@ fn main() {
         print("\n");
         eq(s, "[3|||th][0|||Hello][1|tu1|bash|{\"a\":1}][1|tu2|ls|{}]", "anthropic events blocks");
         check(p.in_tok == 17 && p.out_tok == 42, "anthropic usage tokens");
+        check(p.cache_read == 5 && p.cache_write == 2, "cached tokens are counted apart");
         check(!p.failed, "anthropic no failure");
         var p2 = newp(); var s2: u8[>..] = []; var perr2: u8[>..] = [];
         run_events(true, ["{\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\"}}"], s2, p2, perr2);

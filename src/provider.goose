@@ -38,7 +38,7 @@ fn complete_once(cfg: const jc::Config&, system: const u8[:], tools_json: const 
     var body: u8[>..] = [];
     if anthropic {
         url.append("/v1/messages");
-        anthropic_body(cfg, system, tools_json, history, body);
+        anthropic_body(cfg, system, tools_json, history, body, caches(tools_json));
     } else {
         url.append("/chat/completions");
         var terr: u8[>..] = [];
@@ -116,7 +116,7 @@ fn add_usage(cfg: const jc::Config&, p: const Parser&, usage: jc::Usage&) {
     usage.last_input_tokens = p.in_tok;
     // OpenRouter's exact usage.cost when present, else catalog prices.
     // Local models are free whatever the server reports.
-    usage.cost_usd += if config::provider_label(cfg) == "local" { 0.0 } else if p.has_cost { p.cost } else { pricing::cost(cfg, p.in_tok, p.out_tok) };
+    usage.cost_usd += if config::provider_label(cfg) == "local" { 0.0 } else if p.has_cost { p.cost } else { pricing::cost(cfg, p.in_tok, p.out_tok, p.cache_read, p.cache_write) };
 }
 
 fn sse_dispatch(anthropic: bool, data: const u8[:], p: Parser&, id: u8[>..]&, name: u8[>..]&, text: u8[>..]&, blocks: jc::Block[>..]&, perr: u8[>..]&) {
@@ -125,7 +125,7 @@ fn sse_dispatch(anthropic: bool, data: const u8[:], p: Parser&, id: u8[>..]&, na
     else { openai_event(data, p, id, name, text, blocks, perr); }
 }
 
-struct Parser { kind: i64, index: i64, in_tok: i64, out_tok: i64, failed: bool, cost: f64, has_cost: bool, cut: bool = false }   // cut: the reply hit the output token limit
+struct Parser { kind: i64, index: i64, in_tok: i64, out_tok: i64, failed: bool, cost: f64, has_cost: bool, cut: bool = false, cache_read: i64 = 0, cache_write: i64 = 0 }   // cut: the reply hit the output token limit
 
 // Finishes the block being accumulated, if any.
 fn flush(p: Parser&, id: u8[>..]&, name: u8[>..]&, text: u8[>..]&, blocks: jc::Block[>..]&) {
@@ -144,19 +144,43 @@ fn begin(p: Parser&, kind: u8, id: u8[>..]&, name: u8[>..]&, text: u8[>..]&, blo
 
 // ---------- Anthropic ----------
 
-fn anthropic_body(cfg: const jc::Config&, system: const u8[:], tools_json: const u8[:], history: jc::Msg[>..]&, out: u8[>..]&) {
+// Prompt caching pays off when the next request starts the same, which only the turn loop's requests (with tools) do.
+fn caches(tools_json: const u8[:]) -> bool {
+    var e: u8[>..] = [];
+    if ::env("JGOOSE_PROMPT_CACHE", e) && (e == "0" || e == "off") { return false; }
+    return trim(tools_json).len > 2;
+}
+let CACHE_MARK = "\"cache_control\":{\"type\":\"ephemeral\"}";
+
+// Number of blocks of a message that go into the request.
+fn sent_blocks(m: const jc::Msg&) -> i64 {
+    var n: i64 = 0;
+    for b in m.blocks { if b.kind == jc::TOOL_USE || b.kind == jc::TOOL_RESULT || (b.kind == jc::IMAGE && m.role == jc::USER) || (b.kind == jc::TEXT && b.text.len > 0) { n++; } }
+    return n;
+}
+
+// cache: marks what the provider should cache: tools + system, and the conversation up to each of the last two user
+// messages (the older mark finds what the previous request wrote). The Claude CLI gets the same body as text, without marks.
+fn anthropic_body(cfg: const jc::Config&, system: const u8[:], tools_json: const u8[:], history: jc::Msg[>..]&, out: u8[>..]&, cache: bool = false) {
     out.push('{');
     json::format_key(out, "model"); json::format_string(out, cfg.model);
     out.push(','); json::format_key(out, "max_tokens"); json::format_int(out, out_limit(cfg));
     out.append(",\"stream\":true");
-    if system.len > 0 { out.push(','); json::format_key(out, "system"); json::format_string(out, system); }
+    if system.len > 0 {
+        out.push(','); json::format_key(out, "system");
+        if cache { out.append("[{\"type\":\"text\",\"text\":"); json::format_string(out, system); out.push(','); out.append(CACHE_MARK); out.append("}]"); }
+        else { json::format_string(out, system); }
+    }
     if trim(tools_json).len > 2 { out.append(",\"tools\":"); out.append(tools_json); }
     out.append(",\"messages\":[");
     var first_msg = true;
+    var users: i64 = 0;   // user messages still to come
+    if cache { for m in history { if m.role == jc::USER && sent_blocks(m) > 0 { users++; } } }
     for m in history {
-        var n = 0;
-        for b in m.blocks { if b.kind == jc::TOOL_USE || b.kind == jc::TOOL_RESULT || (b.kind == jc::IMAGE && m.role == jc::USER) || (b.kind == jc::TEXT && b.text.len > 0) { n++; } }
+        let n = sent_blocks(m);
         guard n > 0;
+        let mark = cache && m.role == jc::USER && users <= 2;
+        if m.role == jc::USER { users--; }
         if !first_msg { out.push(','); }
         first_msg = false;
         out.append("{\"role\":");
@@ -184,6 +208,7 @@ fn anthropic_body(cfg: const jc::Config&, system: const u8[:], tools_json: const
                 out.push('}');
             }
         }
+        if mark { out.resize(out.len - 1, 0); out.push(','); out.append(CACHE_MARK); out.push('}'); }   // on its last block
         out.append("]}");
     }
     out.append("]}");
@@ -208,7 +233,7 @@ fn anthropic_event(data: const u8[:], p: Parser&, id: u8[>..]&, name: u8[>..]&, 
         let a, _ = json::as_i64(json::member(u, "input_tokens"));
         let c, _ = json::as_i64(json::member(u, "cache_read_input_tokens"));
         let w, _ = json::as_i64(json::member(u, "cache_creation_input_tokens"));
-        p.in_tok += a + c + w;
+        p.in_tok += a + c + w; p.cache_read += c; p.cache_write += w;
     } else if t == "content_block_start" {
         let cb = json::member(root, "content_block");
         let ct, _ = json::as_string(json::member(cb, "type"));
@@ -261,7 +286,11 @@ fn openai_body(cfg: const jc::Config&, system: const u8[:], tools_json: const u8
         out.push(','); json::format_key(out, if cfg.base_url.len == 0 || find(cfg.base_url, "api.openai.com") >= 0 { "max_completion_tokens" } else { "max_tokens" }); json::format_int(out, out_limit(cfg));
     }
     out.append(",\"stream\":true,\"stream_options\":{\"include_usage\":true}");
-    if find(cfg.base_url, "openrouter.ai") >= 0 { out.append(",\"usage\":{\"include\":true}"); }
+    if find(cfg.base_url, "openrouter.ai") >= 0 {
+        out.append(",\"usage\":{\"include\":true}");
+        // Claude models cache only on request; the others do it by themselves.
+        if (starts_with(cfg.model, "anthropic/") || starts_with(cfg.model, "~anthropic/")) && caches(tools_json) { out.push(','); out.append(CACHE_MARK); }
+    }
     effort::openai(cfg, out);
     if trim(tools_json).len > 2 {
         out.append(",\"tools\":");

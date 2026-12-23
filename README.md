@@ -157,10 +157,11 @@ jgoose ssh --forward-keys devbox                    # also sends your API key en
 - Subagents inherit your permission mode and never get more rights than you gave.
 - Project hooks from a cloned repo don't run until you approve them with `/hooks trust`.
 
-**Long sessions.** Sessions are saved automatically, with `/resume`, `/rewind`, `/export` to markdown, and `/cost`. The conversation is compacted automatically at 80% of the context window.
+**Long sessions.** Sessions are saved automatically, with `/resume`, `/rewind`, `/export` to markdown, and `/cost`. The conversation is compacted automatically at 80% of the context window. Requests to Claude models use prompt caching, so the unchanged start of a conversation is billed at the lower cache price; `/cost` counts it that way. `JGOOSE_PROMPT_CACHE=0` turns it off.
 
 **Extending it.**
 - MCP servers over stdio or HTTP: `.mcp.json` or `.jgoose/mcp.json` in the project, or `~/.jgoose/mcp.json`. Project files start only after you review them and run `/mcp trust` (again after any change).
+  When their descriptions are large (over about 6 KB), they are not sent with every request: the model sees a list of the servers and loads one with `load_tools` when it needs it. `JGOOSE_TOOLS=all` sends everything, `JGOOSE_TOOLS=lazy` always loads on demand.
 - Custom slash commands: `.jgoose/commands/<name>.md`, using `$ARGUMENTS`, `$1`, `$2`, ...
 - Hooks in Claude Code format: `.jgoose/hooks.json` or `~/.jgoose/hooks.json`, with `PreToolUse` and `PostToolUse` events.
 - Project instructions from `AGENTS.md`, `CLAUDE.md` and `JGOOSE.md`. `/init` writes one for you.

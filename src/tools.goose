@@ -13,6 +13,7 @@ import src.mcp;
 import src.subagent;
 import src.tools_websearch;
 import src.tools_path;
+import src.mcp_load;
 
 let MAX_OUT: i64 = 30000;
 
@@ -53,8 +54,9 @@ fn schema_json(out: u8[>..]&) {
         """{"type":"object","properties":{"path":{"type":"string","description":"Directory (default: working directory)"}}}""");
     tool(out, false, "todo", "Manage a session todo list. action: add (content), update (id, status: pending|in_progress|completed, optional content), list.",
         """{"type":"object","properties":{"action":{"type":"string","enum":["add","update","list"]},"content":{"type":"string"},"id":{"type":"integer"},"status":{"type":"string","enum":["pending","in_progress","completed"]}},"required":["action"]}""");
-    mcp::schema_json(out);
+    if mcpload::on() { mcpload::loader_json(out); } else { mcp::schema_json(out); }
     subagent::schema_json(out);
+    mcpload::loaded_json(out);   // last, so that loading a server changes nothing before it
     out.push(']');
 }
 
@@ -678,6 +680,7 @@ fn todo_lines(out: u8[>..]&) {
 // Returns true on success, false if the result is an error (out holds the message).
 fn exec(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>..]&) -> bool {
     if mcp::owns(name) { return mcp::exec(cfg, name, input, out); }
+    if name == mcpload::NAME && mcpload::on() { return mcpload::exec(input, out); }
     if name == "subagent" { return subagent::exec(cfg, input, out); }
     var doc:     json::Node[>..] = [];
     var decoded: u8[>..]         = [];

@@ -15,6 +15,7 @@ import src.undo;
 import src.hooks;
 import src.audit;
 import src.mcp;
+import src.mcp_load;
 import src.agent_compact;
 import src.subagent;
 import src.session;
@@ -235,6 +236,7 @@ var admitted = false;   // the last call got past the gate and its hooks, so it 
 // tools::exec behind the permission gate. denied is set when the user said no (the turn should end).
 fn exec_tool(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>..]&, denied: bool&) -> bool {
     admitted = false;
+    if mcp::owns(name) && mcpload::must_load(name, out) { return false; }   // before the gate: there is nothing to approve yet
     let g = gate(cfg, name, input, out);
     if g == GATE_DENY { denied = true; return false; }
     if g == GATE_REFUSE { return false; }
@@ -329,6 +331,7 @@ let REMINDER = "\n\n[jgoose] No task list yet. If more than 2 steps are left, re
 fn steps_loop(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, label: const u8[:]) -> bool {
     flush_note(history);
     var system: u8[>..] = []; system_prompt(cfg, system);
+    mcpload::sync(history); mcpload::changed = false;
     var schema: u8[>..] = []; tools::schema_json(schema);
     var steps = 0;
     var limit = STEP_LIMIT;
@@ -346,6 +349,7 @@ fn steps_loop(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&,
         maybe_compact(cfg, history, usage);
         if compact_stopped { ui::error("cancelled"); return false; }
         if cfg.headless { session::save(cfg, history); meta::update(cfg, usage.cost_usd); }   // an unattended run can continue after a crash
+        if mcpload::changed { mcpload::changed = false; schema.clear(); tools::schema_json(schema); }
         var err: u8[>..] = [];
         guard provider::complete(cfg, system, schema, history, usage, err) else { ui::error(err); return false; }
         var results: jc::Block[>..] = [];

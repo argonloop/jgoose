@@ -6,6 +6,7 @@ import json;
 import src.types;
 import src.sys;
 import src.mcp;
+import src.mcp_load;
 
 var fails = 0;
 fn check(ok: bool, what: const u8[:], got: const u8[:]) {
@@ -70,6 +71,26 @@ fn main() {
     var r = json::reader(arr); var n = 0;
     json::each_element(r) { json::skip(r); n++; };
     check(json::finish(r) && n == 3, "schema stays valid JSON", schema_all);
+
+    // on-demand loading
+    check(!mcpload::on(), "a small tool set is sent whole", str(mcp::schema_buf.len));
+    sys::setenv("JGOOSE_TOOLS", "lazy");
+    var l0: u8[>..] = []; mcpload::loader_json(l0); var d0: u8[>..] = []; mcpload::loaded_json(d0);
+    check(find(l0, "- loc (3 tools): echo, no_desc, ") > 0 && find(l0, "none") < 0 && d0.len == 0, "loader lists connected servers, nothing loaded", l0);
+    var m1: u8[>..] = [];
+    check(mcpload::must_load("mcp__loc__echo", m1) && !mcpload::must_load("mcp__loc__echo", m1) && find(m1, "nothing was run") > 0, "a call to an unseen tool loads it once", m1);
+    var l1: u8[>..] = []; mcpload::loader_json(l1); var d1: u8[>..] = []; mcpload::loaded_json(d1);
+    check(l1 == l0 && d1 == schema_all, "loading only appends", d1);
+    var lh: jc::Msg[>..] = []; mcpload::sync(lh);
+    var d2: u8[>..]      = []; mcpload::loaded_json(d2);
+    check(d2.len == 0, "a new conversation starts with nothing loaded", d2);
+    var u0: jc::Block[>..] = []; u0.push(jc::Block { kind: jc::TEXT, is_error: false, id: "", name: "", text: "x" }); lh.push(jc::Msg { role: jc::USER, blocks: copy(u0) });
+    var a0: jc::Block[>..] = []; a0.push(jc::Block { kind: jc::TOOL_USE, is_error: false, id: "1", name: "load_tools", text: "{\"server\":\"loc\"}" }); lh.push(jc::Msg { role: jc::ASSISTANT, blocks: copy(a0) });
+    mcpload::sync(lh); d2.clear(); mcpload::loaded_json(d2);
+    check(d2 == schema_all, "a resumed conversation has its servers back", d2);
+    var x1: u8[>..] = [];
+    check(!mcpload::exec("{\"server\":\"nope\"}", x1) && !mcpload::exec("{}", x1), "unknown or missing server is an error", x1);
+    sys::setenv("JGOOSE_TOOLS", "all"); check(!mcpload::on(), "JGOOSE_TOOLS=all turns it off", ""); sys::setenv("JGOOSE_TOOLS", "");
 
     var st: u8[>..] = []; mcp::status(st);
     check(find(st, "loc (stdio): connected, 3 tools\n  mcp__loc__echo\n  mcp__loc__no_desc") >= 0 && find(st, "none (stdio): failed: neither") >= 0 && find(st, "web (http): failed: ") >= 0, "status lines", st);

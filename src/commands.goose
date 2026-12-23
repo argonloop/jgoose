@@ -667,6 +667,7 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
         guard arg.len <= 64 else { ui::error("session id too long"); return NONE; }
         var h: jc::Msg[>..] = []; var err: u8[>..] = [];
         guard session::load(cfg, arg, h, err) else { ui::error(err); return NONE; }
+        guard session::claim(cfg, arg) else { ui::error(str("session ", arg, " is open in another jgoose; close that one first, or start a new session")); return NONE; }
         history.clear(); for m in h { history.push(copy(m)); }
         rewound.clear();
         cfg.session_id.clear(); cfg.session_id.append(arg);

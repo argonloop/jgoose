@@ -268,7 +268,9 @@ var save_steps  = true;    // save after every step of a turn (off for a turn wh
 var save_failed = false;   // the last save failed
 fn save_session(cfg: const jc::Config&, history: const jc::Msg[:]) -> bool {
     let ok = session::save(cfg, history);
-    if !ok && !save_failed {   // once, not at every step
+    if !ok && !save_failed && session::in_use {
+        ui::error(str("session ", cfg.session_id, " is open in another jgoose, so this one does not save to it: this conversation will be lost when jgoose exits"));
+    } else if !ok && !save_failed {   // once, not at every step
         ui::error(str("the session could not be saved under ", cfg.home, "/sessions: this conversation will be lost when jgoose exits"));
     }
     save_failed = !ok;

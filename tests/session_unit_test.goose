@@ -77,8 +77,17 @@ fn main() {
         check(img, "image fields");
     }
     // empty history
-    { var e0: jc::Msg[>..] = []; var e: u8[>..] = []; session::encode(e0, e); check(e == "[]\n", str("encode empty: ", e));
+    { var e0: jc::Msg[>..] = []; var e: u8[>..] = []; session::encode(e0, e); check(e == "{\"format\":2,\"messages\":[]}\n", str("encode empty: ", e));
         var hh: jc::Msg[>..] = []; var er: u8[>..] = []; check(session::decode(e, hh, er) && hh.len == 0, "decode empty"); }
+    // the format is versioned; files from before that are a bare array and still load
+    { var hh: jc::Msg[>..] = []; var er: u8[>..] = [];
+        check(session::decode("[{\"role\":0,\"blocks\":[{\"kind\":0,\"text\":\"old\"}]}]\n", hh, er) && hh.len == 1, str("decode the old bare array: ", er)); }
+    { var hh: jc::Msg[>..] = []; var er: u8[>..] = [];
+        check(session::decode("{\"later\":{\"a\":[1]},\"messages\":[{\"role\":0,\"blocks\":[]}],\"format\":2}", hh, er) && hh.len == 1, str("decode format 2, any key order, unknown keys: ", er)); }
+    { var hh: jc::Msg[>..] = []; var er: u8[>..] = [];
+        check(!session::decode("{\"format\":3,\"messages\":[{\"role\":0,\"blocks\":[]}]}", hh, er) && hh.len == 0 && find(er, "newer jgoose") >= 0, str("a newer format is refused, not half-read: ", er)); }
+    { var hh: jc::Msg[>..] = []; var er: u8[>..] = [];
+        check(!session::decode("{\"format\":2}", hh, er) && er.len > 0, str("format 2 without messages is corrupt: ", er)); }
     // decode: unknown keys skipped
     { var hh: jc::Msg[>..] = []; var er: u8[>..] = [];
         check(session::decode("[{\"x\":[1,{}],\"role\":1,\"blocks\":[{\"kind\":0,\"zz\":null,\"text\":\"hi\"}]}]", hh, er) && hh.len == 1, "decode skips unknown keys");
@@ -157,6 +166,26 @@ fn main() {
         check(!ui::poll_cancel(), "poll_cancel false outside TUI");
     }
 
+    // one jgoose per session: a second one must not overwrite the first one's saves
+    {
+        var c2 = cfg; c2.session_id.clear(); c2.session_id.append("20260101-000000-0002");
+        var lp: u8[>..] = []; lp.append(str(c2.home, "/sessions/20260101-000000-0002.lock"));
+        let other = sys::lock_file_own(lp);   // stands for another jgoose process
+        check(other >= 0, "lock taken by another process");
+        check(!session::claim(c2, "20260101-000000-0002"), "claim of a session in use fails");
+        check(!session::save(c2, h) && session::in_use, "save to a session in use fails and says why");
+        check(!session::exists(c2, "20260101-000000-0002"), "nothing was written");
+        sys::fd_close(other);
+        check(session::save(c2, h) && !session::in_use, "save works once the other one is gone");
+        let again = sys::lock_file_own(lp);
+        check(again < 0, "the lock is held while the session is open");
+        if again >= 0 { sys::fd_close(again); }
+        c2.session_id.clear(); c2.session_id.append("20260101-000000-0003");
+        check(session::save(c2, h), "save under a new id");
+        let freed = sys::lock_file_own(lp);
+        check(freed >= 0, "the old session's lock is let go");
+        if freed >= 0 { sys::fd_close(freed); }
+    }
     if fails > 0 { print(fails, " FAILED"); exit(1); }
     print("ALL PASS");
 }

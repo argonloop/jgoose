@@ -27,6 +27,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - A stdio MCP server that exited is started again on the next call to one of its tools (up to 3 times), instead of failing every call for the rest of the session. A call the server died in is reported as an error and not sent twice.
 - New `context_window` setting (config.json, or `JGOOSE_CONTEXT_WINDOW`) gives the context size of a model jgoose cannot look up, such as a local one, so its conversation is compacted at 80% like any other. When a provider answers that the context is full, jgoose now compacts the conversation and repeats the request once instead of ending the turn.
 - With `--yes` and no `bwrap`, jgoose no longer falls back to `unshare -rn`, which cuts the network but leaves file writes unrestricted. Shell commands are blocked instead, unless `JGOOSE_SANDBOX_UNSHARE=1` accepts the weaker sandbox.
+- A session can be open in one jgoose at a time. Resuming a session that another jgoose has open is refused, so two runs no longer overwrite each other's saves.
+- Session files now carry a format number (`{"format":2,"messages":[...]}`). Older files, a bare array, still load; a file from a newer jgoose is refused with a clear message instead of being half-read.
 
 ## [0.6.0] - 2026-12-23
 

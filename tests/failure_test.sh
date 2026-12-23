@@ -57,6 +57,17 @@ rm -rf "$HOME/.jgoose/sessions"; : > "$HOME/.jgoose/sessions"   # a file where t
 run "hello"; [ "$(field "$out" session_saved)" = false ] && has "$out" "could not be saved" && [ "$(printf '%s' "$out" | grep -c 'could not be saved')" = 1 ]; check $? "a failed save is reported once, and in --json" "$out"
 rm -f "$HOME/.jgoose/sessions"; mkdir -p "$HOME/.jgoose/sessions"
 
+# one jgoose per session: a second one resuming it is refused, and does not touch the file
+run "first turn"; sid=$(field "$out" session)
+"$bin" -p "BASHCMD: sleep 3" --yes --no-sandbox --json --resume "$sid" >"$work/holder.out" 2>&1 </dev/null & holder=$!
+sleep 1; sum0=$(cksum < "$HOME/.jgoose/sessions/$sid.json")
+out=$("$bin" -p "second writer" --yes --no-sandbox --json --resume "$sid" 2>&1 </dev/null); rc=$?
+[ $rc != 0 ] && has "$out" "is open in another jgoose" && [ "$sum0" = "$(cksum < "$HOME/.jgoose/sessions/$sid.json")" ]; check $? "a session open elsewhere is not resumed" "rc=$rc $out"
+wait $holder
+out=$("$bin" -p "after it ended" --yes --no-sandbox --json --resume "$sid" 2>&1 </dev/null); rc=$?
+[ $rc = 0 ] && has "$(cat "$work/holder.out")" '"is_error":false'; check $? "and resumes again once the first one ended" "rc=$rc $out $(cat "$work/holder.out")"
+head -c 12 "$HOME/.jgoose/sessions/$sid.json" | grep -q '^{"format":2,'; check $? "the session file names its format" "$(head -c 40 "$HOME/.jgoose/sessions/$sid.json")"
+
 # every step is saved, in --plain mode too: a kill during a turn keeps the steps before it
 rm -f "$HOME"/.jgoose/sessions/*
 ( printf 'SEQ: [["bash",{"command":"echo one"}],["bash",{"command":"sleep 37.31"}]]\n'; sleep 37.31 ) | "$bin" --plain --yes --no-sandbox >/dev/null 2>&1 &

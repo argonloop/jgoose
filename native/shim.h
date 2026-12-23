@@ -1036,6 +1036,16 @@ static int32_t jc_lock_file(sl_u8 path) {
     if (flock(fd, LOCK_EX | LOCK_NB) != 0) { close(fd); return -1; }
     return fd;
 }
+/* A lock only this process holds: not inherited by the commands it starts, so a background command cannot keep it.
+   Returns the fd, -1 if someone else has the lock, -2 if the file cannot be opened. */
+static int32_t jc_lock_file_own(sl_u8 path) {
+    char *p = jc_cstr(path);
+    int fd = open(p, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    free(p);
+    if (fd < 0) return -2;
+    if (flock(fd, LOCK_EX | LOCK_NB) != 0) { close(fd); return -1; }
+    return fd;
+}
 static int32_t jc_getpid(void) { return (int32_t)getpid(); }
 /* 1 when this user may write to (for a socket: connect to) path */
 static int32_t jc_can_write(sl_u8 path) { char *p = jc_cstr(path); int r = access(p, W_OK) == 0; free(p); return r; }

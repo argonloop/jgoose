@@ -39,8 +39,29 @@ fn exists(cfg: const jc::Config&, id: const u8[:]) -> bool {
     return ::file_exists(p) || ::file_exists(str(p, ".pqe"));
 }
 
+// One jgoose per session: the process that has a session open holds <home>/sessions/<id>.lock, so a second one
+// resuming the same id is refused instead of the two overwriting each other's saves.
+var lock_id: u8[>..] = [];   // session whose lock this process holds
+var lock_fd: i32     = -1;
+var in_use           = false;   // the last claim or save failed because another jgoose has the session open
+
+// Takes the lock of session id and lets go of the one held before. False if another process has it.
+fn claim(cfg: const jc::Config&, id: const u8[:]) -> bool {
+    in_use = false;
+    if lock_fd >= 0 && lock_id == id { return true; }
+    var p: u8[>..] = []; p.append(cfg.home); p.append("/sessions/"); p.append(id); p.append(".lock");
+    let fd = sys::lock_file_own(p);
+    if fd == -1 { in_use = true; return false; }
+    if lock_fd >= 0 { sys::fd_close(lock_fd); lock_fd = -1; lock_id.clear(); }
+    if fd >= 0 { lock_fd = fd; lock_id.append(id); }   // -2: no lock file possible here; the save itself reports that
+    return true;
+}
+
+// Format 2: {"format":2,"messages":[...]}. Format 1 (before versioning) is the bare messages array; decode reads both.
+let FORMAT: i64 = 2;
+
 fn encode(history: const jc::Msg[:], out: u8[>..]&) {
-    out.push('[');
+    out.append("{\"format\":"); format(out, FORMAT); out.append(",\"messages\":[");
     var first = true;
     for m in history {
         if !first { out.append(",\n"); } first = false;
@@ -59,13 +80,33 @@ fn encode(history: const jc::Msg[:], out: u8[>..]&) {
         }
         out.append("]}");
     }
-    out.append("]\n");
+    out.append("]}\n");
 }
 
 fn decode(text: const u8[:], history: jc::Msg[>..]&, err: u8[>..]&) -> bool {
     var r = json::reader(text);
-    var scratch: u8[>..]      = [];
-    var msgs:    jc::Msg[>..] = [];
+    var msgs: jc::Msg[>..] = [];
+    let t = trim(text);
+    if t.len > 0 && t[0] == '{' {
+        var fmt: i64 = 0; var seen = false;
+        json::each_member(r) { key =>
+            if key == "format" { fmt = json::read_int(r); }
+            else if key == "messages" { seen = true; decode_msgs(r, msgs); }
+            else { json::skip(r); }
+        };
+        if !json::finish(r) { err.append(json::message(r)); return false; }
+        if fmt > FORMAT { err.append(str("written by a newer jgoose (session format ", fmt, ", this one reads up to ", FORMAT, ")")); return false; }
+        if !seen { err.append("no messages"); return false; }
+    } else {
+        decode_msgs(r, msgs);
+        if !json::finish(r) { err.append(json::message(r)); return false; }
+    }
+    for m in msgs { history.push(copy(m)); }
+    return true;
+}
+
+fn decode_msgs(r: json::Reader&, msgs: jc::Msg[>..]&) {
+    var scratch: u8[>..] = [];
     json::each_element(r) {
         var role:   i64            = 0;
         var blocks: jc::Block[>..] = [];
@@ -90,15 +131,13 @@ fn decode(text: const u8[:], history: jc::Msg[>..]&, err: u8[>..]&) -> bool {
         };
         msgs.push(jc::Msg { role: role as u8, blocks: copy(blocks) });
     };
-    if !json::finish(r) { err.append(json::message(r)); return false; }
-    for m in msgs { history.push(copy(m)); }
-    return true;
 }
 
 // Saves history to <cfg.home>/sessions/<cfg.session_id>.json, or .json.pqe (ML-KEM + AES-256-GCM)
 // when keys exist or JGOOSE_ENCRYPT=1. Sealed files also get a detached ML-DSA signature (<file>.sig).
 // Returns false if required encryption or the session write fails.
 fn save(cfg: const jc::Config&, history: const jc::Msg[:]) -> bool {
+    guard claim(cfg, cfg.session_id) else { return false; }
     var out: u8[>..] = []; encode(history, out);
     var p:   u8[>..] = []; path_of(cfg, cfg.session_id, p);
     let have_keys = pq::have_keys(cfg);

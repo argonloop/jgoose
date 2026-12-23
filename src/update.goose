@@ -32,7 +32,7 @@ fn kind(exe: const u8[:]) -> i64 {
 
 // The command a person can paste, for a copy in dir.
 fn by_hand(dir: const u8[:], out: u8[>..]&) {
-    out.append(str("curl -fsSL ", URL, " | JGOOSE_VERSION= JGOOSE_INSTALL_DIR=")); mcprpc::shell_quote(out, dir); out.append(" sh");
+    out.append(str("curl -fsSL ", URL, " | JGOOSE_REPO= JGOOSE_VERSION= JGOOSE_INSTALL_DIR=")); mcprpc::shell_quote(out, dir); out.append(" sh");
 }
 
 // `jgoose update the docs` stays a prompt.

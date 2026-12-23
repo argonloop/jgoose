@@ -64,7 +64,7 @@ fi
 
 # ---- a bad download leaves the old copy ----
 o=$(JGOOSE_INSTALL_URL="$site/none.sh" "$mine" update --yes 2>&1 </dev/null); rc=$?
-[ $rc = 1 ] && same && has "$o" "HTTP 404" && has "$o" "JGOOSE_VERSION= JGOOSE_INSTALL_DIR='$work/my bin' sh"; check $? "a missing installer: old copy kept, command to paste shown" "$o"
+[ $rc = 1 ] && same && has "$o" "HTTP 404" && has "$o" "JGOOSE_REPO= JGOOSE_VERSION= JGOOSE_INSTALL_DIR='$work/my bin' sh"; check $? "a missing installer: old copy kept, command to paste shown" "$o"
 o=$(JGOOSE_INSTALL_URL="$site/bad.sh" "$mine" update --yes 2>&1 </dev/null); rc=$?
 [ $rc = 1 ] && same; check $? "a page that is not a script is not run" "$o"
 echo "0000000000000000000000000000000000000000000000000000000000000000  jgoose-9.9.9-$plat.tar.gz" > "$FIX/SHA256SUMS"
@@ -89,10 +89,11 @@ fi
 # ---- the update ----
 # neither a pinned version nor another repo in the environment changes what it installs
 export JGOOSE_VERSION=0.5.0 JGOOSE_REPO=someone/else
-before=$(ls -A "$JGOOSE_HOME" 2>/dev/null)
-o=$("$mine" update --yes 2>&1 </dev/null); rc=$?
+# a file as the jgoose home: an installer saved there first could not work
+echo sentinel > "$work/home-file"
+o=$(JGOOSE_HOME="$work/home-file" "$mine" update --yes 2>&1 </dev/null); rc=$?
 [ $rc = 0 ] && [ "$("$mine" --version)" = "jgoose 9.9.9" ]; check $? "install.sh replaces the copy in its own folder, spaces included" "$o"
-[ "$(ls -A "$JGOOSE_HOME" 2>/dev/null)" = "$before" ]; check $? "the installer is never written to the jgoose home" "$(ls -A "$JGOOSE_HOME" 2>/dev/null)"
+[ "$(cat "$work/home-file")" = sentinel ]; check $? "it does not need or touch the jgoose home"
 o=$("$bin" update --help 2>&1); has "$o" "usage: jgoose update"; check $? "--help" "$o"
 
 if [ $fails = 0 ]; then echo "update_test: all passed"; else echo "$fails failed"; exit 1; fi

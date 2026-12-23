@@ -94,7 +94,7 @@ From 0.6.1 on, one command updates jgoose the way it was installed, with Homebre
 jgoose update                    # asks first when it runs the installer; --yes skips the question
 ```
 
-It always gets the latest `argonloop/jgoose` release. A copy next to its source is left alone, but one you built and moved elsewhere is replaced like any other.
+It always gets the latest `argonloop/jgoose` release. A copy next to its source or renamed to something other than `jgoose` is left alone, but one you built and moved elsewhere is replaced like any other.
 
 An older version is updated the way you installed it: run the `curl` line above again, without `JGOOSE_VERSION` and with the same `JGOOSE_INSTALL_DIR` if you set one, or `brew update && brew upgrade jgoose`. In a source checkout, run `git pull && goose build jgoose.goose`. Your sessions, settings and keys stay. Restart open jgoose windows afterwards, and check with `jgoose --version`.
 

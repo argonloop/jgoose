@@ -107,6 +107,28 @@ fn main() {
     check("hooks: notice gone after trust", nt.len == 0, nt);
     out.clear(); ok = agent::exec_tool(cfg, "bash", "{\"command\":\"echo hello\"}", out, denied);
     check("hooks: PostToolUse appends text", ok && find(out, "hello") >= 0 && find(out, "post hook was here") >= 0, out);
+    // hooks that fail: reported, and a required one blocks
+    ::write_file(str(cfg.home, "/hooks.json"), str("{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"bash\",\"hooks\":[{\"type\":\"command\",\"command\":\"", dir, "/missing.sh\"}]}]}}"));
+    var hr: u8[>..] = [];
+    check("hooks: a missing hook lets the call through, with a warning", hooks::pre_tool(cfg, "bash", "{\"command\":\"true\"}", hr) && find(hooks::warn, "PreToolUse hook failed") >= 0 && find(hooks::warn, "missing.sh") >= 0, hooks::warn);
+    hooks::warn.clear();
+    ::write_file(str(cfg.home, "/hooks.json"), str("{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"bash\",\"hooks\":[{\"type\":\"command\",\"required\":true,\"command\":\"", dir, "/missing.sh\"}]}]}}"));
+    hr.clear();
+    check("hooks: a missing required hook blocks the call", !hooks::pre_tool(cfg, "bash", "{\"command\":\"true\"}", hr) && find(hr, "required PreToolUse hook failed") >= 0, hr);
+    // a hook that never reads its input cannot hold the call longer than the timeout
+    ::write_file(str(dir, "/deaf.sh"), "#!/bin/sh\nsleep 20\n");
+    sys::run(str("chmod +x ", dir, "/deaf.sh"), "", 5000, o);
+    ::write_file(str(cfg.home, "/hooks.json"), str("{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"write\",\"hooks\":[{\"type\":\"command\",\"required\":true,\"command\":\"", dir, "/deaf.sh\"}]}]}}"));
+    var big: u8[>..] = []; big.append("{\"file_path\":\"x\",\"content\":\"");
+    for i in 0..300000 { big.push('a'); }
+    big.append("\"}");
+    hooks::timeout_ms = 1500; hr.clear();
+    let t0 = ::clock();
+    let let_through = hooks::pre_tool(cfg, "write", big, hr);
+    let took = ::clock() - t0;
+    hooks::timeout_ms = 60000;
+    check("hooks: a hook that does not read a large input times out on time", !let_through && find(hr, "timed out") >= 0 && took < 5.0, str(hr, " took ", took));
+    ::write_file(str(cfg.home, "/hooks.json"), str("{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"bash|edit\",\"hooks\":[{\"type\":\"command\",\"command\":\"", dir, "/block.sh\"}]}]}}"));
     out.clear(); ok = agent::exec_tool(cfg, "ls", "{}", out, denied);
     check("hooks: non-matching tool untouched", ok && find(out, "post hook") < 0, out);
     ::append_file(str(cfg.cwd, "/.jgoose/hooks.json"), " ");

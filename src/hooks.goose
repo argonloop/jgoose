@@ -1,8 +1,10 @@
 // User hooks around tool calls. OWNER: agent-tools lane. Keep signatures stable.
 // Config (Claude Code format) from <cfg.home>/hooks.json and <cfg.cwd>/.jgoose/hooks.json:
-//   {"hooks":{"PreToolUse":[{"matcher":"bash|edit","hooks":[{"type":"command","command":"..."}]}],"PostToolUse":[...]}}
+//   {"hooks":{"PreToolUse":[{"matcher":"bash|edit","hooks":[{"type":"command","command":"...","required":true}]}],"PostToolUse":[...]}}
 // The hook gets {"hook_event_name","tool_name","tool_input","tool_output"?} on stdin.
 // Exit 2 blocks (PreToolUse) / is feedback (PostToolUse); output becomes the reason. Timeout 60s.
+// A hook that fails (cannot start, times out, any other exit code) is never silent: the user gets a warning, and a
+// PreToolUse hook marked "required": true blocks the call, because a policy that did not run has not allowed anything.
 namespace hooks;
 import std;
 import os;
@@ -12,7 +14,8 @@ import src.sys;
 import src.tools_path;
 import src.tui_view;
 
-let TIMEOUT_MS: i64 = 60000;
+var timeout_ms: i64 = 60000;   // a variable for the tests
+var warn: u8[>..] = [];        // hooks that failed in the last pre_tool/post_tool; the caller shows and clears it
 
 fn files(cfg: const jc::Config&, out: u8[>..]&) {
     out.append(str(cfg.home, "/hooks.json\n"));
@@ -111,7 +114,8 @@ fn each_command<F>(cfg: const jc::Config&, event: const u8[:], tool: const u8[:]
                 if hs {
                     json::each(hs) { h =>
                         let c, ok = json::as_string(json::member(h, "command"));
-                        if ok && c.len > 0 { F(c); }
+                        let req, hr = json::as_bool(json::member(h, "required"));
+                        if ok && c.len > 0 { F(c, hr && req); }
                     };
                 }
             }
@@ -125,22 +129,36 @@ fn run_hook(cfg: const jc::Config&, cmd: const u8[:], input: const u8[:], out: u
     let h = sys::proc_open(cmd, cfg.cwd, 1);
     sys::env_scrub(0);
     if h < 0 { out.append(str("cannot start hook: ", cmd)); return -1; }
-    sys::proc_write(h, input);
+    let start = ::clock();   // the time to hand over the input counts: a hook that never reads it would block here
+    let sent = sys::proc_write_within(h, input, timeout_ms);
     sys::proc_close_stdin(h);
-    let start = ::clock();
     var code: i32 = 0;
     loop {
-        let r = sys::proc_read(h, 100, out);
-        if r != 1 { break; }
-        if (::clock() - start) * 1000.0 > TIMEOUT_MS {
+        if sent == -2 || (::clock() - start) * 1000.0 > (timeout_ms as f64) {
             sys::proc_kill(h); sys::proc_close(h);
-            out.append(str("\nhook timed out after 60s: ", cmd));
+            out.append(str("\nhook timed out after ", timeout_ms / 1000, "s: ", cmd));
             return 124;
         }
+        let r = sys::proc_read(h, 100, out);
+        if r != 1 { break; }
     }
     code = sys::proc_exit_code(h);
     sys::proc_close(h);
     return code;
+}
+
+// What an exit code other than 0 and 2 means, in words.
+fn failure(code: i32) -> u8[..48] {
+    var s: u8[..48] = [];
+    if code == -1 { s.append("could not be started"); }
+    else if code == 124 { s.append("timed out"); }
+    else if code == 127 || code == 126 { s.append("command not found or not executable"); }
+    else { s.append(str("exit code ", code)); }
+    return s;
+}
+fn failed(event: const u8[:], cmd: const u8[:], code: i32) {
+    if warn.len > 0 { warn.push('\n'); }
+    warn.append(str(event, " hook failed (", failure(code), "), the call went ahead: ", cmd));
 }
 
 fn payload(event: const u8[:], tool: const u8[:], input: const u8[:], output: const u8[:], with_output: bool, out: u8[>..]&) {
@@ -160,13 +178,20 @@ fn payload(event: const u8[:], tool: const u8[:], input: const u8[:], output: co
 fn pre_tool(cfg: const jc::Config&, tool: const u8[:], input: const u8[:], reason: u8[>..]&) -> bool {
     var p: u8[>..] = [];   // built for the first hook that runs: most calls match none
     var ok = true;
-    each_command(cfg, "PreToolUse", tool) { c =>
+    each_command(cfg, "PreToolUse", tool) { c, required =>
         if ok {
             if p.len == 0 { payload("PreToolUse", tool, input, "", false, p); }
             var o: u8[>..] = [];
-            if run_hook(cfg, c, p, o) == 2 {
+            let code = run_hook(cfg, c, p, o);
+            if code == 2 {
                 ok = false;
                 reason.append(str("blocked by PreToolUse hook (", c, "): ", trim(o)));
+            } else if code != 0 && required {
+                ok = false;
+                reason.append(str("blocked: the required PreToolUse hook failed (", failure(code), "): ", c));
+                if trim(o).len > 0 { reason.append(str("\n", trim(o))); }
+            } else if code != 0 {
+                failed("PreToolUse", c, code);
             }
         }
     };
@@ -177,10 +202,11 @@ fn pre_tool(cfg: const jc::Config&, tool: const u8[:], input: const u8[:], reaso
 fn post_tool(cfg: const jc::Config&, tool: const u8[:], input: const u8[:], output: u8[>..]&, ok: bool) {
     var p:     u8[>..] = [];
     var extra: u8[>..] = [];
-    each_command(cfg, "PostToolUse", tool) { c =>
+    each_command(cfg, "PostToolUse", tool) { c, required =>
         if p.len == 0 { payload("PostToolUse", tool, input, output, true, p); }
         var o: u8[>..] = [];
         let code = run_hook(cfg, c, p, o);
+        if code != 0 && code != 2 { failed("PostToolUse", c, code); }
         let t = trim(o);
         if t.len > 0 { extra.append(str("\n[PostToolUse hook", if code == 2 { " feedback" } else { "" }, "] ", t)); }
     };

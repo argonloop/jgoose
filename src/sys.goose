@@ -33,6 +33,7 @@ extern fn term_write(s: const u8[:]) = "jc_term_write";        // unbuffered wri
 // Child processes with pipes (MCP stdio servers, parallel subagents).
 extern fn proc_open(cmd: const u8[:], cwd: const u8[:], merge_stderr: i32) -> i32 = "jc_proc_open";  // handle or -1
 extern fn proc_write(h: i32, data: const u8[:]) -> i32 = "jc_proc_write";       // 0 ok, -1 error
+extern fn proc_write_within(h: i32, data: const u8[:], timeout_ms: i64) -> i32 = "jc_proc_write_within";   // 0 ok, -1 error, -2 timed out
 extern fn proc_close_stdin(h: i32) = "jc_proc_close_stdin";
 extern fn proc_read(h: i32, wait_ms: i32, out: u8[>..]&) -> i32 = "jc_proc_read"; // 1 running, 0 exited+drained, -1 bad
 extern fn proc_exit_code(h: i32) -> i32 = "jc_proc_exit_code";

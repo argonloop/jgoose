@@ -1074,6 +1074,29 @@ static int32_t jc_proc_write(int32_t h, sl_u8 data) {
     while (off < data.len) { ssize_t n = write(jc_procs[h].in_fd, data.data + off, (size_t)(data.len - off)); if (n <= 0) return -1; off += n; }
     return 0;
 }
+/* Like jc_proc_write, but gives up after timeout_ms: a child that does not read its stdin cannot block the caller
+   for longer. 0 ok, -1 error (e.g. the child closed its stdin), -2 timed out. */
+static int32_t jc_proc_write_within(int32_t h, sl_u8 data, int64_t timeout_ms) {
+    if (h < 0 || h >= JC_MAXPROCS || !jc_procs[h].pid || jc_procs[h].in_fd < 0) return -1;
+    int fd = jc_procs[h].in_fd;
+    int fl = fcntl(fd, F_GETFL);
+    if (fl < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) != 0) return -1;
+    struct timespec t0, t; clock_gettime(CLOCK_MONOTONIC, &t0);
+    int64_t off = 0; int32_t rc = 0;
+    while (off < data.len) {
+        ssize_t n = write(fd, data.data + off, (size_t)(data.len - off));
+        if (n > 0) { off += n; continue; }
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) { rc = -1; break; }
+        clock_gettime(CLOCK_MONOTONIC, &t);
+        int64_t left = timeout_ms - ((t.tv_sec - t0.tv_sec) * 1000 + (t.tv_nsec - t0.tv_nsec) / 1000000);
+        if (left <= 0) { rc = -2; break; }
+        struct pollfd pf = { fd, POLLOUT, 0 };
+        poll(&pf, 1, (int)(left > 100 ? 100 : left));
+    }
+    fcntl(fd, F_SETFL, fl);
+    return rc;
+}
 /* Closes the child's stdin (EOF for it). */
 static void jc_proc_close_stdin(int32_t h) {
     if (h < 0 || h >= JC_MAXPROCS || !jc_procs[h].pid) return;

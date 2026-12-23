@@ -654,6 +654,30 @@ static int jc_sb_denied(const char *o, size_t n) {
     return 0;
 }
 
+/* Provider API keys are for jgoose's own requests. While jc_env_scrub(1) is set, children started by jc_run_start and
+   jc_proc_open get an environment without them: the model decides what those commands print. JGOOSE_KEEP_KEYS=1
+   turns this off. The list is built before fork(), because the child may only make async-signal-safe calls. */
+extern char **environ;
+static int jc_scrub;
+static void jc_env_scrub(int32_t on) { const char *k = getenv("JGOOSE_KEEP_KEYS"); jc_scrub = on && !(k && k[0] == '1' && !k[1]); }
+static int jc_env_secret(const char *e) {
+    static const char *names[] = { "ANTHROPIC_API_KEY=", "OPENAI_API_KEY=", "OPENROUTER_API_KEY=", "ANTHROPIC_AUTH_TOKEN=", NULL };
+    for (int i = 0; names[i]; i++) if (strncmp(e, names[i], strlen(names[i])) == 0) return 1;
+    return 0;
+}
+/* The environment for a child: environ itself, or a malloc'd copy of its pointers without the keys (jc_child_env_free). */
+static char **jc_child_env(void) {
+    if (!jc_scrub || !environ) return environ;
+    size_t n = 0; while (environ[n]) n++;
+    char **e = (char **)malloc((n + 1) * sizeof *e);
+    if (!e) return environ;
+    size_t k = 0;
+    for (size_t i = 0; i < n; i++) if (!jc_env_secret(environ[i])) e[k++] = environ[i];
+    e[k] = NULL;
+    return e;
+}
+static void jc_child_env_free(char **e) { if (e != environ) free(e); }
+
 /* Kills the command's process group, or the process itself if it has not made its own group yet. */
 static void jc_run_kill(pid_t pid) { if (kill(-pid, SIGKILL) != 0) kill(pid, SIGKILL); }
 /* The running command, one at a time. Goose code steps it itself when the window has to be redrawn meanwhile:
@@ -672,8 +696,9 @@ static int32_t jc_run_start(sl_u8 cmd, sl_u8 cwd, int64_t timeout_ms, gs_rref ou
     jc_run_cancel = 0;
     if (jc_pipe(fds) != 0) return -1;
     char *c = jc_cstr(cmd), *d = jc_cstr(cwd);
+    char **envp = jc_child_env();
     pid_t pid = fork();
-    if (pid < 0) { free(c); free(d); close(fds[0]); close(fds[1]); return -1; }
+    if (pid < 0) { free(c); free(d); jc_child_env_free(envp); close(fds[0]); close(fds[1]); return -1; }
     jc_install_cleanup();
     if (pid > 0) jc_run_pgid = pid;
     if (pid == 0) {
@@ -687,14 +712,14 @@ static int32_t jc_run_start(sl_u8 cmd, sl_u8 cwd, int64_t timeout_ms, gs_rref ou
         if (jc_sb_argv) {
             jc_sb_argv[jc_sb_argc] = "/bin/sh"; jc_sb_argv[jc_sb_argc + 1] = "-c";
             jc_sb_argv[jc_sb_argc + 2] = c; jc_sb_argv[jc_sb_argc + 3] = NULL;
-            if (jc_sb_trusted(jc_sb_argv[0])) execv(jc_sb_argv[0], jc_sb_argv);
+            if (jc_sb_trusted(jc_sb_argv[0])) execve(jc_sb_argv[0], jc_sb_argv, envp);
             dprintf(2, "sandbox: cannot start %s\n", jc_sb_argv[0]);
         } else if (jc_sb_hint && jc_sb_hint[0]) dprintf(2, "%s\n", jc_sb_hint);
-        else execl("/bin/sh", "sh", "-c", c, (char *)NULL);
+        else execle("/bin/sh", "sh", "-c", c, (char *)NULL, envp);
         _exit(127);
     }
     close(fds[1]);
-    free(c); free(d);
+    free(c); free(d); jc_child_env_free(envp);
     memset(&jc_r, 0, sizeof jc_r);
     jc_r.pid = pid; jc_r.fd = fds[0]; jc_r.timeout_ms = timeout_ms; jc_r.out0 = out.hdr->len;
     clock_gettime(CLOCK_MONOTONIC, &jc_r.t0); jc_r.t_exit = jc_r.t0;
@@ -1021,18 +1046,19 @@ static int32_t jc_proc_open(sl_u8 cmd, sl_u8 cwd, int32_t merge_stderr) {
     if (jc_pipe(pin) != 0) return -1;
     if (jc_pipe(pout) != 0) { close(pin[0]); close(pin[1]); return -1; }
     char *c = jc_cstr(cmd), *d = jc_cstr(cwd);
+    char **envp = jc_child_env();
     pid_t pid = fork();
-    if (pid < 0) { free(c); free(d); close(pin[0]); close(pin[1]); close(pout[0]); close(pout[1]); return -1; }
+    if (pid < 0) { free(c); free(d); jc_child_env_free(envp); close(pin[0]); close(pin[1]); close(pout[0]); close(pout[1]); return -1; }
     if (pid == 0) {
         setpgid(0, 0);
         dup2(pin[0], 0); dup2(pout[1], 1);
         if (merge_stderr) dup2(pout[1], 2); else { int dn = open("/dev/null", O_WRONLY); if (dn >= 0) { dup2(dn, 2); close(dn); } }
         close(pin[0]); close(pin[1]); close(pout[0]); close(pout[1]);
         if (d[0]) { if (chdir(d) != 0) _exit(127); }
-        execl("/bin/sh", "sh", "-c", c, (char *)NULL);
+        execle("/bin/sh", "sh", "-c", c, (char *)NULL, envp);
         _exit(127);
     }
-    free(c); free(d);
+    free(c); free(d); jc_child_env_free(envp);
     setpgid(pid, pid);
     jc_install_cleanup();
     close(pin[0]); close(pout[1]);

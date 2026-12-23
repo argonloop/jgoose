@@ -121,7 +121,9 @@ fn each_command<F>(cfg: const jc::Config&, event: const u8[:], tool: const u8[:]
 
 // Runs one hook command with `input` on stdin. Returns exit code (-1 on spawn failure, 124 on timeout).
 fn run_hook(cfg: const jc::Config&, cmd: const u8[:], input: const u8[:], out: u8[>..]&) -> i32 {
+    sys::env_scrub(1);
     let h = sys::proc_open(cmd, cfg.cwd, 1);
+    sys::env_scrub(0);
     if h < 0 { out.append(str("cannot start hook: ", cmd)); return -1; }
     sys::proc_write(h, input);
     sys::proc_close_stdin(h);

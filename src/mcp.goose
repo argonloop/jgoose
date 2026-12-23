@@ -295,7 +295,9 @@ fn fail(si: i64, what: const u8[:], err: const u8[:]) {
 fn connect(cfg: const jc::Config&, si: i64) {
     if servers[si].err.len > 0 { return; }
     if !servers[si].http {
+        sys::env_scrub(1);   // a server gets the variables of its own "env" block, not jgoose's provider keys
         let h = sys::proc_open(servers[si].cmd, cfg.cwd, 0);
+        sys::env_scrub(0);
         if h < 0 { fail(si, "start", "could not spawn process"); return; }
         servers[si].h = h;
     }

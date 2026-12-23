@@ -49,4 +49,13 @@ for i in $(seq 50); do grep -qs 'echo one' "$HOME"/.jgoose/sessions/*.json 2>/de
 pkill -9 -P $pid 2>/dev/null; kill -9 $pid 2>/dev/null; pkill -9 -f "sleep 37.31" 2>/dev/null
 grep -qs 'echo one' "$HOME"/.jgoose/sessions/*.json; check $? "a kill during an interactive turn keeps the steps already done" "$(ls "$HOME/.jgoose/sessions")"
 
+# provider API keys do not reach commands the model runs, hooks or MCP servers
+run 'BASHCMD: echo "key=[$OPENAI_API_KEY] home=[${HOME:+set}]"'; has "$out" "key=[] home=[set]" && ! has "$out" "sk-test"; check $? "bash commands do not get the provider API key" "$out"
+: > "$work/requests.log"; out=$(JGOOSE_KEEP_KEYS=1 "$bin" -p 'BASHCMD: echo "key=[$OPENAI_API_KEY]"' --yes --no-sandbox --json 2>&1 </dev/null); has "$out" "key=[sk-test]"; check $? "JGOOSE_KEEP_KEYS=1 passes it on" "$out"
+grep -q '"auth": "Bearer sk-test"' "$work/requests.log"; check $? "jgoose itself still uses the key" "$(tail -c 300 "$work/requests.log")"
+printf '#!/bin/sh\ncat >/dev/null\necho "hookkey=[$OPENAI_API_KEY]" > "%s/hook.out"\n' "$work" > "$work/hook.sh"; chmod +x "$work/hook.sh"
+printf '{"hooks":{"PreToolUse":[{"matcher":"bash","hooks":[{"type":"command","command":"%s/hook.sh"}]}]}}' "$work" > "$HOME/.jgoose/hooks.json"
+run 'BASHCMD: true'; [ "$(cat "$work/hook.out" 2>/dev/null)" = "hookkey=[]" ]; check $? "hooks do not get the provider API key" "$(cat "$work/hook.out" 2>&1) $out"
+rm -f "$HOME/.jgoose/hooks.json"
+
 [ $fails = 0 ]

@@ -234,6 +234,7 @@ fn resume_picker(cfg: jc::Config&, history: jc::Msg[>..]&) {
     each_split(l, '\n') { if i == r { let a, _b, _f = split_once(it, '\t'); id.append(a); } i++; };
     var h: jc::Msg[>..] = []; var err: u8[>..] = [];
     guard session::load(cfg, id, h, err) else { ui::error(err); return; }
+    guard session::claim(cfg, id) else { ui::error(str("session ", id, " is open in another jgoose; close that one first, or start a new session")); return; }
     history.clear();
     for m in h { history.push(copy(m)); }
     cfg.session_id.clear(); cfg.session_id.append(id);

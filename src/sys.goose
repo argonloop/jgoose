@@ -46,6 +46,7 @@ extern fn is_macos() -> i32 = "jc_is_macos";
 extern fn env_scrub(on: i32) = "jc_env_scrub";   // 1: children started from now on get no provider API keys (JGOOSE_KEEP_KEYS=1 keeps them); 0: off
 extern fn setenv(name: const u8[:], val: const u8[:]) -> i32 = "jc_setenv";     // "" val unsets
 extern fn spawn_detached(cmd: const u8[:], cwd: const u8[:], log: const u8[:]) -> i32 = "jc_spawn_detached";  // own session, output appended to log; pid or -1
+extern fn lock_file_own(path: const u8[:]) -> i32 = "jc_lock_file_own";  // like lock_file, not inherited by children; -1 held by someone, -2 cannot open
 extern fn lock_file(path: const u8[:]) -> i32 = "jc_lock_file";  // fd holding an exclusive lock, -1 if someone has it
 extern fn getpid() -> i32 = "jc_getpid";
 extern fn can_write(path: const u8[:]) -> i32 = "jc_can_write";   // 1 if this user may write to it (a socket: connect to it)

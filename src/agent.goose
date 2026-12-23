@@ -392,7 +392,11 @@ fn steps_loop(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&,
             results.push(jc::Block { kind: jc::TOOL_RESULT, is_error: !ok, id: copy(b.id), name: copy(b.name), text: copy(out) });
         } }
         if results.len == 0 {
-            if last_is_empty(history) { ui::error("the model ended its turn with an empty reply; send a message to continue"); }
+            if last_is_empty(history) {
+                // Unattended, nobody reads the note: a caller must not take "no answer" for a finished task.
+                if cfg.headless { ui::error("the model ended its turn with an empty reply"); return false; }
+                ui::error("the model ended its turn with an empty reply; send a message to continue");
+            }
             if proof::check.len == 0 || !owed { return true; }
             if tv::live_mode(cfg) == jc::MODE_PLAN {   // it runs a shell command, and unchecked work must not look finished
                 proof::carry(cfg);

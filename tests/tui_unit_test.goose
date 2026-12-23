@@ -384,14 +384,24 @@ fn main() {
         check(find(panel, "Read") >= 0 && find(panel, "a.txt") >= 0 && find(panel, "Bash") >= 0 && find(panel, "23:08:12") >= 0,
               "Swarm lists the selected agent's tool calls");
         var many: u8[>..] = [];
-        for i in 12 { many.append(str(if i == 8 { "err" } else if i < 5 { "run" } else { "wait" }, "\tagent\t3\t0\t2\t23:08:11 read a.txt\n")); }
+        for i in 12 { many.append(str(if i == 8 { "err" } else if i == 5 { "ok" } else if i < 5 { "run" } else { "wait" }, "\tagent\t3\t0\t2\t23:08:11 read a.txt\n")); }
         desk::publish(many);
         panel.clear(); tv::swarm_panel(panel, 76, 11);   // what an 80x24 window leaves for the board
-        check(find(panel, "1-5 of 12") >= 0 && find(panel, " 05  ") >= 0 && find(panel, " 06  ") < 0, "a small board gives its spare rows to the agents");
+        check(find(panel, "1-7 of 12") >= 0 && find(panel, " 07  ") >= 0 && find(panel, " 08  ") < 0, "a small board gives its spare rows to the agents");
+        check(find(panel, "Steps") < 0 && find(panel, "State") < 0 && tv::panel_first == 3, "and drops the steps and the column titles for them");
+        check(find(panel, "AGENTS · 5 running · 1 done · ") >= 0 && find(panel, " · 5 queued · 1-7 of 12") >= 0, "the heading counts every state, then the visible range");
         check(find(panel, "1 failed (09)") >= 0, "a failed agent outside the visible rows is named");
         check(find(panel, "└ 01  ") >= 0 && find(panel, "Read") >= 0 && find(panel, "a.txt") >= 0, "a small board shows the selected agent's latest call");
         let small_rows = count(panel) { c => c == '\n' };
         check(small_rows <= 11, str("a small board fits its rows: ", small_rows));
+        tv::todo.append("[x] one\n[ ] two\n"); panel.clear(); tv::swarm_panel(panel, 76, 11); tv::todo.clear();
+        check(find(panel, "1 / 2") >= 0 && find(panel, "1-7 of 12") >= 0, "a small board keeps the checklist count");
+        var over = 0;
+        for rows in 6..41 { for width in [36, 76, 100] {
+            panel.clear(); tv::swarm_panel(panel, width, rows);
+            if (count(panel) { c => c == '\n' }) > rows { over++; }
+        } }
+        check(over == 0, str("12 agents fit a board of any size: ", over, " do not"));
         panel.clear(); tv::swarm_panel(panel, 100, 40);
         check(find(panel, " 12  ") >= 0 && find(panel, " of 12") < 0 && find(panel, "AGENT 01 · ACTIVITY") >= 0, "a tall board shows all agents and the activity box");
         let tall_rows = count(panel) { c => c == '\n' };

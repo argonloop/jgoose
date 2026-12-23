@@ -1662,7 +1662,14 @@ fn swarm_panel(out: u8[>..]&, width: i64, rows: i64) {
     var l:    u8[>..] = []; mint(l); l.append("\x1b[1mTASK\x1b[22m  ");
     var task: u8[>..] = []; task_text(task);
     if task.len > 0 { ink(l); l.append(task); } else { muted(l); l.append("No subagents yet · ask for parallel work to start some"); }
-    var r: u8[>..] = []; muted(r); if task.len > 0 { mmss(r, task_secs); }
+    // When not all agents fit, the steps and the column titles give their rows to the table.
+    var first = if airy { 6 } else { 5 };
+    var table, boxes = table_rows(n, rows, first - 1, width);
+    let tight = !boxes && n > table;
+    if tight { first = 3; table = max(min(n, rows - 4), 1); }
+    var r: u8[>..] = []; muted(r);
+    if tight && total > 0 { r.append(str(completed, " / ", total, "  ")); }
+    if task.len > 0 { mmss(r, task_secs); }
     panel_row(out, l, r, width);
 
     if n == 0 && total == 0 {   // nothing to count or list yet: no empty bar and table
@@ -1673,23 +1680,23 @@ fn swarm_panel(out: u8[>..]&, width: i64, rows: i64) {
     }
 
     // steps come from the todo list, or from the agents when there is none
-    let steps = if total > 0 { total } else { n };
-    let made = if total > 0 { completed } else { ok + err };
-    let count_text = str(made, " / ", steps);
-    let bar = max(width - 9 - cols(count_text), 4);
-    let filled = if steps > 0 { bar * made / steps } else { 0 };
-    muted(out); out.append("Steps  "); mint(out); rep(out, "━", filled); rule(out); rep(out, "━", bar - filled);
-    ink(out); out.append("  "); out.append(count_text); out.append("\x1b[0m\n");
-    if airy { out.push('\n'); }
+    if !tight {
+        let steps = if total > 0 { total } else { n };
+        let made = if total > 0 { completed } else { ok + err };
+        let count_text = str(made, " / ", steps);
+        let bar = max(width - 9 - cols(count_text), 4);
+        let filled = if steps > 0 { bar * made / steps } else { 0 };
+        muted(out); out.append("Steps  "); mint(out); rep(out, "━", filled); rule(out); rep(out, "━", bar - filled);
+        ink(out); out.append("  "); out.append(count_text); out.append("\x1b[0m\n");
+        if airy { out.push('\n'); }
+    }
 
-    let first = if airy { 6 } else { 5 };
-    let table, boxes = table_rows(n, rows, first - 1, width);
     panel_list(n, desk::agent, rows, first, table);
     var title: u8[>..] = []; title.append("AGENTS");
-    if n > panel_count { title.append(str(" · ", panel_start + 1, "-", panel_start + panel_count, " of ", n)); }
     if run > 0 { title.append(str(" · ", run, " running")); }
+    if ok > 0 { title.append(str(" · ", ok, " done")); }
     if err > 0 {   // with their numbers: a failed agent may be outside the visible rows
-        title.append(str(" · ", err, " failed ("));
+        title.append(" · "); red(title); title.append(str(err, " failed ("));
         var k = 0; var named = 0;
         each_split(desk::agents, '\n') {
             if it.len > 0 {
@@ -1700,16 +1707,20 @@ fn swarm_panel(out: u8[>..]&, width: i64, rows: i64) {
                 }
             }
         };
-        title.append(if named > 3 { ", …)" } else { ")" });
+        title.append(if named > 3 { ", …)" } else { ")" }); muted(title);
     }
+    if wait > 0 { title.append(str(" · ", wait, " queued")); }
     if stopped > 0 { title.append(str(" · ", stopped, " stopped")); }
+    if n > panel_count { title.append(str(" · ", panel_start + 1, "-", panel_start + panel_count, " of ", n)); }
     section(out, title);
     if n == 0 { out.append("\x1b[2mNo subagents yet\x1b[0m\n"); }
     else {
         let full = width >= 60;
-        muted(out); out.append(" ID  "); cell(out, "Agent", width - (if full { 36 } else { 16 })); out.append("State      ");
-        if full { out.append("Time  Cost     Tools"); }
-        out.append("\x1b[0m\n");
+        if !tight {
+            muted(out); out.append(" ID  "); cell(out, "Agent", width - (if full { 36 } else { 16 })); out.append("State      ");
+            if full { out.append("Time  Cost     Tools"); }
+            out.append("\x1b[0m\n");
+        }
         var i = 0;
         each_split(desk::agents, '\n') {
             if it.len > 0 {

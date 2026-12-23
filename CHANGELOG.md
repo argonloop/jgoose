@@ -32,6 +32,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - The provider is told from the host of the base URL, not from the name appearing anywhere in it, so `https://openrouter.ai.example.com` or a path containing `api.openai.com` is no longer treated as OpenRouter or OpenAI (#34).
 - `/model`, `/fallback`, `/effort`, `/thinking` and `/ui` now write `config.json` through one writer that keeps every key it does not know, such as `context_window`. Before, `/model` and `/fallback` dropped them. A `config.json` that is not valid JSON is left alone instead of being overwritten.
 - Tests: `scripts/test.sh` reports a suite with skipped checks as `skip` instead of `ok`, and fails on it when `CI` is set unless `ALLOW_SKIP` names the skip.
+- Release: the tests run on the tag that is released (a manual republish tested the wrong commit), the Linux arm64 binary is started once before it is published, every GitHub Action is pinned to a commit id, and each binary comes with an SBOM (`*.sbom.json`).
 
 ## [0.6.0] - 2026-12-23
 

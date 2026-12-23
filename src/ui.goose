@@ -37,6 +37,8 @@ fn live_text(s: const u8[:]) {
 }
 // The reply starts again: text already sent for it may repeat.
 fn live_retry(s: const u8[:]) { if answer { live_event("retry", "message", s, "", "", -1); } }
+// Text already shown for this reply is replaced by what follows.
+fn restart_text(why: const u8[:]) { live_retry(why); if live != LIVE_JSON { stream_text("\n\n"); } }
 // NO_COLOR (https://no-color.org): set and not empty means plain text here. The chat window has its own check in tv::enter.
 fn no_color() -> bool { var v: u8[>..] = []; return ::env("NO_COLOR", v) && v.len > 0; }
 fn color_out() -> bool { return !headless && sys::isatty(1) != 0 && !no_color(); }

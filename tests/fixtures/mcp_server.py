@@ -20,7 +20,10 @@ for line in sys.stdin:
         else: send({"jsonrpc": "2.0", "id": mid, "result": {"tools": TOOLS[1:]}})
     elif meth == "tools/call":
         p = m["params"]; a = p.get("arguments") or {}
-        if p["name"] == "echo":
+        if p["name"] == "echo" and a.get("text") == "DIE-NOW": sys.exit(3)   # dies in the middle of a call
+        elif p["name"] == "echo" and a.get("text") == "DIE-AFTER":           # answers, then dies
+            send({"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": "bye"}]}}); sys.exit(0)
+        elif p["name"] == "echo":
             send({"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": "echo: " + a.get("text", "")}, {"type": "image", "data": "AA==", "mimeType": "image/png"}]}})
         elif p["name"] == "add":
             if "a" not in a: send({"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": "missing a"}], "isError": True}})

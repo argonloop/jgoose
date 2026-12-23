@@ -66,6 +66,22 @@ fn main() {
     var o5: u8[>..] = []; let r5 = mcp::exec(cfg, "mcp__web__shout_it", "{\"t\":\"hey\"}", o5);
     check("http SSE call + session id", r5 && o5 == "HEY", o5);
     check("http status", find(st, "web (http): connected, 1 tools") >= 0, st);
+    // a server that died is started again on the next call
+    var ws: u8[>..] = [];
+    var d1: u8[>..] = []; let q1 = mcp::exec(cfg, "mcp__fx__echo", "{\"text\":\"DIE-AFTER\"}", d1);
+    check("server answers, then exits", q1 && d1 == "bye", d1);
+    sys::run("sleep 0.3", "", 5000, ws);
+    var d2: u8[>..] = []; let q2 = mcp::exec(cfg, "mcp__fx__echo", "{\"text\":\"again\"}", d2);
+    check("dead server is restarted for the next call", q2 && d2 == "echo: again\n[image: image/png]", d2);
+    var d3: u8[>..] = []; let q3 = mcp::exec(cfg, "mcp__fx__echo", "{\"text\":\"DIE-NOW\"}", d3);
+    check("a call the server died in is an error, not repeated", !q3 && find(d3, "server exited") >= 0 && find(d3, "not repeated") >= 0, d3);
+    sys::run("sleep 0.3", "", 5000, ws);
+    var d4: u8[>..] = []; let q4 = mcp::exec(cfg, "mcp__fx__add", "{\"a\":4,\"b\":5}", d4);
+    check("and the call after that works", q4 && d4 == "9", d4);
+    var st2: u8[>..] = []; mcp::status(st2);
+    check("restarted server keeps its tools once", find(st2, "fx (stdio): connected, 2 tools") >= 0, st2);
+    var sch2: u8[>..] = []; mcp::schema_json(sch2);
+    check("schema unchanged by restarts", sch2 == sch, sch2);
     mcp::stop();
     // header handling: config on stdin, quoted, injection-safe
     var cc: u8[>..] = [];

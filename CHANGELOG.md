@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-23
+
+**New and lightly tested:** `jgoose compile`, `jgoose tune`, `/shed` and loading MCP tools on demand pass the offline tests, but have not been used much with real models yet. `JGOOSE_TOOLS=all` turns loading on demand off.
+
 ### Added
 - Large MCP servers load on demand: when their tool descriptions pass about 6 KB, the model sees a list of the servers and loads one with `load_tools`. `JGOOSE_TOOLS=all` sends everything, as before.
 - Prompt caching for Claude models, on the Anthropic API and OpenRouter. `/cost` and `--budget` price cached tokens separately. `JGOOSE_PROMPT_CACHE=0` turns it off.
@@ -13,7 +17,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - `/review`, `/commit`, `/commit-push` and `/fix` take extra text. `/tui` and `/themes` open `/ui`, and `/models` opens `/model`.
 - The footer of Minimal and Swarm mentions `Ctrl+O`, which shows or hides tool output.
 - `jgoose bench run|compare|collect` and `jgoose improve`: a benchmark of tasks with checks, a verdict between two runs, failed sessions turned into new tasks, and one proposed change to jgoose kept on a branch only when the benchmark says it helped. Five starter tasks in `bench/tasks`.
-- `/ui`: five chat layouts, `classic` (the default), `airy`, `compact`, `cards` and `focus`, with a live preview. The choice is saved in `config.json` as `ui`, and the `/themes` colors carry through.
+- `/ui`: three chat workspaces, `focus` (the default for new users), `minimal` and `swarm`, with a live preview. The choice is saved in `config.json` as `tui`. The older layouts still load from an existing `config.json` until you choose a workspace.
 - OAuth sign-in: `/login claude` uses your Claude subscription through the installed Claude Code CLI, `/login azure` and `/login oauth` use the device flow with tokens in the macOS Keychain. `/logout`, and `/auth` shows the status. The Claude CLI ignores the project's `.claude` settings and does not expand `@path` text into files. See `docs/oauth.md`.
 - Tool rows show how long the tool took, in every layout but `classic`.
 - Enter during a turn queues the message and sends it when the turn completes. After a cancel, an error, an empty reply or a denied tool call the text goes back into the composer.
@@ -31,7 +35,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Diff previews show line numbers instead of hunk headers, in every layout but `classic`. Other output that starts with `-` or `+` is no longer colored as a diff there.
 - Swarm uses spare rows for more agents, and in a small window also the rows of the steps bar and the column titles. Its heading counts the running, done, failed, queued and stopped agents, names the failed ones and shows the visible range. Minimal marks the selected file, shows the parent folder of files with the same name, and opens its panel once there is an edit or a test run to show (`Ctrl+B` hides it). Its sidebar shows the diff of the selected file above the tests, and one line for the session. Its edit rows show the added and removed lines. Focus now shows them for long edits too, where it showed the duration, and its edit rows name the tool.
 - Minimal and Swarm limit text to 96 columns, as Focus does. Long table cells wrap instead of being cut.
-- The workspaces paint their own background and take their status colors from one table.
+- The workspaces take their status colors from one table. In dark mode they use the terminal's own background, in light mode they paint one.
 - The dark colors of the three workspaces are warmer and softer: light beige text on a warm dark background, for long sessions. The breathing spinner, and code blocks in 24-bit color, follow the theme background in dark mode too.
 
 ### Fixed
@@ -138,7 +142,8 @@ Security release: everyone on 0.3.1 should update.
 
 First public release: full-screen chat, headless mode (`-p`, `--json`), file/shell/search tools, undo, hooks, MCP, subagents, Anthropic, OpenAI and OpenRouter providers. macOS universal and static Linux x86_64/arm64 binaries.
 
-[Unreleased]: https://github.com/argonloop/jgoose/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/argonloop/jgoose/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/argonloop/jgoose/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/argonloop/jgoose/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/argonloop/jgoose/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/argonloop/jgoose/releases/tag/v0.3.1

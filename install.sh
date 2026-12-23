@@ -2,7 +2,7 @@
 # jgoose installer for macOS and Linux.
 #
 #   ./install.sh                      # downloads the latest GitHub release
-#   ./install.sh dist/jgoose-0.5.0-linux-x86_64.tar.gz
+#   ./install.sh dist/jgoose-0.6.0-linux-x86_64.tar.gz
 #   curl -fsSL https://raw.githubusercontent.com/argonloop/jgoose/master/install.sh | sh
 #                                     # downloads the latest GitHub release of $JGOOSE_REPO
 #

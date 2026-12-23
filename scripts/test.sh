@@ -3,13 +3,18 @@
 # Usage: scripts/test.sh [name_filter]     LIVE=1 also runs tests marked "// live-test" (network, API keys).
 # Optional header line in a test file: "// test-stdin: <printf format>" is piped to the test's stdin.
 # A suite passes when it builds, exits 0, and prints no line starting with FAIL.
+# A line starting with "skip" or "ok   skip" is a check that was not run: the suite is reported as "skip", not "ok".
+# When CI is set that is a failure, unless the line matches the regular expression in ALLOW_SKIP.
 set -u
+shopt -s nullglob
 cd "$(dirname "$0")/.."
 logs=build/test-logs
 mkdir -p "$logs"
 home=$(mktemp -d)
 trap 'rm -rf "$home"' EXIT
 total_fail=0
+total_skip=0
+skip_re='^(ok +)?skip([^a-z]|$)'
 # stock macOS has no `timeout`: use coreutils' gtimeout if present, else run without a limit
 if command -v timeout >/dev/null; then TO="timeout 300"; elif command -v gtimeout >/dev/null; then TO="gtimeout 300"; else TO=""; fi
 built_main=0
@@ -36,15 +41,30 @@ for t in tests/*_test.goose tests/*_test.sh; do
         printf "$stdin_fmt" | JGOOSE_HOME="$home/$n" $TO "./tests/$n" > "$logs/$n.out" 2>&1
         rc=$?
     fi
-    p=$(grep -cE '^(PASS|ok )' "$logs/$n.out")
+    s=$(grep -cE "$skip_re" "$logs/$n.out")
+    p=$(grep -E '^(PASS|ok )' "$logs/$n.out" | grep -cvE "$skip_re")
     f=$(grep -c '^FAIL' "$logs/$n.out")
+    # skips nobody allowed: all of them outside CI are fine, in CI only the ones ALLOW_SKIP names
+    bad=0
+    if [ -n "${CI:-}" ] && [ "$s" -ne 0 ]; then
+        if [ -n "${ALLOW_SKIP:-}" ]; then bad=$(grep -E "$skip_re" "$logs/$n.out" | grep -cvE "$ALLOW_SKIP"); else bad=$s; fi
+    fi
     if [ "$rc" -ne 0 ] || [ "$f" -ne 0 ]; then
         echo "FAIL $n rc=$rc pass=$p fail=$f   (log: $logs/$n.out)"
         grep -A2 '^FAIL' "$logs/$n.out" | head -40
         total_fail=$((total_fail+1))
+    elif [ "$bad" -ne 0 ]; then
+        echo "FAIL $n checks=$p skipped=$s: $bad skipped in CI and not in ALLOW_SKIP   (log: $logs/$n.out)"
+        grep -E "$skip_re" "$logs/$n.out" | sed 's/^/  /' | head -20
+        total_fail=$((total_fail+1))
+    elif [ "$s" -ne 0 ]; then
+        echo "skip $n checks=$p skipped=$s"
+        grep -E "$skip_re" "$logs/$n.out" | sed 's/^/  /' | head -20
+        total_skip=$((total_skip+1))
     else
         echo "ok   $n checks=$p"
     fi
 done
+[ "$total_skip" -eq 0 ] || echo "suites with skipped checks: $total_skip"
 echo "suites failed: $total_fail"
 [ "$total_fail" -eq 0 ]

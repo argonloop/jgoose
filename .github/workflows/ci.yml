@@ -54,6 +54,10 @@ jobs:
         run: goose build jgoose.goose && ./jgoose --version
 
       - name: Test (offline suite)
+        # CI is set here, so a check that was skipped fails the run. These two cannot run on a hosted runner:
+        # there is no ssh login to localhost, and the system TLS library may lack ML-KEM for the handshake cases.
+        env:
+          ALLOW_SKIP: 'ssh localhost|TLS handshake cases'
         run: scripts/test.sh
 
       - name: Upload test logs

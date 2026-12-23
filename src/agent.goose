@@ -23,16 +23,24 @@ import src.inj;
 import src.rules;
 import src.proof;
 import src.meta;
+import src.tuned;
 
 // Tools allowed for the rest of the session ("Yes, and don't ask again"), one name per line.
 var allowed: u8[>..] = [];
 // Output of '!cmd' lines, added to the next user message as context.
 var pending_note: u8[>..] = [];
 
-fn system_prompt(cfg: const jc::Config&, out: u8[>..]&) {
+// The part that is the same for every project and model.
+fn base_prompt(out: u8[>..]&) {
     out.append("You are jgoose, a helpful, proactive, persistent coding agent running in a terminal. ");
     out.append("Use the tools to inspect and change files and run commands. Be concise.");
     out.append(" For work with 3 or more steps, first record the steps with the todo tool, then set each one to in_progress when you start it and to completed when it is done.");
+}
+
+fn system_prompt(cfg: const jc::Config&, out: u8[>..]&) {
+    base_prompt(out);
+    tuned::load(cfg);
+    if tuned::system.len > 0 { out.append(str("\n\n# For this project\n", tuned::system)); }
     out.append(str("\n\nYou are running as model `", cfg.model, "` via ", config::provider_label(cfg), ". "));
     out.append("If asked which model you are, answer with exactly this model id; do not guess a different version from memory.");
     amem::env_info(cfg, out);

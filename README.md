@@ -240,6 +240,8 @@ jgoose bench compare before.jsonl after.jsonl      # better, worse, same or uncl
 jgoose bench collect                               # failed sessions you could turn into tasks
 jgoose bench collect --make <session> my-task      # writes ~/.jgoose/bench/tasks/my-task; you write its check
 jgoose improve --budget 5                          # asks jgoose for one change to its own source, keeps it only if better
+jgoose tune --budget 3                             # other prompt wordings for this project, kept only if better
+jgoose tune --list                                 # the past tasks it would measure on; runs no model
 ```
 
 - A **task** is a folder with `prompt.txt`, `check.sh` (exit 0 means done) and `repo/`, the starting files. Each run copies `repo/` into a fresh temporary folder, runs jgoose there with `--yes` in the sandbox, then runs `check.sh` from the task folder, so the agent cannot change the check.
@@ -247,6 +249,7 @@ jgoose improve --budget 5                          # asks jgoose for one change 
 - What nobody observed is never scored. A repeat the budget skipped, a check that was not run, a task only one of the two files has and a run that left no result (so no cost) are unknown. A verdict has to hold whichever way they went, otherwise it is **unclear**. `compare` gives no verdict (exit 1) when a file holds no run at all.
 - A check runs what the model wrote. After a run that may have read untrusted content (see [injection guard](#injection-guard)), it runs only where the [sandbox](#sandbox) keeps it off the network and away from other programs. Elsewhere the check is not run and the run is reported as not judged. What a run reports (its cost, whether it read untrusted content) is kept in the jgoose home, where the run cannot write. A run that leaves no result counts its whole share of `--budget`. A run ends when bench does, so no agent goes on spending after Ctrl+C or after bench is killed. After a plain `kill` or a closed terminal, a command an agent had already started still runs to its own end. A killed bench cannot remove its folders, so the next bench in that home does.
 - `bench/tasks` holds five small starter tasks. Tasks made from your own sessions go to `~/.jgoose/bench/tasks`, outside the repository, because they contain your code.
+- **tune** measures on this project's past sessions that ended with an `--until` check, or on `--tasks DIR`, and needs at least four. Every second task is held back: the model that writes the wordings never sees it. A wording is kept only when `bench compare` calls it better and it is not worse on the held-back tasks. It is stored in `~/.jgoose/tuned`, never in the repository. `jgoose tune show` prints it, `jgoose tune off` removes it, and `JGOOSE_TUNED=off` ignores it for one run. With few tasks the result can still fit only those tasks.
 - **improve** works in two worktrees of the current commit. It refuses a change that touches `tests/`, `bench/` or `.github/`, and keeps a better change as a local branch `improve/<id>`. Nothing is pushed or merged. 20% of `--budget` goes to the change, 40% to each bench. The change is built and run outside the sandbox, so one proposed by a session that read untrusted content is dropped before it is built.
 
 ## Sandbox

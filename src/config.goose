@@ -289,6 +289,7 @@ fn usage() {
     print("  audit [verify] [SESSION]           show or verify the hash-chained tool audit log");
     print("  receipt [list | FILE | verify FILE [--pub KEY]]   receipts written by --until");
     print("  replay SESSION --model M[,M2] [--runs N] [--until CMD] [--at COMMIT]   rerun a past task and compare");
+    print("  tune [--budget USD] [--list] | tune show | tune off   try other prompt wordings on this project's past tasks, keep only a better one");
     print("  bg -p TASK [options]               run in the background; jobs [show|log|stop|resume] [ID] manages the runs");
     print("  fleet --hosts A,B (--task T ... | --split N -p TASK) [--forward-keys] [options]   share a job between machines");
     print("env: ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY JGOOSE_PROVIDER JGOOSE_MODEL JGOOSE_BASE_URL JGOOSE_HOME JGOOSE_SANDBOX=on|off|net JGOOSE_GUARD=off");

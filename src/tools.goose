@@ -5,6 +5,7 @@ import os;
 import json;
 import regex;
 import src.types;
+import src.tuned;
 import src.sys;
 import src.ui;
 import src.diff;
@@ -25,7 +26,8 @@ var todo_turn: i64        = 0;   // counted up by the chat window at each turn
 fn tool(out: u8[>..]&, first: bool, name: const u8[:], desc: const u8[:], schema: const u8[:]) {
     if !first { out.push(','); }
     out.append("{\"name\":"); json::format_string(out, name);
-    out.append(",\"description\":"); json::format_string(out, desc);
+    var d: u8[>..] = []; tuned::desc(name, desc, d);
+    out.append(",\"description\":"); json::format_string(out, d);
     out.append(",\"input_schema\":"); out.append(schema); out.push('}');
 }
 

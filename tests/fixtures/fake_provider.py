@@ -17,6 +17,8 @@
 # GET /files/<name> -> that file from the folder in env FAKE_FILES (tests/update_test.sh).
 # GET .../api/tags and .../models list local models (fake-local:7b, other:latest).
 #   contains "SAYBLOCK" -> text "BLOCK: <last user text>"
+#   contains "SLOWTEXT" -> text "alpha ", a 1s pause, then "omega"
+#   contains "NARRATE" -> text "looking first" and a tool call bash(true); after the tool result: text "done writing"
 #   anything else      -> text "pong: <last user text>"
 # Anthropic POST /v1/messages (SSE): "WRITE" -> tool_use write(a.txt, "anthropic tool") then "anthropic done",
 #   else "claude: <last user text>".
@@ -59,6 +61,9 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
         for c in chunks:
+            if isinstance(c, float):  # a pause
+                time.sleep(c)
+                continue
             self.wfile.write(b"data: " + json.dumps(c).encode() + b"\n\n")
         self.wfile.write(b"data: [DONE]\n\n")
 
@@ -210,7 +215,7 @@ class H(BaseHTTPRequestHandler):
             self.wfile.write(data)
             return
         if "CUTOFF" in text:
-            # CUTOFF:<think|text|tool>:<limit the model needs>[:<limit above which the API says 400>[:bad]] (bad: the 400 is about something else)
+            # CUTOFF:<think|text|tool|both>:<limit the model needs>[:<limit above which the API says 400>[:bad]] (bad: the 400 is about something else)
             kind, need, top, why = (text.split("CUTOFF:", 1)[1].split()[0].split(":") + ["0", ""])[:4]
             limit = body.get("max_tokens") or body.get("max_completion_tokens") or 0
             if int(top) and limit > int(top):
@@ -222,13 +227,14 @@ class H(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(data)
                 return
+            first = [{"choices": [{"index": 0, "delta": {"content": "looking first"}}]}] if kind == "both" else []  # both: text, then the tool call
             if limit < int(need) and not has_tool_result:
                 delta = {"think": {"reasoning": "hmm " * 20}, "text": {"content": "first half, "},
                          "tool": {"tool_calls": [{"index": 0, "id": "call_c", "type": "function", "function": {
-                             "name": "write", "arguments": '{"file_path":"cut.txt","content":"par'}}]}}[kind]
-                self.sse([{"choices": [{"index": 0, "delta": delta, "finish_reason": "length"}]}, usage])
-            elif kind == "tool" and not has_tool_result:
-                self.sse([{"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "id": "call_d", "type": "function", "function": {
+                             "name": "write", "arguments": '{"file_path":"cut.txt","content":"par'}}]}}["tool" if kind == "both" else kind]
+                self.sse(first + [{"choices": [{"index": 0, "delta": delta, "finish_reason": "length"}]}, usage])
+            elif kind in ("tool", "both") and not has_tool_result:
+                self.sse(first + [{"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "id": "call_d", "type": "function", "function": {
                     "name": "write", "arguments": json.dumps({"file_path": "cut.txt", "content": "whole"})}}]}, "finish_reason": "tool_calls"}]}, usage])
             else:
                 self.sse([{"choices": [{"index": 0, "delta": {"content": "complete answer"}, "finish_reason": "stop"}]}, usage])
@@ -336,6 +342,15 @@ class H(BaseHTTPRequestHandler):
                 {"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]},
                 usage,
             ])
+            return
+        if "SLOWTEXT" in text:
+            self.sse([{"choices": [{"index": 0, "delta": {"content": "alpha "}}]}, 1.0,
+                      {"choices": [{"index": 0, "delta": {"content": "omega"}, "finish_reason": "stop"}]}])
+            return
+        if "NARRATE" in text and not has_tool_result:
+            call = {"index": 0, "id": "call_n", "type": "function", "function": {"name": "bash", "arguments": json.dumps({"command": "true"})}}
+            self.sse([{"choices": [{"index": 0, "delta": {"content": "looking first"}}]},
+                      {"choices": [{"index": 0, "delta": {"tool_calls": [call]}, "finish_reason": "tool_calls"}]}])
             return
         reply = "done writing" if has_tool_result else "pong: " + text
         if "SAYBLOCK" in text and not has_tool_result:

@@ -114,12 +114,15 @@ git diff | jgoose -p - --model anthropic/claude-sonnet-5.5@openrouter
 
 `--json` prints one object: `{"result", "session", "model", "usage": {"input_tokens", "output_tokens"}, "cost_usd", "is_error"}`.
 
+`--stream-json` prints one event per line: `start`, `text` (a piece of the reply), `tool_start`, `tool_end`, `retry` (the reply starts again, so text may repeat) and last `result`, with the same fields as `--json`. `result` always holds the complete final answer.
+
 | Flag | |
 |---|---|
 | `--provider P` | `openrouter`, `anthropic`, `claude` (OAuth via CLI) or `openai` |
 | `--model M` | model id, or `id@provider` |
-| `-p PROMPT` | headless: print only the final answer (`-` reads stdin) |
+| `-p PROMPT` | headless: print only the final answer (`-` reads stdin); in a terminal, text is shown as it arrives |
 | `--json` | headless, JSON output |
+| `--stream-json` | headless, one JSON event per line while the reply arrives |
 | `--yes`, `-y` | run every tool without asking (see [injection guard](#injection-guard) for the exception) |
 | `--no-guard` | let `--yes` cover risky actions even after untrusted text was read |
 | `--until CMD` | not finished until `CMD` exits 0, then a receipt is written (`--until-max N` attempts, default 10) |

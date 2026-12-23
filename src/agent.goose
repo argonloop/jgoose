@@ -359,7 +359,10 @@ fn steps_loop(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&,
         if cfg.headless { session::save(cfg, history); meta::update(cfg, usage.cost_usd); }   // an unattended run can continue after a crash
         if mcpload::changed { mcpload::changed = false; schema.clear(); tools::schema_json(schema); }
         var err: u8[>..] = [];
-        guard provider::complete(cfg, system, schema, history, usage, err) else { ui::error(err); return false; }
+        ui::answer = true;
+        let replied = provider::complete(cfg, system, schema, history, usage, err);
+        ui::answer = false;
+        guard replied else { ui::error(err); return false; }
         var results: jc::Block[>..] = [];
         var cancelled = false;
         var denied = false;

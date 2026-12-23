@@ -2,6 +2,7 @@
 namespace ui;
 import std;
 import os;
+import json;
 import src.sys;
 import src.tui_view;
 import src.tui_workspace;
@@ -11,10 +12,35 @@ import src.tools;
 // Headless (-p): the final answer alone goes to stdout (printed by the caller); streamed text is
 // suppressed, tool rows and info go to stderr, and interactive questions are denied.
 var headless = false;
+// Live headless output: LIVE_TEXT (-p with a terminal as stdout) shows the reply as it arrives, LIVE_JSON
+// (--stream-json) prints one event per line. Off for pipes and --json: their readers expect the final answer alone.
+let LIVE_TEXT: i32 = 1; let LIVE_JSON: i32 = 2;
+var live: i32 = 0;
+var answer = false;          // a reply of the turn itself is arriving (not e.g. a compaction summary)
+var mid_line = false;        // LIVE_TEXT: the text so far does not end with a newline
+fn end_line() { if mid_line { mid_line = false; ::write_stdout("\n"); ::flush_stdout(); } }
+// One --stream-json line. An empty key2 is left out, and so is is_error when err is negative.
+fn live_event(kind: const u8[:], key: const u8[:], value: const u8[:], key2: const u8[:], value2: const u8[:], err: i32) {
+    guard live == LIVE_JSON else { return; }
+    var o: u8[>..] = [];
+    o.push('{'); json::format_key(o, "type"); json::format_string(o, kind);
+    o.push(','); json::format_key(o, key); json::format_string(o, value);
+    if key2.len > 0 { o.push(','); json::format_key(o, key2); json::format_string(o, value2); }
+    if err >= 0 { o.push(','); json::format_key(o, "is_error"); json::format_bool(o, err != 0); }
+    o.append("}\n");
+    ::write_stdout(o); ::flush_stdout();
+}
+fn live_text(s: const u8[:]) {
+    guard answer && s.len > 0 else { return; }
+    if live == LIVE_TEXT { ::write_stdout(s); ::flush_stdout(); mid_line = s[s.len - 1] != '\n'; }
+    else { live_event("text", "text", s, "", "", -1); }
+}
+// The reply starts again: text already sent for it may repeat.
+fn live_retry(s: const u8[:]) { if answer { live_event("retry", "message", s, "", "", -1); } }
 // NO_COLOR (https://no-color.org): set and not empty means plain text here. The chat window has its own check in tv::enter.
 fn no_color() -> bool { var v: u8[>..] = []; return ::env("NO_COLOR", v) && v.len > 0; }
 fn color_out() -> bool { return !headless && sys::isatty(1) != 0 && !no_color(); }
-fn w(s: const u8[:]) { if headless { ::write_stderr(s); } else { ::write_stdout(s); } }
+fn w(s: const u8[:]) { if headless { end_line(); ::write_stderr(s); } else { ::write_stdout(s); } }
 fn color_err() -> bool { return sys::isatty(2) != 0 && !no_color(); }
 fn esc(code: const u8[:]) { if color_out() { ::write_stdout(code); } }
 
@@ -124,7 +150,7 @@ fn summarize_as(out: u8[>..]&, input_json: const u8[:], short: bool) {
 var in_thinking = false;   // plain mode: break the line when reasoning ends
 fn stream_text(s: const u8[:]) {
     if tv::active { tlane::answering = true; tv::append(tv::K_TEXT, s); tv::draw_soon(); return; }
-    if headless { return; }
+    if headless { live_text(s); return; }
     if in_thinking { in_thinking = false; ::write_stdout("\n\n"); }
     ::write_stdout(s); ::flush_stdout(); }   // assistant text delta
 fn stream_thinking(s: const u8[:]) {
@@ -165,7 +191,7 @@ fn tool_start(name: const u8[:], input_json: const u8[:]) {
         tv::add(tv::K_RUN, str(name, "\x1f", l)); tv::draw(); return;
     }
     in_thinking = false;
-    if headless { w(str("> ", name, " ", l, "\n")); return; }
+    if headless { live_event("tool_start", "name", name, "input", input_json, -1); w(str("> ", name, " ", l, "\n")); return; }
     ::write_stdout("\n"); esc(DIM); ::write_stdout(str("> ", name, " ", l)); esc(RESET); ::write_stdout("\n"); ::flush_stdout();
 }
 
@@ -199,6 +225,7 @@ fn tool_end(name: const u8[:], output: const u8[:], is_error: bool, exit: i32 = 
         each_split(prev, '\n') { if it.len > 0 { t.append(if starts_with(it, "  ") { it[2..] } else { it[..] }); t.push('\n'); } };
         tv::add(tv::K_PREV, trim_end(t)); tv::draw(); return;
     }
+    live_event("tool_end", "name", name, "", "", if is_error { 1 } else { 0 });
     if is_error { esc(RED); } else { esc(DIM); }
     w(prev);
     if total > lines + 1 { w(str("  ... (", total, " lines, ", output.len, " bytes)\n")); }
@@ -218,10 +245,12 @@ fn info(s: const u8[:]) {
 // A request that is tried again: in the chat window each attempt replaces the row of the one before.
 fn retry(s: const u8[:]) {
     if tv::active { tv::retry_line(s); tv::draw(); return; }
+    live_retry(s);
     info(s);
 }
 fn error(s: const u8[:]) {
     if tv::active { tv::add(tv::K_ERR, s); tv::draw(); return; }
+    end_line();
     if color_err() { ::write_stderr(RED); }
     ::write_stderr(s);
     if color_err() { ::write_stderr(RESET); }

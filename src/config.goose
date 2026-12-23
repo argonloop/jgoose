@@ -16,7 +16,7 @@ import src.proof;
 import src.pqcrypto;
 
 // allow: comma-separated tools pre-approved for the session (--allow, used by subagents to inherit grants).
-struct Args { resume: u8[..64], allow: u8[..512] = "", list_sessions: bool, help: bool, version: bool, tls_info: bool = false, plain: bool, print: bool = false, json: bool = false, stdin_read: bool = false, session: u8[..64] = "", go_on: bool = false, prompt: u8[>..] }
+struct Args { resume: u8[..64], allow: u8[..512] = "", list_sessions: bool, help: bool, version: bool, tls_info: bool = false, plain: bool, print: bool = false, json: bool = false, stream: bool = false, stdin_read: bool = false, session: u8[..64] = "", go_on: bool = false, prompt: u8[>..] }
 fn new_args() -> Args { return Args { resume: [], list_sessions: false, help: false, version: false, plain: false, prompt: [] }; }
 fn new_config() -> jc::Config { return jc::Config { provider: [], model: [], api_key: [], base_url: [], max_tokens: 8192, cwd: [], home: [], session_id: [], auto_approve: false, mode: 0, verbose: false }; }
 
@@ -144,6 +144,7 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
         else if a == "-p" { args.print = true; if p.len > 0 { p.push(' '); } p.append(argv[i + 1]); i += 2; }
         else if a == "--print" { args.print = true; i++; }
         else if a == "--json" { args.json = true; i++; }
+        else if a == "--stream-json" { args.json = true; args.stream = true; i++; }
         else if a == "-" { if p.len > 0 { p.push(' '); } p.append("-"); i++; }
         else if a == "--sessions" { args.list_sessions = true; i++; }
         else if a == "--yes" || a == "-y" { cfg.auto_approve = true; i++; }
@@ -266,9 +267,10 @@ fn usage() {
     print("  --model M      model name");
     print("  --resume ID    continue a saved session");
     print("  --sessions     list saved sessions");
-    print("  -p PROMPT      headless: print only the final answer (PROMPT '-' reads stdin; piped stdin is added as context)");
+    print("  -p PROMPT      headless: print only the final answer, live in a terminal (PROMPT '-' reads stdin; piped stdin is added as context)");
     print("  --print        headless with the positional prompt");
     print("  --json         headless, print one JSON object {result, session, model, usage, cost_usd, is_error}");
+    print("  --stream-json  headless, print one JSON event per line as the reply arrives; the last one is the result");
     print("  --yes, -y      run tools without asking");
     print("  --mode M       normal | auto-edit | plan");
     print("  --budget USD   stop before any model request once this run's cost reaches USD");

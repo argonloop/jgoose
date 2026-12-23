@@ -23,6 +23,7 @@ struct Server {
     sid:     u8[..256],   // Mcp-Session-Id
     err:     u8[..1024],
     cmd:     u8[..8192],  // stdio command line (shell)
+    restarts: i64 = 0,    // times a dead stdio server was started again
 }
 struct Tool { srv: i64, full: u8[..64], tool: u8[..256], from: i64 = 0, to: i64 = 0 }   // from..to: its entry in schema_buf
 
@@ -30,6 +31,8 @@ var servers:    Server[>..<] = [];
 var mtools:     Tool[>..<]   = [];
 var schema_buf: u8[>..]      = [];
 var started = false;
+var unsent  = false;      // the last rpc failed before its message reached the server, so sending it again is safe
+let RESTART_MAX: i64 = 3; // a server that keeps dying is given up on
 
 fn new_server(name: const u8[:]) -> Server {
     var s = Server { name: [], h: -1, http: false, ok: false, next_id: 1, ntools: 0, url: [], headers: [], sid: [], err: [], cmd: [] };
@@ -155,9 +158,10 @@ fn rpc(si: i64, method: const u8[:], params: const u8[:], notify: bool, resp: u8
     msg.append("\"method\":"); json::format_string(msg, method);
     if params.len > 0 { msg.append(",\"params\":"); msg.append(params); }
     msg.push('}');
+    unsent = false;
     if s.http { return http_rpc(si, msg, id, resp, err); }
     msg.push('\n');
-    if sys::proc_write(s.h, msg) != 0 { err.append("write to server failed (exited?)"); return false; }
+    if sys::proc_write(s.h, msg) != 0 { unsent = true; err.append("write to server failed (exited?)"); return false; }
     if notify { return true; }
     var buf: u8[>..] = [];
     let t0 = ::time();
@@ -326,6 +330,24 @@ fn connect(cfg: const jc::Config&, si: i64) {
     }
 }
 
+// Starts a stdio server again after it died. Its tools are already listed, so this only repeats the handshake.
+fn reopen(cfg: const jc::Config&, si: i64) -> bool {
+    if servers[si].h >= 0 { sys::proc_kill(servers[si].h); sys::proc_close(servers[si].h); servers[si].h = -1; }
+    servers[si].restarts = servers[si].restarts + 1;
+    sys::env_scrub(1);
+    let h = sys::proc_open(servers[si].cmd, cfg.cwd, 0);
+    sys::env_scrub(0);
+    if h < 0 { fail(si, "restart", "could not spawn process"); return false; }
+    servers[si].h = h;
+    var res: u8[>..] = []; var err: u8[>..] = [];
+    if !call(si, "initialize", """{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"jgoose","version":"0.3"}}""", res, err) {
+        fail(si, "restart", err); return false;
+    }
+    var nr: u8[>..] = [];
+    if !rpc(si, "notifications/initialized", "", true, nr, err) { fail(si, "restart", err); return false; }
+    return true;
+}
+
 fn add_tools(si: i64, result: const u8[:]) {
     var arr: u8[>..] = [];
     if !mcprpc::raw_member(result, "tools", arr) { return; }
@@ -398,7 +420,19 @@ fn exec(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>
     params.append("{\"name\":"); json::format_string(params, mtools[ti].tool);
     params.append(",\"arguments\":"); params.append(if trim(input).len == 0 { "{}" } else { trim(input) }); params.push('}');
     var res: u8[>..] = []; var err: u8[>..] = [];
-    if !call(si, "tools/call", params, res, err) { out.append(err); return false; }
+    var sent = call(si, "tools/call", params, res, err);
+    if !sent && unsent && !servers[si].http && servers[si].restarts < RESTART_MAX {
+        // The server died since its last call. Nothing of this call reached it, so start it again and send the call once more.
+        if !reopen(cfg, si) { out.append(str("MCP server '", servers[si].name, "' exited and could not be started again: ", servers[si].err)); return false; }
+        res.clear(); err.clear();
+        sent = call(si, "tools/call", params, res, err);
+    }
+    if !sent {
+        out.append(err);
+        // The call may have run before the server died, so it is not sent a second time.
+        if starts_with(err, "server exited") { out.append("; the call was not repeated, the server is started again on the next call"); }
+        return false;
+    }
     var doc: json::Node[>..] = []; var dec: u8[>..] = [];
     let root, pe = json::parse(res, doc, dec);
     guard root else { out.append(res); return true; }

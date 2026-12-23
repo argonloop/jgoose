@@ -24,6 +24,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - With OpenAI-compatible providers, stored tool arguments that are not valid JSON are sent as `{}`, as with Anthropic, so one cut-off tool call no longer breaks every later request of the session.
 - Tool results are made valid UTF-8 before they are stored: a command that prints binary bytes no longer makes the provider refuse the request.
 - Commands, hooks and MCP servers no longer inherit an ignored SIGPIPE, so pipelines like `yes | head` end quietly again.
+- A stdio MCP server that exited is started again on the next call to one of its tools (up to 3 times), instead of failing every call for the rest of the session. A call the server died in is reported as an error and not sent twice.
 
 ## [0.6.0] - 2026-12-23
 

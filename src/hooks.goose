@@ -96,6 +96,11 @@ fn matches(matcher: const u8[:], tool: const u8[:]) -> bool {
 
 // Calls F(command) for every hook command of `event` matching `tool` in every config file.
 fn each_command<F>(cfg: const jc::Config&, event: const u8[:], tool: const u8[:]) {
+    each_hook(cfg, event, tool) { c, required => F(c); };
+}
+
+// The same with F(command, required): required is the hook's "required": true.
+fn each_hook<F>(cfg: const jc::Config&, event: const u8[:], tool: const u8[:]) {
     var fl: u8[>..] = []; files(cfg, fl);
     each_split(fl, '\n') { path =>
         guard path.len > 0;
@@ -134,7 +139,7 @@ fn run_hook(cfg: const jc::Config&, cmd: const u8[:], input: const u8[:], out: u
     sys::proc_close_stdin(h);
     var code: i32 = 0;
     loop {
-        if sent == -2 || (::clock() - start) * 1000.0 > (timeout_ms as f64) {
+        if sent == -2 || (::clock() - start) * 1000.0 > timeout_ms {
             sys::proc_kill(h); sys::proc_close(h);
             out.append(str("\nhook timed out after ", timeout_ms / 1000, "s: ", cmd));
             return 124;
@@ -178,7 +183,7 @@ fn payload(event: const u8[:], tool: const u8[:], input: const u8[:], output: co
 fn pre_tool(cfg: const jc::Config&, tool: const u8[:], input: const u8[:], reason: u8[>..]&) -> bool {
     var p: u8[>..] = [];   // built for the first hook that runs: most calls match none
     var ok = true;
-    each_command(cfg, "PreToolUse", tool) { c, required =>
+    each_hook(cfg, "PreToolUse", tool) { c, required =>
         if ok {
             if p.len == 0 { payload("PreToolUse", tool, input, "", false, p); }
             var o: u8[>..] = [];
@@ -202,7 +207,7 @@ fn pre_tool(cfg: const jc::Config&, tool: const u8[:], input: const u8[:], reaso
 fn post_tool(cfg: const jc::Config&, tool: const u8[:], input: const u8[:], output: u8[>..]&, ok: bool) {
     var p:     u8[>..] = [];
     var extra: u8[>..] = [];
-    each_command(cfg, "PostToolUse", tool) { c, required =>
+    each_hook(cfg, "PostToolUse", tool) { c, required =>
         if p.len == 0 { payload("PostToolUse", tool, input, output, true, p); }
         var o: u8[>..] = [];
         let code = run_hook(cfg, c, p, o);

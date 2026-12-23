@@ -147,7 +147,7 @@ fn exec(cfg: const jc::Config&, input: const u8[:], out: u8[>..]&) -> bool {
     if router::budget_usd > 0.0 {
         let left = router::budget_usd - parent_spent - spent;
         guard left > 0.0 else { out.append("budget reached: no subagent was started. Raise it with /budget <usd> or /budget off"); return false; }
-        share = max(left / (n as f64), 0.0001);
+        share = max(left / n, 0.0001);
         perm.append(" --budget "); format_flt(perm, share, 4);
     }
 

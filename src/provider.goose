@@ -332,7 +332,7 @@ fn openai_body(cfg: const jc::Config&, system: const u8[:], tools_json: const u8
                     if !first { out.push(','); } first = false;
                     out.append("{\"id\":"); json::format_string(out, b.id);
                     out.append(",\"type\":\"function\",\"function\":{\"name\":"); json::format_string(out, b.name);
-                    out.append(",\"arguments\":"); json::format_string(out, if b.text.len > 0 { b.text[..] } else { "{}" });
+                    out.append(",\"arguments\":"); json::format_string(out, if valid_object(b.text) { b.text[..] } else { "{}" });   // as the Anthropic path does
                     out.append("}}");
                 }
                 out.push(']');

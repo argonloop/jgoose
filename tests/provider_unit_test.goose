@@ -97,6 +97,21 @@ fn main() {
         h.push(jc::Msg { role: jc::USER, blocks: copy(b4) });
         var out: u8[>..] = []; var err: u8[>..] = [];
         let c50 = mkcfg("openai", "", 50); check(provider::openai_body(c50, "sys", "[]", h, out, err), "openai_body ok");
+        {   // arguments that were cut off or are not an object are sent as {}: a request with broken arguments is refused
+            var hb: jc::Msg[>..] = [];
+            var ub: jc::Block[>..] = []; ub.push(blk(jc::TEXT, "", "", "hi", false));
+            hb.push(jc::Msg { role: jc::USER, blocks: copy(ub) });
+            var ab: jc::Block[>..] = [];
+            ab.push(blk(jc::TOOL_USE, "c1", "ls", "{\"path\":\"a", false));
+            ab.push(blk(jc::TOOL_USE, "c2", "ls", "[1]", false));
+            ab.push(blk(jc::TOOL_USE, "c3", "ls", "{\"path\":\"b\"}", false));
+            hb.push(jc::Msg { role: jc::ASSISTANT, blocks: copy(ab) });
+            var ob: u8[>..] = []; var eb: u8[>..] = [];
+            provider::openai_body(c50, "", "[]", hb, ob, eb);
+            check(find(ob, "\"name\":\"ls\",\"arguments\":\"{}\"}},{\"id\":\"c2\"") >= 0, "openai_body: cut-off arguments become {}");
+            check(find(ob, "\"id\":\"c2\",\"type\":\"function\",\"function\":{\"name\":\"ls\",\"arguments\":\"{}\"") >= 0, "openai_body: arguments that are not an object become {}");
+            check(find(ob, "\"arguments\":\"{\\\"path\\\":\\\"b\\\"}\"") >= 0, "openai_body: valid arguments are kept");
+        }
         eq(out, "{\"model\":\"m1\",\"max_completion_tokens\":50,\"stream\":true,\"stream_options\":{\"include_usage\":true},\"messages\":[{\"role\":\"system\",\"content\":\"sys\"},{\"role\":\"user\",\"content\":\"hi\"},{\"role\":\"assistant\",\"content\":\"ok\",\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"ls\",\"arguments\":\"{}\"}}]},{\"role\":\"tool\",\"tool_call_id\":\"c1\",\"content\":\"Error: boom\"},{\"role\":\"user\",\"content\":\"more\"},{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"see\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,QUJD\"}}]}]}", "openai_body full");
         var o2: u8[>..] = []; var e2: u8[>..] = []; var empty: jc::Msg[>..] = [];
         let c7 = mkcfg("openai", "https://openrouter.ai/api/v1", 7); check(provider::openai_body(c7, "", "[{\"name\":\"a\"}]", empty, o2, e2), "openai_body openrouter ok");

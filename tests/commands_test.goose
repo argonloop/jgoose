@@ -61,7 +61,7 @@ fn main() {
         why.clear(); check(shed::ready(repo, "left-pad", why), "/shed starts on a clean repo");
         ::write_file(str(repo, "/new"), "x"); why.clear(); check(shed::ready(repo, "@scope/left-pad", why), "/shed ignores untracked files");
         ::write_file(str(repo, "/a"), "b"); why.clear(); check(!shed::ready(repo, "left-pad", why) && find(why, "clean worktree") >= 0, "/shed refuses uncommitted changes");
-        for d in ["rustls", "openssl-sys", "ring", "@noble/curves", "node-forge", "RSA", "crypto-js", "ml-kem", "jsonwebtoken", "aes-gcm", "PyNaCl", "libssh2"] { check(shed::is_crypto(d), str("/shed refuses ", d)); }
+        for d in ["rustls", "openssl-sys", "ring", "@noble/curves", "node-forge", "RSA", "crypto-js", "ml-kem", "jsonwebtoken", "aes-gcm", "PyNaCl", "libssh2", "curl", "libcurl", "openssl", "bcrypt", "paramiko", "libsodium", "tweetnacl", "mbedtls", "wolfssl", "boringssl", "cryptography", "PyJWT", "node-rsa", "scrypt", "gnutls", "oqs-provider"] { check(shed::is_crypto(d), str("/shed refuses ", d)); }
         for d in ["left-pad", "string-builder", "lodash", "itertools", "macro_rules", "caesar"] { check(!shed::is_crypto(d), str("/shed allows ", d)); }
         for d in ["a b", "x;rm", "$(x)", "-rf", "a\nb"] { check(!shed::valid_name(d), "/shed takes only a package name"); }
         check(run(cfg, h, u, "/shed", p) == commands::NONE && p.len == 0 && run(cfg, h, u, "/shed rustls", p) == commands::NONE && p.len == 0, "/shed without a name or for TLS sends nothing");

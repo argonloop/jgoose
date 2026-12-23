@@ -101,6 +101,13 @@ has "$(cat "$log")" '/page?q=se%20als%26x%3D1'; check $? "an input in a URL is e
 f=$(cat "se als&x=1-$day.html" 2>/dev/null); [ "$rc" = 0 ] && has "$f" '<h1>A &lt;b&gt;</h1>' && has "$f" 'pong: ideas in PAGE'; check $? "approved, it runs; the model only does its own step" "$out / $f"
 [ "$(grep -c '"path"' "$log")" = 1 ] && hasnt "$(cat "$log")" '"tools"'; check $? "one model request, without tools" "$(cut -c1-300 "$log")"
 
+# a page that changed: the job's check fails and the agent, which reads two pages, does it
+sed -i.bak 's/"outputs"/"check":"grep -q NEVERTHERE page.txt","outputs"/' "$JGOOSE_HOME/compiled/idea-page.json"; rm -f "$JGOOSE_HOME/compiled/"*.bak
+sed -i.bak "s#\"prompt\":\"[^\"]*\"#\"prompt\":\"SEQ: [[\\\\\"webfetch\\\\\",{\\\\\"url\\\\\":\\\\\"$site/page?q=whales\\\\\"}],[\\\\\"webfetch\\\\\",{\\\\\"url\\\\\":\\\\\"$site/page?two=whales\\\\\"}]]\"#" "$JGOOSE_HOME/compiled/idea-page.about"
+"$bin" compile approve idea-page >/dev/null 2>&1; : > "$log"
+out=$("$bin" compile run idea-page key=orcas title=T 2>&1 </dev/null); rc=$?
+[ "$rc" = 0 ] && has "$out" "done by the agent" && has "$out" "PAGE /page?two=orcas" && hasnt "$out" refused; check $? "the fallback agent may read the job's site, more than once" "$out / $(cat "$JGOOSE_HOME/compiled/idea-page.about")"
+
 # ---- what is not compiled ----
 no() { local what=$1 want=$2 id=$3 j=$4; local o; o=$(compile "$id" "$j" --name nope); [ $? = 1 ] && has "$o" "$want" && [ ! -e "$JGOOSE_HOME/compiled/nope.json" ]; check $? "$what" "$o"; }
 cd "$work/proj"
@@ -109,7 +116,16 @@ no "a result that differs from the session's" "differs from the session's file" 
 no "a file the session never made" "the session made no file other.md" $S1 "{$one,\"steps\":[{\"do\":\"write\",\"path\":\"other.md\",\"text\":\"{{topic}}\"}],\"outputs\":[\"other.md\"]}"
 no "a fixed copy of the output" "is fixed" $S1 "{\"inputs\":[],\"steps\":[{\"do\":\"write\",\"path\":\"blue-whales.txt\",\"text\":\"BLUE WHALES: one two\"}],\"outputs\":[\"blue-whales.txt\"]}"
 no "an input the user never gave" "is not in the user's prompts" $S1 "{\"inputs\":[{\"name\":\"topic\",\"example\":\"Sharks\"}],\"steps\":[{\"do\":\"write\",\"path\":\"blue-whales.txt\",\"text\":\"{{topic}}\"}],\"outputs\":[\"blue-whales.txt\"]}"
-no "a site the session did not use" "the session never used" $S1 "{$one,\"steps\":[{\"do\":\"fetch\",\"url\":\"$site/page?x={{topic}}\",\"to\":\"blue-whales.txt\"}],\"outputs\":[\"blue-whales.txt\"]}"
+no "a site the session did not use" "the session never fetched" $S1 "{$one,\"steps\":[{\"do\":\"fetch\",\"url\":\"$site/page?x={{topic}}\",\"to\":\"blue-whales.txt\"}],\"outputs\":[\"blue-whales.txt\"]}"
+S3=20261204-101010-eeee; cut=${site%?}
+session $S3 "Blue Whales from $site/page" bash "{\"command\":\"curl http://localhost:$port/ > blue-whales.txt\"}" done
+get() { echo "{$one,\"steps\":[{\"do\":\"fetch\",\"url\":\"$1/page?x={{topic}}\",\"to\":\"blue-whales.txt\"}],\"outputs\":[\"blue-whales.txt\"]}"; }
+no "a site whose address is only the start of a used one" "the session never fetched" $S3 "$(get "$cut")"
+no "a site that is only in a command" "the session never fetched" $S3 "$(get "http://localhost:$port")"
+session 20261205-101010-ffff "Blue Whales" webfetch "{\"url\":\"$site/page\"}" 'blue-whales.txt'
+sed -i.bak 's/"is_error":false,"id":"c1","name":"","text"/"is_error":true,"id":"c1","name":"","text"/' "$JGOOSE_HOME/sessions/20261205-101010-ffff.json"
+no "a site whose fetch was refused" "the session never fetched" 20261205-101010-ffff "$(get "$site")"
+: > "$log"; o=$(compile $S1 "{$one} COSTLY" --budget 0.4); [ $? = 1 ] && has "$o" budget && [ "$(grep -c '"path"' "$log")" = 1 ]; check $? "--budget stops further requests" "$o"
 no "file content in a URL" "cannot be used here" $S1 "{$one,\"steps\":[{\"do\":\"run\",\"cmd\":\"echo \$topic\",\"to\":\"p\"},{\"do\":\"fetch\",\"url\":\"$site/page?x={{@p}}\",\"to\":\"blue-whales.txt\"}],\"outputs\":[\"blue-whales.txt\"]}"
 no "the network from a command" "the command failed" $S1 "{$one,\"steps\":[{\"do\":\"run\",\"cmd\":\"curl -sSf $site/page?\$topic\",\"to\":\"blue-whales.txt\"}],\"outputs\":[\"blue-whales.txt\"]}"
 no "an API key in a command" "differs from" $S1 "{$one,\"steps\":[{\"do\":\"run\",\"cmd\":\"echo \$topic key=\${OPENAI_API_KEY:-none}\",\"to\":\"blue-whales.txt\"}],\"outputs\":[\"blue-whales.txt\"]}"

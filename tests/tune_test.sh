@@ -76,6 +76,9 @@ has "$out" "not usable, unknown tool: rocket"; check $? "a wording for an unknow
 out=$(tune "$(wording '{"system":"HELPSALL always","tools":{"bash":"BASHWORDS run it"}}')"); rc=$?
 [ "$rc" = 0 ] && has "$out" "verdict: better" && has "$out" "kept for this project"; check $? "a wording that is better everywhere is kept" "$out"
 
+: > "$log"; "$bin" tune --tasks "$work/tasks" --build "$work/agent.sh" --variants 3 --repeat 1 --budget 4 --goal 'COSTLY {}' >/dev/null 2>&1
+[ "$(grep -c '"path"' "$log")" = 1 ]; check $? "--budget stops further proposals" "$(grep -c '"path"' "$log")"
+
 # ---- using it ----
 : > "$log"; "$bin" -p hi >/dev/null 2>&1 </dev/null
 r=$(cat "$log"); has "$r" "# For this project\\nHELPSALL always" && has "$r" '"description": "BASHWORDS run it"'; check $? "sessions in the project use it" "$r"

@@ -1049,6 +1049,19 @@ static int32_t jc_lock_file_own(sl_u8 path) {
 static int32_t jc_getpid(void) { return (int32_t)getpid(); }
 /* 1 when this user may write to (for a socket: connect to) path */
 static int32_t jc_can_write(sl_u8 path) { char *p = jc_cstr(path); int r = access(p, W_OK) == 0; free(p); return r; }
+/* permission bits of path (0..0777), -1 when it cannot be read */
+static int32_t jc_file_mode(sl_u8 path) { char *p = jc_cstr(path); struct stat st; int r = stat(p, &st) == 0 ? (int)(st.st_mode & 0777) : -1; free(p); return r; }
+/* appends text to a file only its owner can read (created 0600, a link is not followed); 1 when all was written */
+static int32_t jc_append_private(sl_u8 path, sl_u8 text) {
+    char *p = jc_cstr(path);
+    int fd = open(p, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    free(p);
+    if (fd < 0) return 0;
+    fchmod(fd, 0600);
+    ssize_t n = write(fd, text.data, (size_t)text.len);
+    close(fd);
+    return n == (ssize_t)text.len;
+}
 static void jc_fd_close(int32_t fd) { if (fd > 2) close(fd); }
 static void jc_fd_cloexec(int32_t fd) { if (fd > 2) fcntl(fd, F_SETFD, FD_CLOEXEC); }
 static void jc_kill_group(int32_t pid) { if (pid > 1) kill(-(pid_t)pid, SIGTERM); }

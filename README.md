@@ -257,6 +257,15 @@ Environment variables: `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY` and `OPENAI_API
 - **Budget.** `--budget <usd>`, `JGOOSE_BUDGET=<usd>` or `"budget": <usd>` in config.json caps the session's spend. Once the cost reaches the cap, jgoose stops the turn before sending another request. `/budget <usd> | off | status` changes it, and `/cost` shows what is left.
 - **Router.** `/router on|off`, `JGOOSE_ROUTER=1` or `"router": true` sends short, simple prompts to a cheap model and everything else to the strong one. "Everything else" means prompts over 400 characters, prompts that mention plan, design, debug, refactor or architect, any request after a tool error in the turn, and contexts over about 24k characters. `router_cheap` and `router_strong` in config.json pick the models. The defaults are `deepseek/deepseek-v4-flash` on OpenRouter, `claude-haiku-5-5` on Anthropic, `gpt-5.4-nano` on OpenAI, and the current model as the strong one. Local models have no cheap tier. jgoose prints the model it switches to.
 
+### When something does not work
+
+```sh
+jgoose doctor                                    # checks configuration, API key, TLS, sandbox and file permissions
+JGOOSE_DEBUG_LOG=/tmp/requests.log jgoose ...    # one line per model request: address, status, time
+```
+
+Both are safe to paste into a bug report: no keys, prompts or answers. The checks, the log format and the exit codes (0 done, 1 failed, 2 wrong usage) are in [docs/troubleshooting.md](docs/troubleshooting.md).
+
 ## Post-quantum TLS
 
 Every HTTPS connection jgoose makes (model providers, MCP over HTTP, web fetch and search, pricing) agrees its session keys with a hybrid post-quantum key exchange: X25519MLKEM768, which pairs classical X25519 with ML-KEM-768 (FIPS 203). Prompts, code and API keys recorded in transit today stay unreadable even to a future quantum computer ("harvest now, decrypt later").

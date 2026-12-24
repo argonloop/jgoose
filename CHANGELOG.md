@@ -37,6 +37,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Tests: `scripts/sanitize.sh` runs the suite with jgoose and the native code built under AddressSanitizer and UndefinedBehaviorSanitizer, and `tests/fuzz_parsers_test.goose` feeds broken input to the stream, MCP, session and terminal parsers. CI runs the unit suites and the fuzz test this way.
 - Local models: jgoose no longer downloads the OpenRouter model list when the provider is local, so the first start is faster and no request leaves the machine.
 - Help: `--help` and `/help` mark `tune`, `compile`, `fleet`, `improve` and `/shed` as experimental, and `--help` now lists `improve`.
+- New `jgoose doctor`: checks configuration, API key, TLS, sandbox, the home folder and who can read your keys, and exits 1 when something is wrong. `JGOOSE_DEBUG_LOG=<file>` logs one line per model request (address, status, time). Neither shows keys, prompts or answers. Exit codes are documented in `docs/troubleshooting.md`.
 
 ## [0.6.0] - 2026-12-23
 

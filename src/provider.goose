@@ -3,6 +3,7 @@ namespace provider;
 import std;
 import json;
 import src.types;
+import src.dbglog;
 import src.sys;
 import src.oauth;
 import src.oauth_claude;
@@ -47,6 +48,8 @@ fn complete_once(cfg: const jc::Config&, system: const u8[:], tools_json: const 
     }
     if cfg.verbose { ui::info(str("[provider] POST ", url, " (", body.len, " bytes)")); }
 
+    let t0 = ::time();
+    if dbglog::on() { var cu: u8[>..] = []; dbglog::clean_url(url, cu); dbglog::line(str("POST ", cu, " model ", cfg.model, ", ", body.len, " bytes sent")); }
     let h = sys::stream_open(url, headers, body);
     guard h >= 0 else { err.append("provider: no free stream slot"); return false; }
 
@@ -65,7 +68,7 @@ fn complete_once(cfg: const jc::Config&, system: const u8[:], tools_json: const 
         var chunk: u8[>..] = [];
         rc = sys::stream_poll(h, 50, chunk);
         if ui::poll_cancel() { stopped = true; sys::stream_close(h); if p.in_tok + p.out_tok > 0 { add_usage(cfg, p, usage); } err.append("cancelled"); return false; }
-        guard rc >= 0 else { sys::stream_close(h); format(err, "provider: transport error: ", chunk); return false; }
+        guard rc >= 0 else { sys::stream_close(h); dbglog::line(str("  -> no answer (connection or TLS error) after ", ((::time() - t0) * 1000.0) as i64, " ms")); format(err, "provider: transport error: ", chunk); return false; }
         let status = sys::stream_status(h);
         if raw.len < 65536 { raw.append(chunk); }
         if status >= 300 { continue; }
@@ -102,6 +105,7 @@ fn complete_once(cfg: const jc::Config&, system: const u8[:], tools_json: const 
     let status = sys::stream_status(h);
     retry_after = sys::stream_retry_after(h);
     sys::stream_close(h);
+    dbglog::line(str("  -> HTTP ", status, " after ", ((::time() - t0) * 1000.0) as i64, " ms, ", raw.len, " bytes read"));
     if status == 401 && oauth::supported(cfg.provider) { format(err, "provider: HTTP 401; use /login ", cfg.provider); return false; }
     guard status >= 200 && status < 300 else { format(err, "provider: HTTP ", status, ": "); short_error(raw, err); return false; }
     guard !p.failed else { format(err, if stream_error_retryable(perr) { "provider: stream error (temporary): " } else { "provider: stream error: " }, perr); return false; }

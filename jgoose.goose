@@ -21,8 +21,11 @@ import src.inj;
 import src.proof;
 import src.meta;
 import src.jobs;
+import src.doctor;
 
 fn main() {
+    let dc = doctor::cli();
+    if dc >= 0 { exit(dc); }
     let rc = clicmd::maybe_run();
     if rc >= 0 { exit(rc); }
     let kc = cmdau::cli();

@@ -112,6 +112,9 @@ fn check_env(out: u8[>..]&) {
 fn report(out: u8[>..]&) -> i32 {
     bad = 0;
     out.append(str("jgoose ", jc::VERSION, " doctor\n"));
+    // read before the configuration is loaded: loading sets JGOOSE_SANDBOX for child processes
+    var envrow: u8[>..] = [];
+    check_env(envrow);
     var cfg = config::new_config(); var args = config::new_args(); var err: u8[>..] = [];
     let av = ["jgoose"];
     let loaded = config::load_from(cfg, args, av, err);
@@ -130,7 +133,7 @@ fn report(out: u8[>..]&) -> i32 {
     check_tls(out);
     check_sandbox(cfg, out);
     if cfg.home.len > 0 { check_home(cfg, out); check_keys(cfg, out); }
-    check_env(out);
+    out.append(envrow);
     if bad == 0 { out.append("no problems found\n"); }
     else { out.append(str(bad)); out.append(if bad == 1 { " problem found\n" } else { " problems found\n" }); }
     return if bad == 0 { 0 } else { 1 };

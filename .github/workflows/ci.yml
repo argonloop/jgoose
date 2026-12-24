@@ -84,7 +84,11 @@ jobs:
           ref: ${{ inputs.ref }}
 
       - name: System dependencies
-        run: sudo apt-get update -q && sudo apt-get install -y -q libcurl4-openssl-dev clang
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q libcurl4-openssl-dev clang bubblewrap
+          # as in the test job: without a working bwrap the sandbox unit suite skips a check, which fails here
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          bwrap --ro-bind / / --dev /dev --unshare-net true
 
       - name: Install Goose ${{ env.GOOSE_VERSION }}
         run: scripts/install-goose.sh "$GOOSE_VERSION"

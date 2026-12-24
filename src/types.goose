@@ -24,7 +24,7 @@ fn host_is(url: const u8[:], host: const u8[:]) -> bool {
     return true;
 }
 
-let VERSION: const u8[:] = "0.6.0";   // the one version string (banner, --version, /version)
+let VERSION: const u8[:] = "0.7.0";   // the one version string (banner, --version, /version)
 
 // Block kinds.
 let TEXT:        u8 = 0;  // text: the text

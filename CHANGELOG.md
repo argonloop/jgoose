@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-24
+
 ### Added
 - The `claude` provider shows the reply as it arrives, in the chat window and in headless mode.
 - `jgoose -p` shows the reply as it arrives when stdout is a terminal. Pipes and `--json` still get only the final answer. New `--stream-json` prints one JSON event per line.
@@ -183,7 +185,8 @@ Security release: everyone on 0.3.1 should update.
 
 First public release: full-screen chat, headless mode (`-p`, `--json`), file/shell/search tools, undo, hooks, MCP, subagents, Anthropic, OpenAI and OpenRouter providers. macOS universal and static Linux x86_64/arm64 binaries.
 
-[Unreleased]: https://github.com/argonloop/jgoose/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/argonloop/jgoose/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/argonloop/jgoose/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/argonloop/jgoose/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/argonloop/jgoose/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/argonloop/jgoose/compare/v0.3.1...v0.4.0

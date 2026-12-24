@@ -4,6 +4,7 @@ import os;
 import json;
 import src.types;
 import src.provider;
+import src.dbglog;
 
 var fails = 0;
 fn check(ok: bool, what: const u8[:]) { if !ok { print("FAIL ", what); fails++; } else { print("ok   ", what); } }
@@ -261,6 +262,17 @@ fn main() {
     // ---- retryable ----
     check(provider::retryable("provider: HTTP 429: slow") && provider::retryable("provider: HTTP 529: x") && provider::retryable("provider: transport error: x"), "retryable yes");
     check(!provider::retryable("provider: HTTP 400: bad") && !provider::retryable("cancelled") && !provider::retryable(""), "retryable no");
+
+    // ---- the debug log's URL: nothing that can hold a secret ----
+    {
+        var u: u8[>..] = [];
+        dbglog::clean_url("https://api.openai.com/v1/chat/completions", u); eq(u, "https://api.openai.com/v1/chat/completions", "clean_url keeps a well-known API route");
+        u.clear(); dbglog::clean_url("https://gateway.example/sk-SECRET123/v1/chat/completions?key=abc", u);
+        eq(u, "https://gateway.example/*/v1/chat/completions", "clean_url hides a token in the path and the query");
+        u.clear(); dbglog::clean_url("https://user:pw@host:8080/openai/deployments/SECRET#frag", u); eq(u, "https://host:8080/openai/*/*", "clean_url drops user:password and the fragment");
+        u.clear(); dbglog::clean_url("http://localhost:11434", u); eq(u, "http://localhost:11434", "clean_url of a bare origin");
+        u.clear(); dbglog::clean_url("http://localhost:11434/v1/", u); eq(u, "http://localhost:11434/v1/", "clean_url keeps a trailing slash");
+    }
 
     if fails > 0 { print(fails, " FAILED"); exit(1); }
     print("ALL PASS");

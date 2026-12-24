@@ -188,6 +188,16 @@ fn exec(cfg: const jc::Config&, input: const u8[:], out: u8[>..]&) -> bool {
     var last_pub = -1.0;
     while finished < total {
         if ui::poll_cancel() {
+            // what the children are known to have cost stays counted; one stopped mid-run counts as its share
+            for k in kids {
+                if k.h >= 0 {
+                    var r: u8[>..] = [];
+                    var c = 0.0;
+                    let hr = k.done && outcome(k.out, r, c);
+                    if !hr && c <= 0.0 { c = share; }
+                    spent += c;
+                }
+            }
             kill_all(kids);
             ui::lanes_set("");
             out.append("cancelled by user; all subagents killed");
@@ -196,9 +206,14 @@ fn exec(cfg: const jc::Config&, input: const u8[:], out: u8[>..]&) -> bool {
         // start queued tasks up to the parallel limit
         var running: i64 = 0;
         for k in kids { if k.started && !k.done { running++; } }
+        // children that finished have reported their cost: once that reaches the budget, none of the waiting ones starts
+        var known = parent_spent + spent;
+        for k in kids { if k.done { known += k.cost; } }
+        let broke = router::budget_usd > 0.0 && known >= router::budget_usd;
         for &k in kids {
             if running < par && !k.started && !k.done {
                 k.started = true; k.t0 = ::time();
+                if broke { drop_log(k); k.done = true; k.is_err = true; k.t1 = k.t0; put(k.out, "not started: the budget was spent by the subagents before it"); finished++; continue; }
                 // The mode can change while a task waits for its turn. Plan mode starts no subagents, as in agent::gate.
                 let mode = tv::live_mode(cfg);
                 if mode == jc::MODE_PLAN { drop_log(k); k.done = true; k.is_err = true; k.t1 = k.t0; put(k.out, "not started: plan mode was switched on"); finished++; continue; }
@@ -249,7 +264,8 @@ fn exec(cfg: const jc::Config&, input: const u8[:], out: u8[>..]&) -> bool {
         var cost = 0.0;
         let hr = outcome(k.out, res, cost);
         // a child that failed without reporting a cost: nobody knows what it spent, so all of its share counts
-        if !hr && cost <= 0.0 && k.started && share > 0.0 { cost = share; }
+        // (k.h: only a child that was really started; one skipped in plan mode or never spawned sent no request)
+        if !hr && cost <= 0.0 && k.h >= 0 && share > 0.0 { cost = share; }
         let is_err = k.is_err;
         if !is_err { any_ok = true; }
         total_cost += cost;

@@ -674,12 +674,14 @@ static int jc_env_secret(const char *e) {
     for (int i = 0; names[i]; i++) if (strncmp(e, names[i], strlen(names[i])) == 0) return 1;
     return 0;
 }
-/* The environment for a child: environ itself, or a malloc'd copy of its pointers without the keys (jc_child_env_free). */
-static char **jc_child_env(void) {
+/* The environment for a child: environ itself, or a malloc'd copy of its pointers without the keys (jc_child_env_free).
+   *fail is set when that copy cannot be made: the caller then starts no child, not one that gets the keys after all. */
+static char **jc_child_env(int *fail) {
+    *fail = 0;
     if (!jc_scrub || !environ) return environ;
     size_t n = 0; while (environ[n]) n++;
     char **e = (char **)malloc((n + 1) * sizeof *e);
-    if (!e) return environ;
+    if (!e) { *fail = 1; return NULL; }
     size_t k = 0;
     for (size_t i = 0; i < n; i++) if (!jc_env_secret(environ[i])) e[k++] = environ[i];
     e[k] = NULL;
@@ -705,9 +707,9 @@ static int32_t jc_run_start(sl_u8 cmd, sl_u8 cwd, int64_t timeout_ms, gs_rref ou
     jc_run_cancel = 0;
     if (jc_pipe(fds) != 0) return -1;
     char *c = jc_cstr(cmd), *d = jc_cstr(cwd);
-    char **envp = jc_child_env();
-    pid_t pid = fork();
-    if (pid < 0) { free(c); free(d); jc_child_env_free(envp); close(fds[0]); close(fds[1]); return -1; }
+    int nokeys; char **envp = jc_child_env(&nokeys);
+    pid_t pid = nokeys ? -1 : fork();
+    if (pid < 0) { free(c); free(d); if (!nokeys) jc_child_env_free(envp); close(fds[0]); close(fds[1]); return -1; }
     jc_install_cleanup();
     if (pid > 0) jc_run_pgid = pid;
     if (pid == 0) {
@@ -1079,9 +1081,9 @@ static int32_t jc_proc_open(sl_u8 cmd, sl_u8 cwd, int32_t merge_stderr) {
     if (jc_pipe(pin) != 0) return -1;
     if (jc_pipe(pout) != 0) { close(pin[0]); close(pin[1]); return -1; }
     char *c = jc_cstr(cmd), *d = jc_cstr(cwd);
-    char **envp = jc_child_env();
-    pid_t pid = fork();
-    if (pid < 0) { free(c); free(d); jc_child_env_free(envp); close(pin[0]); close(pin[1]); close(pout[0]); close(pout[1]); return -1; }
+    int nokeys; char **envp = jc_child_env(&nokeys);
+    pid_t pid = nokeys ? -1 : fork();
+    if (pid < 0) { free(c); free(d); if (!nokeys) jc_child_env_free(envp); close(pin[0]); close(pin[1]); close(pout[0]); close(pout[1]); return -1; }
     if (pid == 0) {
         setpgid(0, 0);
         signal(SIGPIPE, SIG_DFL);   /* not inherited as ignored, see jc_run_start */

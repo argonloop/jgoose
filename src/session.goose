@@ -44,17 +44,51 @@ fn exists(cfg: const jc::Config&, id: const u8[:]) -> bool {
 var lock_id: u8[>..] = [];   // session whose lock this process holds
 var lock_fd: i32     = -1;
 var in_use = false;             // the last claim or save failed because another jgoose has the session open
+var no_lock = false;            // ... or because its lock file cannot be opened although sessions can be written here
+var old_id: u8[>..] = [];    // the lock claim_aside put aside, until settle
+var old_fd: i32     = -1;
+var aside = false;
 
-// Takes the lock of session id and lets go of the one held before. False if another process has it.
-fn claim(cfg: const jc::Config&, id: const u8[:]) -> bool {
-    in_use = false;
+fn take(cfg: const jc::Config&, id: const u8[:], keep: bool) -> bool {
+    in_use = false; no_lock = false;
     if lock_fd >= 0 && lock_id == id { return true; }
-    var p: u8[>..] = []; p.append(cfg.home); p.append("/sessions/"); p.append(id); p.append(".lock");
+    var d: u8[>..] = []; d.append(cfg.home); d.append("/sessions");
+    var p: u8[>..] = []; p.append(d); p.append("/"); p.append(id); p.append(".lock");
     let fd = sys::lock_file_own(p);
     if fd == -1 { in_use = true; return false; }
-    if lock_fd >= 0 { sys::fd_close(lock_fd); lock_fd = -1; lock_id.clear(); }
-    if fd >= 0 { lock_fd = fd; lock_id.append(id); }   // -2: no lock file possible here; the save itself reports that
+    // -2: the lock file cannot be opened. Where nothing can be written either (a read-only home, no sessions folder)
+    // no save can replace a session, and the save itself reports that. Where sessions can be written, it would be a
+    // claim nobody holds.
+    if fd == -2 && ::is_dir(d) && sys::can_write(d) == 1 { no_lock = true; return false; }
+    if keep && !aside { aside = true; old_fd = lock_fd; old_id.clear(); old_id.append(lock_id); }
+    else if lock_fd >= 0 { sys::fd_close(lock_fd); }
+    lock_fd = -1; lock_id.clear();
+    if fd >= 0 { lock_fd = fd; lock_id.append(id); }
     return true;
+}
+
+// Takes the lock of session id and lets go of the one held before. False if it cannot be had: why() says why.
+fn claim(cfg: const jc::Config&, id: const u8[:]) -> bool { return take(cfg, id, false); }
+
+// Like claim, but the lock held before is kept until settle: a move to another session that can still fail.
+fn claim_aside(cfg: const jc::Config&, id: const u8[:]) -> bool { return take(cfg, id, true); }
+
+// Ends a claim_aside. ok: the move worked, the earlier lock is let go. Not ok: back to the earlier lock.
+fn settle(ok: bool) {
+    guard aside else { return; }
+    aside = false;
+    if ok { if old_fd >= 0 { sys::fd_close(old_fd); } }
+    else {
+        if lock_fd >= 0 { sys::fd_close(lock_fd); }
+        lock_fd = old_fd; lock_id.clear(); lock_id.append(old_id);
+    }
+    old_fd = -1; old_id.clear();
+}
+
+// Why the last claim failed, in words for the user.
+fn why(id: const u8[:], out: u8[>..]&) {
+    if no_lock { out.append(str("session ", id, " cannot be locked: its .lock file in the sessions folder cannot be opened")); }
+    else { out.append(str("session ", id, " is open in another jgoose; close that one first, or start a new session")); }
 }
 
 // Format 2: {"format":2,"messages":[...]}. Format 1 (before versioning) is the bare messages array; decode reads both.
@@ -196,6 +230,16 @@ fn load(cfg: const jc::Config&, id: const u8[:], history: jc::Msg[>..]&, err: u8
     var e: u8[>..] = [];
     guard decode(text, history, e) else { err.append(str("session ", id, " corrupt: ", e)); return false; }
     return true;
+}
+
+// Loads session id for this process to go on with. Its lock is taken before the file is read, so what is read is
+// the last save of whoever had it open before. On failure the lock held until now is kept.
+fn resume(cfg: const jc::Config&, id: const u8[:], history: jc::Msg[>..]&, err: u8[>..]&) -> bool {
+    guard valid_id(id) && exists(cfg, id) else { return load(cfg, id, history, err); }   // load says what is wrong
+    guard take(cfg, id, true) else { why(id, err); return false; }
+    let ok = load(cfg, id, history, err);
+    settle(ok);
+    return ok;
 }
 
 // First user text block of a session file, single line, truncated to 60 bytes.

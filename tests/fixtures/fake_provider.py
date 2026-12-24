@@ -17,6 +17,7 @@
 #       finish_reason and no [DONE]: half a sentence, or a whole-looking tool call write(drop.txt). Later ones: "whole answer"
 #   contains "MIDERR:<n>" -> the first n replies are HTTP 200 streams that carry an error event with code 502
 #   contains "MIDBAD" -> an error event with code 400 in the stream, every time
+#   contains "MIDCOST" -> every reply is half a text, its usage, then an error event with code 502 (a failed try that cost something)
 #   contains "CTXFULL:<n>" -> HTTP 400 "context_length_exceeded" while the messages are over <n> bytes; a request to
 #                       summarize such a conversation gets the text "short summary"
 #   contains "WAIT429" -> the first reply is HTTP 429 with "Retry-After: 5"
@@ -236,6 +237,9 @@ class H(BaseHTTPRequestHandler):
                 self.sse([{"choices": [{"index": 0, "delta": delta}]}, usage], done=False)
             else:
                 self.sse([{"choices": [{"index": 0, "delta": {"content": "whole answer"}, "finish_reason": "stop"}]}, usage])
+            return
+        if "MIDCOST" in text:
+            self.sse([{"choices": [{"index": 0, "delta": {"content": "half "}}]}, usage, {"error": {"code": 502, "message": "Upstream said no"}}])
             return
         if "MIDERR:" in text or "MIDBAD" in text:
             DROPS[text] = DROPS.get(text, 0) + 1

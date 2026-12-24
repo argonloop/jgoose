@@ -44,8 +44,7 @@ fn main() {
     var history: jc::Msg[>..] = [];
     each_split(args.allow, ',') { let t = trim(it); if t.len > 0 { agent::allow(t); } };
     if args.resume.len > 0 {
-        if !session::load(cfg, args.resume, history, err) { ui::error(err); exit(1); }
-        if !session::claim(cfg, args.resume) { ui::error(str("session ", args.resume, " is open in another jgoose; close that one first, or start a new session")); exit(1); }
+        if !session::resume(cfg, args.resume, history, err) { ui::error(err); exit(1); }
         cfg.session_id.clear(); cfg.session_id.append(args.resume);
     } else {
         var id: u8[>..] = [];

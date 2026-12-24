@@ -26,10 +26,13 @@ fn run(args: const u8[:], input: const u8[:], seconds: i64, out: u8[>..]&, live:
     let sent = sys::proc_write(h, input);
     sys::proc_close_stdin(h);
     let end = ::time() + seconds;
-    var rc: i32 = 1;
-    while rc == 1 && ::time() < end && out.len < 16777216 {
+    var rc:    i32 = 1;
+    var total: i64 = 0;   // all that was read: in live mode feed() takes the finished lines out of `out`
+    while rc == 1 && ::time() < end && total < 16777216 {
         if seconds > 10 && ui::poll_cancel() { sys::proc_close(h); return -2; }
+        let had = out.len;
         rc = sys::proc_read(h, 100, out);
+        total += out.len - had;
         if live { cstream::feed(out, false); }
         ui::tick();
     }

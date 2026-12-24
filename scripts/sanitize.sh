@@ -25,5 +25,8 @@ scripts/test.sh "$@"; rc=$?
 reports=$(grep -lE 'ERROR: AddressSanitizer|runtime error:' build/test-logs/*.out 2>/dev/null)
 if [ -n "$reports" ]; then echo "sanitizer reports in:"; echo "$reports" | sed 's/^/  /'; rc=1; fi
 unset GOOSE_CC GOOSE_HOME
-goose build jgoose.goose > build/test-logs/jgoose.build 2>&1 || echo "scripts/sanitize.sh: the normal build of jgoose failed, see build/test-logs/jgoose.build" >&2
+if ! goose build jgoose.goose > build/test-logs/jgoose.build 2>&1; then
+    echo "scripts/sanitize.sh: the normal build of jgoose failed, see build/test-logs/jgoose.build" >&2
+    [ "$rc" != 0 ] || rc=1
+fi
 exit $rc

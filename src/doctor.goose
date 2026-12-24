@@ -10,6 +10,7 @@ import src.config;
 import src.sandbox;
 import src.oauth;
 import src.dbglog;
+import src.pqcrypto;
 
 var bad = 0;
 
@@ -63,11 +64,16 @@ fn check_sandbox(cfg: const jc::Config&, out: u8[>..]&) {
 
 fn check_home(cfg: const jc::Config&, out: u8[>..]&) {
     var shown: u8[>..] = []; tilde(cfg.home, shown);
-    if !::is_dir(cfg.home) { row(out, "ok", "home", str(shown, " does not exist yet; the first run creates it")); return; }
+    if !::is_dir(cfg.home) {
+        if sys::file_mode(cfg.home) >= 0 { row(out, "FAIL", "home", str(shown, " is not a folder: sessions and settings cannot be saved")); }
+        else { row(out, "ok", "home", str(shown, " does not exist yet; the first run creates it")); }
+        return;
+    }
     if sys::can_write(cfg.home) != 1 { row(out, "FAIL", "home", str(shown, " cannot be written: sessions and settings will not be saved")); }
     else { row(out, "ok", "home", str(shown, " can be written")); }
     let ses = str(cfg.home, "/sessions");
-    if ::is_dir(ses) && sys::can_write(ses) != 1 { row(out, "FAIL", "home", str(shown, "/sessions cannot be written: sessions will not be saved")); }
+    if !::is_dir(ses) && sys::file_mode(ses) >= 0 { row(out, "FAIL", "home", str(shown, "/sessions is not a folder: sessions cannot be saved")); }
+    else if ::is_dir(ses) && sys::can_write(ses) != 1 { row(out, "FAIL", "home", str(shown, "/sessions cannot be written: sessions will not be saved")); }
     let cf = str(cfg.home, "/config.json");
     let cm = sys::file_mode(cf);
     if cm >= 0 && (((cm as i64) / 8) % 4 >= 2 || (cm as i64) % 4 >= 2) {
@@ -79,7 +85,14 @@ fn check_home(cfg: const jc::Config&, out: u8[>..]&) {
 fn check_keys(cfg: const jc::Config&, out: u8[>..]&) {
     var shown: u8[>..] = []; tilde(cfg.home, shown);
     let d = str(cfg.home, "/keys");
-    if !::is_dir(d) { row(out, "ok", "keys", "none; sessions are saved unencrypted (`jgoose keys init` creates keys)"); return; }
+    // the same rule as session::save: encrypted when the key pair is there, or JGOOSE_ENCRYPT=1 (which then makes one)
+    var enc: u8[>..] = [];
+    let forced = ::env("JGOOSE_ENCRYPT", enc) && enc == "1";
+    if !::is_dir(d) {
+        if forced { row(out, "ok", "keys", "none yet; JGOOSE_ENCRYPT=1 creates them at the first save"); }
+        else { row(out, "ok", "keys", "none; sessions are saved unencrypted (`jgoose keys init` creates keys)"); }
+        return;
+    }
     let dm = sys::file_mode(d);
     var open_file: u8[>..] = []; var fm: i32 = 0;
     var names:     u8[>..] = []; ::list_dir(d, names);
@@ -95,7 +108,9 @@ fn check_keys(cfg: const jc::Config&, out: u8[>..]&) {
     } else if open_file.len > 0 {
         var o: u8[>..] = []; octal(fm, o);
         row(out, "FAIL", "keys", str(shown, "/keys/", open_file, " can be read by other users (mode ", o, "); run: chmod 600 on it"));
-    } else { row(out, "ok", "keys", str("present in ", shown, "/keys, only you can read them; sessions are saved encrypted")); }
+    } else if pq::have_keys(cfg) { row(out, "ok", "keys", str("present in ", shown, "/keys, only you can read them; sessions are saved encrypted")); }
+    else if forced { row(out, "ok", "keys", str(shown, "/keys holds no key pair yet; JGOOSE_ENCRYPT=1 creates it at the first save")); }
+    else { row(out, "warn", "keys", str(shown, "/keys holds no key pair (kem.pub is missing): sessions are saved unencrypted; `jgoose keys init` creates keys")); }
 }
 
 fn check_env(out: u8[>..]&) {

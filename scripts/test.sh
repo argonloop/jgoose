@@ -3,7 +3,7 @@
 # Usage: scripts/test.sh [name_filter]     LIVE=1 also runs tests marked "// live-test" (network, API keys).
 # Optional header line in a test file: "// test-stdin: <printf format>" is piped to the test's stdin.
 # A suite passes when it builds, exits 0, and prints no line starting with FAIL.
-# A line starting with "skip" or "ok   skip" is a check that was not run: the suite is reported as "skip", not "ok".
+# A line starting with the word "skip" or "ok   skip" (then a space, a colon or the line end) is a check that was not run: the suite is reported as "skip", not "ok".
 # When CI is set that is a failure, unless the line matches the regular expression in ALLOW_SKIP.
 set -u
 shopt -s nullglob
@@ -14,7 +14,7 @@ home=$(mktemp -d)
 trap 'rm -rf "$home"' EXIT
 total_fail=0
 total_skip=0
-skip_re='^(ok +)?skip([^a-z]|$)'
+skip_re='^(ok +)?skip([ :]|$)'
 # stock macOS has no `timeout`: use coreutils' gtimeout if present, else run without a limit
 if command -v timeout >/dev/null; then TO="timeout 300"; elif command -v gtimeout >/dev/null; then TO="gtimeout 300"; else TO=""; fi
 built_main=0

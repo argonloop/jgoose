@@ -89,7 +89,8 @@ fn check_keys(cfg: const jc::Config&, out: u8[>..]&) {
     var enc: u8[>..] = [];
     let forced = ::env("JGOOSE_ENCRYPT", enc) && enc == "1";
     if !::is_dir(d) {
-        if forced { row(out, "ok", "keys", "none yet; JGOOSE_ENCRYPT=1 creates them at the first save"); }
+        if sys::file_mode(d) >= 0 { row(out, "FAIL", "keys", str(shown, "/keys is not a folder: keys cannot be created or read there")); }
+        else if forced { row(out, "ok", "keys", "none yet; JGOOSE_ENCRYPT=1 creates them at the first save"); }
         else { row(out, "ok", "keys", "none; sessions are saved unencrypted (`jgoose keys init` creates keys)"); }
         return;
     }

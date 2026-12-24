@@ -237,8 +237,10 @@ fn exec(cfg: const jc::Config&, input: const u8[:], out: u8[>..]&) -> bool {
                     k.done = true; k.t1 = ::time();
                     var res: u8[>..] = [];
                     var c = 0.0;
-                    k.is_err = !outcome(k.out, res, c) || k.timed_out;
-                    k.cost = c;
+                    let hr = outcome(k.out, res, c);
+                    k.is_err = !hr || k.timed_out;
+                    // as in the final sum: one that reported no cost counts as its whole share
+                    k.cost = if !hr && c <= 0.0 { share } else { c };
                     watch(k); drop_log(k);
                     finished++;
                     ui::info(str("⤷ subagent ", finished, "/", total, " ", if k.is_err { "failed" } else { "done" }, ": ", k.desc));

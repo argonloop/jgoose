@@ -235,7 +235,11 @@ fn load(cfg: const jc::Config&, id: const u8[:], history: jc::Msg[>..]&, err: u8
 // Loads session id for this process to go on with. Its lock is taken before the file is read, so what is read is
 // the last save of whoever had it open before. On failure the lock held until now is kept.
 fn resume(cfg: const jc::Config&, id: const u8[:], history: jc::Msg[>..]&, err: u8[>..]&) -> bool {
-    guard valid_id(id) && exists(cfg, id) else { return load(cfg, id, history, err); }   // load says what is wrong
+    if !valid_id(id) || !exists(cfg, id) {
+        // load says what is wrong. Should the session appear just now, it is locked like any other before it is used.
+        var none: jc::Msg[>..] = [];
+        guard load(cfg, id, none, err) else { return false; }
+    }
     guard take(cfg, id, true) else { why(id, err); return false; }
     let ok = load(cfg, id, history, err);
     settle(ok);

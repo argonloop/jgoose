@@ -53,7 +53,10 @@ out=$("$bin" doctor 2>&1); rc=$?
 echo "$out" | grep -q "^warn .*keys.*saved unencrypted" && ! has "$out" "saved encrypted"; check $? "a keys folder without a key pair does not claim encryption" "rc=$rc $out"
 out=$(JGOOSE_ENCRYPT=1 "$bin" doctor 2>&1)
 echo "$out" | grep -q "^ok .*keys.*JGOOSE_ENCRYPT=1"; check $? "... unless JGOOSE_ENCRYPT=1 will make one" "$out"
-rm -rf "$JGOOSE_HOME/keys"
+rm -rf "$JGOOSE_HOME/keys"; echo x > "$JGOOSE_HOME/keys"
+out=$(JGOOSE_ENCRYPT=1 "$bin" doctor 2>&1); rc=$?
+echo "$out" | grep -q "^FAIL .*keys is not a folder" && [ $rc = 1 ]; check $? "a keys entry that is a file is a FAIL line" "rc=$rc $out"
+rm -f "$JGOOSE_HOME/keys"
 
 echo '{"provider": "openai", ' > "$JGOOSE_HOME/config.json"
 out=$("$bin" doctor 2>&1); rc=$?

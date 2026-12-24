@@ -704,10 +704,13 @@ fn announce(model: const u8[:], tier: const u8[:]) {
     ui::info(str("router: ", tier, " model ", model));
 }
 
+// Set by complete_retry when it gave up because --budget was spent, not because of what the provider answered.
+var budget_stop = false;
+
 fn complete_model(cfg: const jc::Config&, system: const u8[:], tools_json: const u8[:], history: jc::Msg[>..]&, usage: jc::Usage&, err: u8[>..]&) -> bool {
     var e: u8[>..] = [];
     if complete_retry(cfg, system, tools_json, history, usage, e) { return true; }
-    guard cfg.fallback_model.len > 0 && retryable(e) && find(e, "budget reached") < 0 else { err.append(e); return false; }
+    guard cfg.fallback_model.len > 0 && retryable(e) && !budget_stop else { err.append(e); return false; }
     var fb = copy(cfg);
     let spec = cfg.fallback_model[..];
     let at = find(spec, "@");
@@ -731,6 +734,7 @@ fn complete_model(cfg: const jc::Config&, system: const u8[:], tools_json: const
 
 fn complete_retry(cfg: const jc::Config&, system: const u8[:], tools_json: const u8[:], history: jc::Msg[>..]&, usage: jc::Usage&, err: u8[>..]&) -> bool {
     var attempt = 1;
+    budget_stop = false;
     loop {
         var e: u8[>..] = [];
         retry_after = 0;   // of this attempt only: one that fails before any response must not wait for an earlier one
@@ -739,7 +743,7 @@ fn complete_retry(cfg: const jc::Config&, system: const u8[:], tools_json: const
         guard attempt < 4 && retryable(e) else { err.append(e); return false; }
         // a failed attempt can have cost something: no further one once the budget is spent
         var be: u8[>..] = [];
-        guard router::budget_ok(usage.cost_usd, be) else { format(err, e, "; ", be); return false; }
+        guard router::budget_ok(usage.cost_usd, be) else { budget_stop = true; format(err, e, "; ", be); return false; }
         // Exponential, but never sooner than the server asked for (up to a minute), plus up to a second of jitter so
         // that parallel subagents do not all come back in the same instant.
         var wait_s: i64 = 1 << attempt;

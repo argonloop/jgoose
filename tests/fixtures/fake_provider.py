@@ -12,6 +12,7 @@
 #   "[jgoose] The run was interrupted" -> text "continued after <n> tool results"
 #   contains "SPLITJOB" -> text: a JSON array of two tasks that each write a file
 #   contains "FAIL500" -> HTTP 500 with an error body
+#   contains "UPBUDGET" -> HTTP 503 saying "upstream budget reached", unless the model's name starts with "fb-"
 #   contains "COSTLY"  -> usage also carries "cost": 0.5 (USD, like OpenRouter)
 #   contains "DROP:<text|tool>[:<n>]" -> the first n replies (default: all) close the connection mid-reply, with no
 #       finish_reason and no [DONE]: half a sentence, or a whole-looking tool call write(drop.txt). Later ones: "whole answer"
@@ -339,6 +340,14 @@ class H(BaseHTTPRequestHandler):
             time.sleep(1)
         if "DELAY4" in text:
             time.sleep(4)
+        if "UPBUDGET" in text and not str(body.get("model", "")).startswith("fb-"):
+            data = b'{"error":{"message":"upstream budget reached"}}'
+            self.send_response(503)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if "FAIL500" in text:
             data = b'{"error":{"message":"boom from fake"}}'
             self.send_response(500)

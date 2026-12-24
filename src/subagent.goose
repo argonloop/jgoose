@@ -147,7 +147,9 @@ fn exec(cfg: const jc::Config&, input: const u8[:], out: u8[>..]&) -> bool {
     if router::budget_usd > 0.0 {
         let left = router::budget_usd - parent_spent - spent;
         guard left > 0.0 else { out.append("budget reached: no subagent was started. Raise it with /budget <usd> or /budget off"); return false; }
-        share = max(left / n, 0.0001);
+        share = left / n;
+        // --budget is passed with four decimals, and 0 would mean no limit: a share too small to pass starts nobody
+        guard share >= 0.0001 else { out.append("budget reached: what is left is too little to share among the subagents, none was started. Raise it with /budget <usd> or /budget off"); return false; }
         perm.append(" --budget "); format_flt(perm, share, 4);
     }
 
@@ -192,10 +194,9 @@ fn exec(cfg: const jc::Config&, input: const u8[:], out: u8[>..]&) -> bool {
             for k in kids {
                 if k.h >= 0 {
                     var r: u8[>..] = [];
-                    var c = 0.0;
-                    let hr = k.done && outcome(k.out, r, c);
-                    if !hr && c <= 0.0 { c = share; }
-                    spent += c;
+                    var c = -1.0;
+                    if k.done { outcome(k.out, r, c); }
+                    spent += if c < 0.0 { share } else { c };
                 }
             }
             kill_all(kids);
@@ -240,7 +241,7 @@ fn exec(cfg: const jc::Config&, input: const u8[:], out: u8[>..]&) -> bool {
                     let hr = outcome(k.out, res, c);
                     k.is_err = !hr || k.timed_out;
                     // as in the final sum: one that reported no cost counts as its whole share
-                    k.cost = if !hr && c <= 0.0 { share } else { c };
+                    k.cost = if c < 0.0 { share } else { c };
                     watch(k); drop_log(k);
                     finished++;
                     ui::info(str("⤷ subagent ", finished, "/", total, " ", if k.is_err { "failed" } else { "done" }, ": ", k.desc));
@@ -265,9 +266,9 @@ fn exec(cfg: const jc::Config&, input: const u8[:], out: u8[>..]&) -> bool {
         var res: u8[>..] = [];
         var cost = 0.0;
         let hr = outcome(k.out, res, cost);
-        // a child that failed without reporting a cost: nobody knows what it spent, so all of its share counts
+        // a child that reported no cost: nobody knows what it spent, so all of its share counts. A reported 0 is 0.
         // (k.h: only a child that was really started; one skipped in plan mode or never spawned sent no request)
-        if !hr && cost <= 0.0 && k.h >= 0 && share > 0.0 { cost = share; }
+        if cost < 0.0 { cost = if k.h >= 0 { share } else { 0.0 }; }
         let is_err = k.is_err;
         if !is_err { any_ok = true; }
         total_cost += cost;
@@ -307,6 +308,7 @@ fn lane_desc(dst: u8[..256]&, s: const u8[:]) {
 }
 
 // Parses a child's --json output (last line starting with '{'). Returns true when it reported a result without is_error.
+// cost: what it reported, also 0; -1 when it reported none (killed, crashed), so nobody knows what it spent.
 fn outcome(raw: const u8[:], res: u8[>..]&, cost: f64&) -> bool {
     var line: u8[>..] = [];
     each_split(raw, '\n') { l => let tl = trim(l); if tl.len > 0 && tl[0] == '{' { line.clear(); line.append(tl); } };
@@ -315,7 +317,7 @@ fn outcome(raw: const u8[:], res: u8[>..]&, cost: f64&) -> bool {
     let rs, hr = json::as_string(json::member(r, "result"));
     let ie, hie = json::as_bool(json::member(r, "is_error"));
     let c, hc = json::as_f64(json::member(r, "cost_usd"));
-    cost = if hc { c } else { 0.0 };
+    cost = if hc { c } else { -1.0 };
     let ut, hu = json::as_bool(json::member(r, "untrusted"));
     if hu && ut { untrusted = true; }
     if hr { res.append(rs); }

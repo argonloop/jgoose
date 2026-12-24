@@ -707,7 +707,7 @@ fn announce(model: const u8[:], tier: const u8[:]) {
 fn complete_model(cfg: const jc::Config&, system: const u8[:], tools_json: const u8[:], history: jc::Msg[>..]&, usage: jc::Usage&, err: u8[>..]&) -> bool {
     var e: u8[>..] = [];
     if complete_retry(cfg, system, tools_json, history, usage, e) { return true; }
-    guard cfg.fallback_model.len > 0 && retryable(e) else { err.append(e); return false; }
+    guard cfg.fallback_model.len > 0 && retryable(e) && find(e, "budget reached") < 0 else { err.append(e); return false; }
     var fb = copy(cfg);
     let spec = cfg.fallback_model[..];
     let at = find(spec, "@");

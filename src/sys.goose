@@ -49,6 +49,8 @@ extern fn spawn_detached(cmd: const u8[:], cwd: const u8[:], log: const u8[:]) -
 extern fn lock_file_own(path: const u8[:]) -> i32 = "jc_lock_file_own";  // like lock_file, not inherited by children; -1 held by someone, -2 cannot open
 extern fn lock_file(path: const u8[:]) -> i32 = "jc_lock_file";  // fd holding an exclusive lock, -1 if someone has it
 extern fn getpid() -> i32 = "jc_getpid";
+extern fn file_mode(path: const u8[:]) -> i32 = "jc_file_mode";   // permission bits, -1 if it cannot be read
+extern fn append_private(path: const u8[:], text: const u8[:]) -> i32 = "jc_append_private";   // file created 0600
 extern fn can_write(path: const u8[:]) -> i32 = "jc_can_write";   // 1 if this user may write to it (a socket: connect to it)
 // git for the repository of the directory it runs in, whatever repository the environment names (git hooks set these).
 let GIT = "env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR -u GIT_OBJECT_DIRECTORY git";

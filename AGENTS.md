@@ -12,6 +12,7 @@ Layout (one owner per file, keep the public signatures stable):
 - src/types.goose    shared data model jc::Block / jc::Msg / jc::Config (coordinator only)
 - src/sys.goose + native/shim.h   HTTP (libcurl, blocking + streaming), subprocess, cwd (coordinator; ask before changing)
 - src/agent.goose    turn loop (coordinator)
+- src/doctor.goose   `jgoose doctor` report; src/dbglog.goose the JGOOSE_DEBUG_LOG request log (no secrets in either)
 - src/provider.goose providers lane (Anthropic Messages API + OpenAI-compatible chat/completions, SSE streaming)
 - src/tools.goose    tools lane (bash, read, write, edit, grep, glob, ls, todo)
 - src/config.goose, src/session.goose, src/ui.goose   session-cli lane

@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# e2e for `jgoose doctor`, the request log (JGOOSE_DEBUG_LOG) and the documented exit codes.
+# Real ./jgoose against tests/fixtures/fake_provider.py. Run from repo root after `goose build jgoose.goose`.
+set -u
+root=$(pwd)
+bin="$root/jgoose"
+[ -x "$bin" ] || { echo "FAIL jgoose binary missing (goose build jgoose.goose)"; exit 1; }
+work=$(mktemp -d)
+source "$root/tests/fixtures/start_fake_provider.sh"
+trap 'stop_fake_provider; rm -rf "$work"' EXIT
+start_fake_provider "$work/requests.log" || exit 1
+
+fails=0
+check() { if [ "$1" = 0 ]; then echo "ok   $2"; else echo "FAIL $2"; [ $# -gt 2 ] && echo "  got: $3"; fails=$((fails+1)); fi; }
+has() { case "$1" in *"$2"*) return 0;; *) return 1;; esac; }
+
+key=sk-test-SECRETKEY12345
+export HOME="$work" JGOOSE_HOME="$work/.jgoose" JGOOSE_PROVIDER=openai OPENAI_API_KEY=$key JGOOSE_BASE_URL="http://127.0.0.1:$port/v1" JGOOSE_MODEL=fake-model
+unset ANTHROPIC_API_KEY OPENROUTER_API_KEY JGOOSE_DEBUG_LOG
+mkdir -p "$work/proj" "$JGOOSE_HOME"
+cd "$work/proj"
+
+# --- doctor ---
+out=$("$bin" doctor 2>&1); rc=$?
+has "$out" "provider" && has "$out" "openai" && has "$out" "fake-model"; check $? "doctor names the provider and the model" "$out"
+has "$out" "API key" && ! has "$out" "$key" && ! has "$out" "SECRETKEY"; check $? "doctor says a key is set and never shows it" "$out"
+has "$out" "post-quantum"; check $? "doctor shows the TLS library and the post-quantum policy" "$out"
+has "$out" "sandbox"; check $? "doctor shows the sandbox backend" "$out"
+has "$out" "~/.jgoose" && ! has "$out" "$work"; check $? "doctor shows the home folder as ~, not the full path" "$out"
+echo "$out" | grep -q "^FAIL"; [ $? != 0 ] && [ $rc = 0 ]; check $? "nothing wrong: no FAIL line and exit 0" "rc=$rc $out"
+
+out=$(OPENAI_API_KEY= "$bin" doctor 2>&1); rc=$?
+echo "$out" | grep -q "^FAIL .*API key" && has "$out" "OPENAI_API_KEY" && [ $rc = 1 ]; check $? "a missing key is a FAIL line that names the variable, exit 1" "rc=$rc $out"
+
+out=$(JGOOSE_PROVIDER=local JGOOSE_BASE_URL= OPENAI_API_KEY= "$bin" doctor 2>&1); rc=$?
+has "$out" "not needed" && [ $rc = 0 ]; check $? "a local model needs no key" "rc=$rc $out"
+
+mkdir -p "$JGOOSE_HOME/keys"; echo x > "$JGOOSE_HOME/keys/mlkem.key"; chmod 755 "$JGOOSE_HOME/keys"; chmod 644 "$JGOOSE_HOME/keys/mlkem.key"
+out=$("$bin" doctor 2>&1); rc=$?
+echo "$out" | grep -q "^FAIL .*keys" && [ $rc = 1 ]; check $? "keys that others can read are a FAIL line, exit 1" "rc=$rc $out"
+chmod 700 "$JGOOSE_HOME/keys"; chmod 600 "$JGOOSE_HOME/keys/mlkem.key"
+out=$("$bin" doctor 2>&1); rc=$?
+echo "$out" | grep -q "^ok .*keys" && [ $rc = 0 ]; check $? "keys only the owner can read pass" "rc=$rc $out"
+rm -rf "$JGOOSE_HOME/keys"
+
+echo '{"provider": "openai", ' > "$JGOOSE_HOME/config.json"
+out=$("$bin" doctor 2>&1); rc=$?
+echo "$out" | grep -q "^FAIL .*config" && [ $rc = 1 ]; check $? "a config.json that does not parse is a FAIL line, exit 1" "rc=$rc $out"
+rm -f "$JGOOSE_HOME/config.json"
+
+# jgoose makes its own folders private again, so the case is a folder of another owner
+sysdir=/sys; [ -d /sys ] || sysdir=/System
+if [ "$(id -u)" = 0 ] || [ ! -d "$sysdir" ]; then echo "ok   skip: a home folder that cannot be written (root, or no system folder to try)"
+else out=$(JGOOSE_HOME=$sysdir "$bin" doctor 2>&1); rc=$?
+    echo "$out" | grep -q "^FAIL home" && [ $rc = 1 ]; check $? "a home folder that cannot be written is a FAIL line, exit 1" "rc=$rc $out"; fi
+
+# --- request log ---
+log="$work/debug.log"
+out=$(JGOOSE_DEBUG_LOG="$log" "$bin" -p "hello PROMPTSECRET" 2>&1 </dev/null); rc=$?
+[ $rc = 0 ] && [ -s "$log" ]; check $? "JGOOSE_DEBUG_LOG writes a log" "rc=$rc $out"
+l=$(cat "$log" 2>/dev/null)
+has "$l" "POST http://127.0.0.1:$port/v1/chat/completions" && has "$l" "200"; check $? "the log has the request, where it went and the status" "$l"
+! has "$l" "$key" && ! has "$l" "SECRETKEY" && ! has "$l" "PROMPTSECRET" && ! has "$l" "pong"; check $? "the log holds no key, no prompt and no answer" "$l"
+out=$(JGOOSE_DEBUG_LOG="$log" "$bin" -p "FAIL500" 2>&1 </dev/null)
+has "$(cat "$log")" "500"; check $? "a failed request is in the log with its status" "$(cat "$log")"
+[ "$(stat -c %a "$log" 2>/dev/null || stat -f %Lp "$log")" = 600 ]; check $? "only the owner can read the log"
+out=$("$bin" -p "hello" 2>&1 </dev/null); n=$(wc -l < "$log")
+out=$("$bin" -p "hello" 2>&1 </dev/null); [ "$(wc -l < "$log")" = "$n" ]; check $? "without the variable nothing is logged"
+
+# --- exit codes (docs/troubleshooting.md) ---
+"$bin" -p "hello" > /dev/null 2>&1 </dev/null; check $([ $? = 0 ]; echo $?) "exit 0: the turn finished"
+"$bin" -p "FAIL500" > /dev/null 2>&1 </dev/null; check $([ $? = 1 ]; echo $?) "exit 1: the turn failed"
+"$bin" --no-such-flag > /dev/null 2>&1 </dev/null; check $([ $? = 2 ]; echo $?) "exit 2: wrong usage"
+for c in 0 1 2; do grep -q "^| $c " "$root/docs/troubleshooting.md" 2>/dev/null || c=x; done; [ "$c" = 2 ]; check $? "docs/troubleshooting.md lists exit codes 0, 1 and 2"
+"$bin" --help | grep -q "^  doctor "; check $? "--help lists doctor"
+
+echo "$fails failed"
+[ $fails = 0 ]

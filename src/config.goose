@@ -310,8 +310,11 @@ fn usage() {
     print("  fleet --hosts A,B (--task T ... | --split N -p TASK) [--forward-keys] [options]   (experimental) share a job between machines");
     print("  improve [--budget USD] [--goal TEXT]   (experimental) one change to jgoose's own source, kept only if a benchmark calls it better");
     print("  experimental: it works and has tests, but it is new and little used; commands and file formats may still change");
+    print("  doctor                             check configuration, API key, TLS, sandbox and file permissions; the report holds no secret");
+    print("exit codes: 0 done   1 the turn or the command failed   2 wrong usage or configuration   (docs/troubleshooting.md)");
     print("env: ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY JGOOSE_PROVIDER JGOOSE_MODEL JGOOSE_BASE_URL JGOOSE_HOME JGOOSE_SANDBOX=on|off|net JGOOSE_GUARD=off");
     print("     JGOOSE_BUDGET=<usd>  spend cap   JGOOSE_ROUTER=1  cheap/strong model router   JGOOSE_CONTEXT_WINDOW=<tokens>");
+    print("     JGOOSE_DEBUG_LOG=<file>  one line per model request: address, status, time. No keys, prompts or answers");
     print("     JGOOSE_PQ_TLS=require|prefer|off  post-quantum (ML-KEM) TLS key exchange, default require");
     print("config: ~/.jgoose/config.json {provider, model, base_url, max_tokens, context_window, fallback_model, budget, router, router_cheap, router_strong}");
 }

@@ -28,11 +28,15 @@ fn branch(cfg: jc::Config&, history: jc::Msg[>..]&, arg: const u8[:]) -> i32 {
     var old:  u8[>..]      = []; old.append(cfg.session_id);
     var kept: jc::Msg[>..] = []; brtree::cut(history, n, kept);
     var id:   u8[>..]      = []; session::new_id(id);
+    // the parent's lock is kept until the branch is saved: a failed branch leaves the parent as it was, still locked
+    guard session::claim_aside(cfg, id) else { var w: u8[>..] = []; session::why(id, w); ui::error(w); return 0; }
     cfg.session_id.clear(); cfg.session_id.append(id);
     if !session::save(cfg, kept) || !meta::inherit(cfg, old, id) || !brtree::write_link(cfg, id, old, n) {
+        session::settle(false);
         cfg.session_id.clear(); cfg.session_id.append(old);
         ui::error("cannot save the branch"); return 0;
     }
+    session::settle(true);
     history.clear(); for m in kept { history.push(copy(m)); }
     ui::info(str("branched at message ", n, " into ", id, " (", history.len, " messages)\nreturn with: /resume ", old));
     return 4;

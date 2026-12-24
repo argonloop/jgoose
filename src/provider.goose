@@ -108,7 +108,7 @@ fn complete_once(cfg: const jc::Config&, system: const u8[:], tools_json: const 
     dbglog::line(str("  -> HTTP ", status, " after ", ((::time() - t0) * 1000.0) as i64, " ms, ", raw.len, " bytes read"));
     if status == 401 && oauth::supported(cfg.provider) { format(err, "provider: HTTP 401; use /login ", cfg.provider); return false; }
     guard status >= 200 && status < 300 else { format(err, "provider: HTTP ", status, ": "); short_error(raw, err); return false; }
-    guard !p.failed else { format(err, if stream_error_retryable(perr) { "provider: stream error (temporary): " } else { "provider: stream error: " }, perr); return false; }
+    guard !p.failed else { if p.in_tok + p.out_tok > 0 { add_usage(cfg, p, usage); } format(err, if stream_error_retryable(perr) { "provider: stream error (temporary): " } else { "provider: stream error: " }, perr); return false; }
     // A connection that closes early looks like a normal end of the body. Without an end marker (finish_reason, [DONE],
     // message_stop) the reply is not complete: nothing of it is kept and none of its tool calls run.
     if !p.ended {
@@ -719,6 +719,8 @@ fn complete_model(cfg: const jc::Config&, system: const u8[:], tools_json: const
         fb.model.clear(); fb.model.append(spec);
     }
     fb.fallback_model.clear();
+    var be: u8[>..] = [];
+    guard router::budget_ok(usage.cost_usd, be) else { format(err, e, "; ", be); return false; }
     ui::info(str("↪ ", e, " · falling back to ", fb.model));
     var e2: u8[>..] = [];
     ui::live_retry(str("fallback ", fb.model));
@@ -731,9 +733,13 @@ fn complete_retry(cfg: const jc::Config&, system: const u8[:], tools_json: const
     var attempt = 1;
     loop {
         var e: u8[>..] = [];
+        retry_after = 0;   // of this attempt only: one that fails before any response must not wait for an earlier one
         if complete_once(cfg, system, tools_json, history, usage, e) { return true; }
         var red: u8[>..] = []; redact(e, red); e.clear(); e.append(red);
         guard attempt < 4 && retryable(e) else { err.append(e); return false; }
+        // a failed attempt can have cost something: no further one once the budget is spent
+        var be: u8[>..] = [];
+        guard router::budget_ok(usage.cost_usd, be) else { format(err, e, "; ", be); return false; }
         // Exponential, but never sooner than the server asked for (up to a minute), plus up to a second of jitter so
         // that parallel subagents do not all come back in the same instant.
         var wait_s: i64 = 1 << attempt;

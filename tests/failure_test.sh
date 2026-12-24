@@ -32,6 +32,14 @@ out=$("$bin" -p "COSTLY SEQ: [[\"subagent\",$two]]" --yes --no-sandbox --json --
 : > "$work/requests.log"
 out=$("$bin" -p "COSTLY SEQ: [[\"subagent\",$kids],[\"subagent\",$kids]]" --yes --no-sandbox --json --budget 2.6 2>&1 </dev/null)
 has "$out" "no subagent was started" || [ "$(grep -c '"path"' "$work/requests.log")" -le 6 ]; check $? "no more subagents once the budget is spent" "$out"
+# one at a time, the cost of the finished ones is known: the ones still waiting are not started
+: > "$work/requests.log"
+out=$(JGOOSE_MAX_PARALLEL=1 "$bin" -p "COSTLY SEQ: [[\"subagent\",$kids]]" --yes --no-sandbox --json --budget 1.2 2>&1 </dev/null)
+[ "$(grep -c '"path"' "$work/requests.log")" = 3 ]; check $? "a waiting subagent is not started once the others spent the budget" "$(grep -c '"path"' "$work/requests.log") requests: $out"
+# a try that failed mid-stream still cost something: it is counted, and nothing more is sent once the budget is spent
+: > "$work/requests.log"
+out=$("$bin" -p "COSTLY MIDCOST" --json --budget 0.4 2>&1 </dev/null); rc=$?
+[ $rc != 0 ] && [ "$(grep -c '"path"' "$work/requests.log")" = 1 ] && has "$out" "budget reached" && [ "$(field "$out" cost_usd)" = 0.5 ]; check $? "a failed try is counted, and not repeated over budget" "rc=$rc $(grep -c '"path"' "$work/requests.log") requests: $out"
 
 # a reply that stops mid-stream is not a reply
 run() { : > "$work/requests.log"; out=$("$bin" -p "$1" --yes --no-sandbox --json 2>&1 </dev/null); rc=$?; n=$(grep -c '"path"' "$work/requests.log"); }

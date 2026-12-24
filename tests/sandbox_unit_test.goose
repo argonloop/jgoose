@@ -97,6 +97,7 @@ fn main() {
     sandbox::backend_path.clear(); sandbox::backend_path.append("/usr/bin/unshare");
     var wu: u8[>..] = []; var ou: u8[>..] = [];
     cfg.auto_approve = true;
+    sys::setenv("JGOOSE_SANDBOX_UNSHARE", "");   // an opt-in inherited from the shell must not decide this check
     check(!sandbox::apply(cfg, sandbox::ON, wu) && sandbox::blocked && has(wu, "JGOOSE_SANDBOX_UNSHARE=1")
           && sys::run(":", dir, 5000, ou) == 127, "--yes does not fall back to unshare");
     sys::setenv("JGOOSE_SANDBOX_UNSHARE", "1"); wu.clear();

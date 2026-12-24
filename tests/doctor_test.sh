@@ -29,18 +29,30 @@ has "$out" "sandbox"; check $? "doctor shows the sandbox backend" "$out"
 has "$out" "~/.jgoose" && ! has "$out" "$work"; check $? "doctor shows the home folder as ~, not the full path" "$out"
 echo "$out" | grep -q "^FAIL"; [ $? != 0 ] && [ $rc = 0 ]; check $? "nothing wrong: no FAIL line and exit 0" "rc=$rc $out"
 
+echo x > "$work/afile"
+out=$(JGOOSE_HOME="$work/afile" "$bin" doctor 2>&1); rc=$?
+echo "$out" | grep -q "^FAIL .*home.*is not a folder" && ! has "$out" "does not exist yet" && [ $rc = 1 ]; check $? "a home that is a file is a FAIL line, not 'does not exist yet'" "rc=$rc $out"
+mkdir -p "$work/home2"; echo x > "$work/home2/sessions"
+out=$(JGOOSE_HOME="$work/home2" "$bin" doctor 2>&1); rc=$?
+echo "$out" | grep -q "^FAIL .*sessions is not a folder" && [ $rc = 1 ]; check $? "a sessions entry that is a file is a FAIL line" "rc=$rc $out"
+
 out=$(OPENAI_API_KEY= "$bin" doctor 2>&1); rc=$?
 echo "$out" | grep -q "^FAIL .*API key" && has "$out" "OPENAI_API_KEY" && [ $rc = 1 ]; check $? "a missing key is a FAIL line that names the variable, exit 1" "rc=$rc $out"
 
 out=$(JGOOSE_PROVIDER=local JGOOSE_BASE_URL= OPENAI_API_KEY= "$bin" doctor 2>&1); rc=$?
 has "$out" "not needed" && [ $rc = 0 ]; check $? "a local model needs no key" "rc=$rc $out"
 
-mkdir -p "$JGOOSE_HOME/keys"; echo x > "$JGOOSE_HOME/keys/mlkem.key"; chmod 755 "$JGOOSE_HOME/keys"; chmod 644 "$JGOOSE_HOME/keys/mlkem.key"
+mkdir -p "$JGOOSE_HOME/keys"; echo x > "$JGOOSE_HOME/keys/mlkem.key"; echo x > "$JGOOSE_HOME/keys/kem.pub"; chmod 755 "$JGOOSE_HOME/keys"; chmod 644 "$JGOOSE_HOME/keys/mlkem.key"
 out=$("$bin" doctor 2>&1); rc=$?
 echo "$out" | grep -q "^FAIL .*keys" && [ $rc = 1 ]; check $? "keys that others can read are a FAIL line, exit 1" "rc=$rc $out"
 chmod 700 "$JGOOSE_HOME/keys"; chmod 600 "$JGOOSE_HOME/keys/mlkem.key"
 out=$("$bin" doctor 2>&1); rc=$?
-echo "$out" | grep -q "^ok .*keys" && [ $rc = 0 ]; check $? "keys only the owner can read pass" "rc=$rc $out"
+echo "$out" | grep -q "^ok .*keys.*saved encrypted" && [ $rc = 0 ]; check $? "keys only the owner can read pass" "rc=$rc $out"
+rm "$JGOOSE_HOME/keys/kem.pub"
+out=$("$bin" doctor 2>&1); rc=$?
+echo "$out" | grep -q "^warn .*keys.*saved unencrypted" && ! has "$out" "saved encrypted"; check $? "a keys folder without a key pair does not claim encryption" "rc=$rc $out"
+out=$(JGOOSE_ENCRYPT=1 "$bin" doctor 2>&1)
+echo "$out" | grep -q "^ok .*keys.*JGOOSE_ENCRYPT=1"; check $? "... unless JGOOSE_ENCRYPT=1 will make one" "$out"
 rm -rf "$JGOOSE_HOME/keys"
 
 echo '{"provider": "openai", ' > "$JGOOSE_HOME/config.json"
@@ -76,7 +88,7 @@ out=$("$bin" -p "hello" 2>&1 </dev/null); [ "$(wc -l < "$log")" = "$n" ]; check 
 "$bin" -p "hello" > /dev/null 2>&1 </dev/null; check $([ $? = 0 ]; echo $?) "exit 0: the turn finished"
 "$bin" -p "FAIL500" > /dev/null 2>&1 </dev/null; check $([ $? = 1 ]; echo $?) "exit 1: the turn failed"
 "$bin" --no-such-flag > /dev/null 2>&1 </dev/null; check $([ $? = 2 ]; echo $?) "exit 2: wrong usage"
-for c in 0 1 2; do grep -q "^| $c " "$root/docs/troubleshooting.md" 2>/dev/null || c=x; done; [ "$c" = 2 ]; check $? "docs/troubleshooting.md lists exit codes 0, 1 and 2"
+rows=0; for c in 0 1 2; do grep -q "^| $c " "$root/docs/troubleshooting.md" 2>/dev/null || rows=1; done; [ "$rows" = 0 ]; check $? "docs/troubleshooting.md lists exit codes 0, 1 and 2"
 "$bin" --help | grep -q "^  doctor "; check $? "--help lists doctor"
 
 echo "$fails failed"

@@ -270,6 +270,8 @@ fn save_session(cfg: const jc::Config&, history: const jc::Msg[:]) -> bool {
     let ok = session::save(cfg, history);
     if !ok && !save_failed && session::in_use {
         ui::error(str("session ", cfg.session_id, " is open in another jgoose, so this one does not save to it: this conversation will be lost when jgoose exits"));
+    } else if !ok && !save_failed && session::no_lock {
+        ui::error(str("session ", cfg.session_id, " cannot be locked (its .lock file cannot be opened), so it is not saved: this conversation will be lost when jgoose exits"));
     } else if !ok && !save_failed {   // once, not at every step
         ui::error(str("the session could not be saved under ", cfg.home, "/sessions: this conversation will be lost when jgoose exits"));
     }
@@ -385,7 +387,10 @@ fn steps_loop(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&,
         // A window jgoose does not know (local models) or has wrong is found out here: compact once, then ask again.
         if !replied && !overflowed && !provider::stopped && context_overflow(err) {
             overflowed = true;
-            if compact_overflow(cfg, history, usage, err) {
+            ui::answer = false;   // the summary is jgoose's own request, not part of the reply
+            let room = compact_overflow(cfg, history, usage, err);
+            ui::answer = true;
+            if room {
                 err.clear();
                 replied = provider::complete(cfg, system, schema, history, usage, err);
             }

@@ -185,6 +185,50 @@ fn main() {
         let freed = sys::lock_file_own(lp);
         check(freed >= 0, "the old session's lock is let go");
         if freed >= 0 { sys::fd_close(freed); }
+
+        // a lock file that cannot be opened is not a claim: here a folder sits where the .lock file belongs
+        ::make_dir(str(c2.home, "/sessions/20260101-000000-0004.lock"));
+        check(!session::claim(c2, "20260101-000000-0004") && session::no_lock && !session::in_use, "a lock that cannot be opened is a failed claim, not one in use");
+        var w: u8[>..] = []; session::why("20260101-000000-0004", w);
+        check(find(w, "cannot be locked") >= 0, str("why() says so: ", w));
+        let still = sys::lock_file_own(str(c2.home, "/sessions/20260101-000000-0003.lock"));
+        check(still < 0, "a failed claim keeps the lock held before");
+        if still >= 0 { sys::fd_close(still); }
+
+        // a move that can fail (/branch): the earlier lock is kept until settle
+        check(session::claim_aside(c2, "20260101-000000-0005"), "claim_aside takes the new lock");
+        let p3 = sys::lock_file_own(str(c2.home, "/sessions/20260101-000000-0003.lock"));
+        check(p3 < 0, "... and keeps the earlier one");
+        if p3 >= 0 { sys::fd_close(p3); }
+        session::settle(false);
+        let n5 = sys::lock_file_own(str(c2.home, "/sessions/20260101-000000-0005.lock"));
+        check(n5 >= 0, "settle(false) lets the new lock go");
+        if n5 >= 0 { sys::fd_close(n5); }
+        check(session::claim(c2, "20260101-000000-0003"), "... and this process still holds the earlier one");
+        let p3b = sys::lock_file_own(str(c2.home, "/sessions/20260101-000000-0003.lock"));
+        check(p3b < 0, "the earlier lock is really held");
+        if p3b >= 0 { sys::fd_close(p3b); }
+        check(session::claim_aside(c2, "20260101-000000-0005"), "claim_aside again");
+        session::settle(true);
+        let o3 = sys::lock_file_own(str(c2.home, "/sessions/20260101-000000-0003.lock"));
+        check(o3 >= 0, "settle(true) lets the earlier lock go");
+        if o3 >= 0 { sys::fd_close(o3); }
+
+        // resume takes the lock before it reads: one that is open elsewhere is not even loaded
+        let held = sys::lock_file_own(lp);
+        var hr: jc::Msg[>..] = []; var er: u8[>..] = [];
+        check(!session::resume(c2, "20260101-000000-0002", hr, er) && hr.len == 0 && find(er, "open in another jgoose") >= 0, str("resume of a session open elsewhere: ", er));
+        if held >= 0 { sys::fd_close(held); }
+        er.clear();
+        check(session::resume(c2, "20260101-000000-0002", hr, er) && hr.len > 0, str("resume once it is free: ", er));
+        let mine = sys::lock_file_own(lp);
+        check(mine < 0, "a resumed session is locked");
+        if mine >= 0 { sys::fd_close(mine); }
+        er.clear();
+        check(!session::resume(c2, "no-such-session", hr, er) && er.len > 0, "resume of a missing session fails");
+        let kept = sys::lock_file_own(lp);
+        check(kept < 0, "... and the lock held before is kept");
+        if kept >= 0 { sys::fd_close(kept); }
     }
     if fails > 0 { print(fails, " FAILED"); exit(1); }
     print("ALL PASS");

@@ -338,6 +338,14 @@ fn main() {
     check(sj[0] == ',' && sname == "subagent", "schema_json parses");
     var so: u8[>..] = [];
     check(!subagent::exec(cfg, "{bad", so) && starts_with(so, "invalid input"), "exec invalid json");
+    {
+        var r: u8[>..] = []; var c = 5.0;
+        check(subagent::outcome("noise\n{\"result\":\"done\",\"is_error\":false,\"cost_usd\":0.25}\n", r, c) && r == "done" && c == 0.25, "outcome: result and cost");
+        r.clear(); c = 5.0;
+        check(!subagent::outcome("{\"result\":\"no\",\"is_error\":true,\"cost_usd\":0}", r, c) && c == 0.0, "outcome: a failed child that reported a cost of 0 spent 0");
+        r.clear(); c = 5.0;
+        check(!subagent::outcome("killed", r, c) && c < 0.0, "outcome: no result line, no known cost");
+    }
     so.clear();
     check(!subagent::exec(cfg, "{}", so) && so == "missing 'tasks'", "exec missing tasks");
     so.clear();

@@ -262,7 +262,7 @@ SH
     fresh fleet; repo
     out=$("$bin" fleet --hosts alpha,beta,down --forward-keys --task 'SEQ: [["write",{"file_path":"t1","content":"1"}]]' --task 'SEQ: [["write",{"file_path":"t2","content":"2"}]]' --task 'SEQ: [["write",{"file_path":"t3","content":"3"}]]' 2>&1); rc=$?
     [ $rc = 0 ] && has "$out" "3 of 3 done" && has "$out" "task 1 on alpha" && has "$out" "task 2 on beta"; check $? "3 tasks on 2 hosts, the dead one is skipped" "$out"
-    b=$(git branch --list 'jgoose-fleet/*' --format='%(refname:short)'); [ "$(echo "$b" | wc -l | tr -d ' ')" = 3 ]; check $? "each result is a local branch" "$b"
+    b=$(git branch --list 'jgoose-fleet/*' --sort=refname --format='%(refname:short)'); [ "$(echo "$b" | wc -l | tr -d ' ')" = 3 ]; check $? "each result is a local branch" "$b"
     [ ! -e t1 ] && [ -z "$(git status --porcelain)" ]; check $? "nothing is merged by itself"
     git merge -q --no-edit $(echo "$b" | head -1) 2>/dev/null && [ -f t1 ]; check $? "a result merges normally"
     ! grep -q sk-test "$FAKE_SSH/calls"; check $? "API keys never appear on a command line"

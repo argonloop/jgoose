@@ -97,12 +97,12 @@ jobs:
       # A release of an older tag checks out that tag: one from before scripts/sanitize.sh has nothing to run here.
       - name: Unit suites under the sanitizers
         run: |
-          if [ ! -x scripts/sanitize.sh ]; then echo "this ref has no scripts/sanitize.sh: nothing to run"; exit 0; fi
+          if [ ! -e scripts/sanitize.sh ]; then echo "this ref has no scripts/sanitize.sh: nothing to run"; exit 0; fi
           scripts/sanitize.sh _unit_test
 
       - name: Parser fuzz test under the sanitizers
         run: |
-          if [ ! -x scripts/sanitize.sh ]; then echo "this ref has no scripts/sanitize.sh: nothing to run"; exit 0; fi
+          if [ ! -e scripts/sanitize.sh ]; then echo "this ref has no scripts/sanitize.sh: nothing to run"; exit 0; fi
           scripts/sanitize.sh fuzz_parsers
 
       - name: Upload test logs

@@ -61,7 +61,11 @@ t0=$(date +%s); run "WAIT429 c"; t1=$(date +%s); [ $rc = 0 ] && [ "$n" = 2 ] && 
 run "CTXFULL:6000 BASHCMD: head -c 20000 /dev/zero | tr '\\0' x"
 [ $rc = 0 ] && has "$out" "context is full" && has "$(field "$out" result)" "pong" && [ "$n" = 4 ]; check $? "a full context is compacted and the request repeated" "rc=$rc n=$n $(printf '%s' "$out" | head -c 600)"
 so=$("$bin" -p "CTXFULL:6000 BASHCMD: head -c 20000 /dev/zero | tr '\\0' x" --yes --no-sandbox --stream-json 2>/dev/null </dev/null)
-has "$so" '"type":"result"' && ! printf '%s\n' "$so" | grep '"type":"text"' | grep -q "short summary"; check $? "the summary of a compaction is not streamed as answer text" "$(printf '%s' "$so" | grep -v tool | head -c 600)"
+printf '%s\n' "$so" | grep '"type":"result"' | grep '"is_error":false' | grep -q pong && ! printf '%s\n' "$so" | grep '"type":"text"' | grep -q "short summary"; check $? "the summary of a compaction is not streamed as answer text" "$(printf '%s' "$so" | grep -v tool | head -c 600)"
+# a provider's own words do not count as our budget stop: the fallback model is still tried
+echo '{"fallback_model": "fb-model"}' > "$HOME/.jgoose/config.json"
+run "UPBUDGET hello"; rm -f "$HOME/.jgoose/config.json"
+[ $rc = 0 ] && [ "$n" = 5 ] && has "$out" "answered by fb-model"; check $? "a provider error that only mentions a budget still reaches the fallback model" "rc=$rc n=$n $out"
 run "CTXFULL:10 nothing to drop here"; [ $rc != 0 ] && [ "$n" = 1 ] && has "$out" "maximum context length"; check $? "a context error that compacting cannot fix is reported once" "rc=$rc n=$n $out"
 run "BASHCMD: echo hi"; ! has "$out" "% full"; check $? "no automatic compaction while the window is unknown" "$out"
 echo '{"context_window": 110}' > "$HOME/.jgoose/config.json"

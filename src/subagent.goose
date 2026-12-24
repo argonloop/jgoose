@@ -248,7 +248,8 @@ fn exec(cfg: const jc::Config&, input: const u8[:], out: u8[>..]&) -> bool {
         var res: u8[>..] = [];
         var cost = 0.0;
         let hr = outcome(k.out, res, cost);
-        if !hr && k.started && share > 0.0 { cost = share; }   // nobody knows what it spent: all of its share counts
+        // a child that failed without reporting a cost: nobody knows what it spent, so all of its share counts
+        if !hr && cost <= 0.0 && k.started && share > 0.0 { cost = share; }
         let is_err = k.is_err;
         if !is_err { any_ok = true; }
         total_cost += cost;

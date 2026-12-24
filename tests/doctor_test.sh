@@ -46,11 +46,14 @@ rm -rf "$JGOOSE_HOME/keys"
 echo '{"provider": "openai", ' > "$JGOOSE_HOME/config.json"
 out=$("$bin" doctor 2>&1); rc=$?
 echo "$out" | grep -q "^FAIL .*config" && [ $rc = 1 ]; check $? "a config.json that does not parse is a FAIL line, exit 1" "rc=$rc $out"
+"$bin" -p hi >/dev/null 2>&1 </dev/null; check $([ $? = 2 ]; echo $?) "a turn with a config.json that does not parse is exit 2"
 rm -f "$JGOOSE_HOME/config.json"
 
 # jgoose makes its own folders private again, so the case is a folder of another owner
 out=$(env -u JGOOSE_SANDBOX "$bin" doctor 2>&1)
 echo "$out" | grep "environment" | grep -q "JGOOSE_SANDBOX"; [ $? != 0 ]; check $? "a variable jgoose sets itself is not listed as set by the user" "$out"
+"$bin" -p >/dev/null 2>&1 </dev/null; check $([ $? = 2 ]; echo $?) "a missing prompt is exit 2"
+"$bin" -p hi --resume no-such-session >/dev/null 2>&1 </dev/null; check $([ $? = 1 ]; echo $?) "a session that does not exist is exit 1"
 sysdir=/sys; [ -d /sys ] || sysdir=/System
 if [ "$(id -u)" = 0 ] || [ ! -d "$sysdir" ]; then echo "ok   skip: a home folder that cannot be written (root, or no system folder to try)"
 else out=$(JGOOSE_HOME=$sysdir "$bin" doctor 2>&1); rc=$?

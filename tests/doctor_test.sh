@@ -49,6 +49,8 @@ echo "$out" | grep -q "^FAIL .*config" && [ $rc = 1 ]; check $? "a config.json t
 rm -f "$JGOOSE_HOME/config.json"
 
 # jgoose makes its own folders private again, so the case is a folder of another owner
+out=$(env -u JGOOSE_SANDBOX "$bin" doctor 2>&1)
+echo "$out" | grep "environment" | grep -q "JGOOSE_SANDBOX"; [ $? != 0 ]; check $? "a variable jgoose sets itself is not listed as set by the user" "$out"
 sysdir=/sys; [ -d /sys ] || sysdir=/System
 if [ "$(id -u)" = 0 ] || [ ! -d "$sysdir" ]; then echo "ok   skip: a home folder that cannot be written (root, or no system folder to try)"
 else out=$(JGOOSE_HOME=$sysdir "$bin" doctor 2>&1); rc=$?

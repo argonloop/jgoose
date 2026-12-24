@@ -41,10 +41,11 @@ The log never holds headers, keys, prompts or answers. A user name, password or 
 | Code | Meaning |
 |---|---|
 | 0 | Done. In headless mode (`-p`, `--json`, `--stream-json`): the turn finished with an answer. |
-| 1 | The turn or the command failed: a provider error, an empty answer, a refused tool in a `-p` run, a check that did not pass, a session that could not be loaded. `jgoose doctor` found a problem. |
+| 1 | The turn or the command failed: a provider error, an empty answer, a spent budget, a session that could not be found. `jgoose doctor` found a problem. |
 | 2 | Wrong usage or configuration: an unknown flag, a missing prompt, a `config.json` that does not parse. |
 
 Two commands give their own meaning to these numbers:
 
 - `jgoose bench compare`: 0 better or the same, 1 worse or no verdict, 2 unclear.
+- A tool call that was refused in a `-p` run does not by itself change the exit code: the model is told and the turn goes on.
 - `--json` and `--stream-json` also report `is_error` and `session_saved` in the result, so a script does not need the exit code alone.

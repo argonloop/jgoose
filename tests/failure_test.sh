@@ -21,6 +21,14 @@ out=$("$bin" -p "COSTLY SEQ: [[\"subagent\",$kids]]" --yes --no-sandbox --json -
 [ $rc = 0 ] && [ "$(field "$out" cost_usd)" = 3.0 ]; check $? "the cost of subagents is part of the run's cost" "rc=$rc $out"
 out=$("$bin" -p "COSTLY SEQ: [[\"subagent\",$kids]]" --yes --no-sandbox --json --budget 1.2 2>&1 </dev/null); rc=$?
 [ $rc != 0 ] && has "$out" "budget reached" && [ "$(field "$out" cost_usd)" = 2.5 ]; check $? "subagents count against --budget" "rc=$rc $out"
+# a child stopped by its share after one request: its real cost counts, not the smaller share
+echo hi > a.txt
+kid='COSTLY SEQ: [[\"read\",{\"file_path\":\"a.txt\"}]]'
+two="{\"tasks\":[{\"description\":\"a\",\"prompt\":\"$kid\"},{\"description\":\"b\",\"prompt\":\"$kid\"},{\"description\":\"c\",\"prompt\":\"$kid\"},{\"description\":\"d\",\"prompt\":\"$kid\"}]}"
+: > "$work/requests.log"
+out=$("$bin" -p "COSTLY SEQ: [[\"subagent\",$two]]" --yes --no-sandbox --json --budget 1.2 2>&1 </dev/null)
+[ "$(grep -c '"path"' "$work/requests.log")" = 5 ]; check $? "a subagent stops at its share of the budget (one request each, not two)" "$(grep -c '"path"' "$work/requests.log") requests"
+[ "$(field "$out" cost_usd)" = 2.5 ]; check $? "a subagent stopped by its share is counted at what it spent" "$out"
 : > "$work/requests.log"
 out=$("$bin" -p "COSTLY SEQ: [[\"subagent\",$kids],[\"subagent\",$kids]]" --yes --no-sandbox --json --budget 2.6 2>&1 </dev/null)
 has "$out" "no subagent was started" || [ "$(grep -c '"path"' "$work/requests.log")" -le 6 ]; check $? "no more subagents once the budget is spent" "$out"

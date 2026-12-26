@@ -2,6 +2,7 @@
 # End-to-end trust boundaries: what a cloned repo or a sandboxed command may make jgoose run (real ./jgoose + fake provider).
 # Usage: tests/trust_test.sh   (JGOOSE_BIN=path tests another binary)
 set -u
+. "$(dirname "$0")/fixtures/clean_env.sh"
 root=$(pwd)
 bin="${JGOOSE_BIN:-$root/jgoose}"
 [ -x "$bin" ] || { echo "FAIL jgoose binary missing (goose build jgoose.goose)"; exit 1; }
@@ -61,7 +62,7 @@ if { [ "$(uname)" = Darwin ] && sandbox-exec -p '(version 1)(allow default)' /us
     # /try children run with --yes, so they must be sandboxed even though the parent session is not
     git init -q . && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m x
     out=$(printf '/try BASHCMD: touch %s | BASHCMD: touch %s\n/quit\n' "$escaped" "$escaped" | "$bin" --plain 2>&1)
-    has "$out" "try base" && [ ! -e "$escaped" ]; check $? "/try children are sandboxed" "$out"
+    has "$out" "try base" && [ ! -e "$escaped" ]; check_outside "${escaped%/*}" $? "/try children are sandboxed" "$out"
 else echo "ok   skip sandbox cases (no backend)"; fi
 
 # 5. accept-edits mode may not turn a file edit into a command through .git

@@ -3,6 +3,7 @@
 # The sections run at the same time, each with its own jgoose home.
 # Usage: tests/bench_test.sh   (JGOOSE_BIN=path tests another binary)
 set -u
+. "$(dirname "$0")/fixtures/clean_env.sh"
 root=$(pwd)
 bin="${JGOOSE_BIN:-$root/jgoose}"
 case "$bin" in /*) ;; *) bin="$root/$bin" ;; esac

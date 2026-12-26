@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run the benchmark with its authenticated fixture, then check that a failed launch aborts it.
 set -eu
+. "$(dirname "$0")/fixtures/clean_env.sh"
 
 out=$(bash bench/swarm.sh 1 1 2>&1) || { printf '%s\n' "$out"; exit 1; }
 [[ "$out" == *"tasks=1 ok=1 err=0"* ]] || { printf '%s\n' "$out"; exit 1; }

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # scripts/sbom.sh: the list of linked libraries becomes a CycloneDX file that parses.
 set -u
+. "$(dirname "$0")/fixtures/clean_env.sh"
 root=$(pwd)
 fails=0
 check() { if [ "$1" = 0 ]; then echo "ok   $2"; else echo "FAIL $2"; echo "  got: $3"; fails=$((fails+1)); fi; }

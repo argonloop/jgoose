@@ -6,6 +6,7 @@
 #   - plain http:// to a remote host is refused before any connection
 # Skips the TLS cases when this build's libcurl or python's ssl lacks ML-KEM.
 set -u
+. "$(dirname "$0")/fixtures/clean_env.sh"
 root=$(pwd)
 bin="$root/jgoose"
 [ -x "$bin" ] || { echo "FAIL jgoose binary missing (goose build jgoose.goose)"; exit 1; }

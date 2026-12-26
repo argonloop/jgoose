@@ -3,6 +3,7 @@
 # The fake provider echoes the request, and --goal ends it, so a ```json block in --goal is the wording it "proposes".
 # The agent runs are a stand-in whose result depends on the wording it is given.
 set -u
+. "$(dirname "$0")/fixtures/clean_env.sh"
 root=$(pwd)
 bin="$root/jgoose"
 [ -x "$bin" ] || { echo "FAIL jgoose binary missing (goose build jgoose.goose)"; exit 1; }

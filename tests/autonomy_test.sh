@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # End-to-end: injection guard, proof of done, earned rules, /try --check, replay, background runs, fleet.
 # Real ./jgoose against the fake provider. Usage: tests/autonomy_test.sh [part ...]   parts: guard proof rules try replay jobs fleet
-# with it set, `git config --global` under a fake HOME would write to the real config of the user
-unset XDG_CONFIG_HOME
 set -u
+. "$(dirname "$0")/fixtures/clean_env.sh"
 root=$(pwd)
 bin="${JGOOSE_BIN:-$root/jgoose}"
 [ -x "$bin" ] || { echo "FAIL jgoose binary missing (goose build jgoose.goose)"; exit 1; }
@@ -176,7 +175,7 @@ if on try; then
     cd "$here"
     out=$(printf '/until test -f out.txt\n/try COSTLY WRITE a | WRITE b\n/compare drop\n/quit\n' | "$bin" --plain 2>&1); has "$out" "suggested: [2]"; check $? "the cheapest passing one wins, /until is the default check" "$out"
     if [ $sandbox = 0 ]; then
-        out=$(printf '/try --check "touch %s/evil; true" WRITE a | WRITE b\n/compare drop\n/quit\n' "$root/build" | "$bin" --plain 2>&1); [ ! -e "$root/build/evil" ]; check $? "the check is sandboxed" "$out"; rm -f "$root/build/evil"
+        mkdir -p "$root/build"; out=$(printf '/try --check "touch %s/evil; true" WRITE a | WRITE b\n/compare drop\n/quit\n' "$root/build" | "$bin" --plain 2>&1); [ ! -e "$root/build/evil" ]; check_outside "$root/build" $? "the check is sandboxed" "$out"; rm -f "$root/build/evil"
     fi
 fi
 

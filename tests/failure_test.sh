@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end: failures must be reported as failures, and must not lose work or money. Real ./jgoose against the fake provider.
 set -u
+. "$(dirname "$0")/fixtures/clean_env.sh"
 root=$(pwd); bin="${JGOOSE_BIN:-$root/jgoose}"
 [ -x "$bin" ] || { echo "FAIL jgoose binary missing (goose build jgoose.goose)"; exit 1; }
 work=$(cd "$(mktemp -d)" && pwd -P)

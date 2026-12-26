@@ -8,6 +8,7 @@
 set -u
 shopt -s nullglob
 cd "$(dirname "$0")/.."
+. tests/fixtures/clean_env.sh
 logs=build/test-logs
 mkdir -p "$logs"
 home=$(mktemp -d)

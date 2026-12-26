@@ -3,6 +3,7 @@
 # Only a real Esc or Ctrl+C cancels. Scrolling, arrows, the mouse, pasted text and tool output never do.
 # Usage: tests/tui_cancel_test.sh   (JGOOSE_BIN=path tests another binary)
 set -u
+. "$(dirname "$0")/fixtures/clean_env.sh"
 root=$(pwd)
 bin="${JGOOSE_BIN:-$root/jgoose}"
 [ -x "$bin" ] || { echo "FAIL jgoose binary missing (goose build jgoose.goose)"; exit 1; }

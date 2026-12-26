@@ -11,6 +11,14 @@ fn check(ok: bool, what: const u8[:]) { if !ok { print("FAIL ", what); fails++; 
 
 fn has(s: const u8[:], sub: const u8[:]) -> bool { return find(s, sub) >= 0; }
 
+// Is p in dir, with links resolved?
+fn inside(p: const u8[:], dir: const u8[:]) -> bool {
+    if p.len == 0 || dir.len == 0 { return false; }
+    var a: u8[>..] = []; sandbox::add_dir(a, p);
+    var b: u8[>..] = []; sandbox::add_dir(b, dir);
+    return sandbox::below(trim(a), trim(b));
+}
+
 fn main() {
     check(sandbox::parse_mode("on") == sandbox::ON && sandbox::parse_mode(" net\n") == sandbox::NET
           && sandbox::parse_mode("off") == sandbox::OFF && sandbox::parse_mode("bogus") == -1, "parse_mode");
@@ -78,15 +86,26 @@ fn main() {
         sys::setenv("PATH", path);
         var o2: u8[>..] = [];
         var hd: u8[>..] = []; ::env("HOME", hd);
-        let rc = sys::run(str("touch '", hd, "/jgoose_sandbox_outside.txt'"), dir, 10000, o2);
-        check(rc != 0 && has(o2, "[sandbox]") && has(o2, "/sandbox off"), "write outside blocked with hint");
+        // the sandbox leaves the temp folders writable by design: a HOME in one of them is not outside
+        var td: u8[>..] = []; ::env("TMPDIR", td);
+        let temp_home = inside(hd, "/tmp") || inside(hd, td) || inside(hd, "/private/var/folders");
+        if temp_home {
+            print("ok   skip: write outside blocked with hint (HOME is in a temp folder)");
+        } else {
+            let rc = sys::run(str("touch '", hd, "/jgoose_sandbox_outside.txt'"), dir, 10000, o2);
+            check(rc != 0 && has(o2, "[sandbox]") && has(o2, "/sandbox off"), "write outside blocked with hint");
+        }
         var o3: u8[>..] = [];
         check(sys::run("git --version", dir, 10000, o3) == 0, "plain commands work");
         var o4: u8[>..] = [];
         check(sys::run("curl -sS -m 5 http://1.1.1.1/ >/dev/null", dir, 15000, o4) != 0, "network blocked");
         check(sandbox::apply(cfg, sandbox::NET, w), "apply net");
         var o6: u8[>..] = [];
-        check(sys::run(str("touch '", hd, "/jgoose_sandbox_outside.txt'"), dir, 10000, o6) != 0, "net mode still blocks writes");
+        if temp_home {
+            print("ok   skip: net mode still blocks writes (HOME is in a temp folder)");
+        } else {
+            check(sys::run(str("touch '", hd, "/jgoose_sandbox_outside.txt'"), dir, 10000, o6) != 0, "net mode still blocks writes");
+        }
         sandbox::apply(cfg, sandbox::OFF, w);
         var o5: u8[>..] = [];
         check(sys::run("echo $JGOOSE_SANDBOX", dir, 10000, o5) == 0 && has(o5, "off"), "off exported");

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end: replies cut off at the output token limit. Real ./jgoose against the fake provider.
 set -u
+. "$(dirname "$0")/fixtures/clean_env.sh"
 root=$(pwd); bin="${JGOOSE_BIN:-$root/jgoose}"
 [ -x "$bin" ] || { echo "FAIL jgoose binary missing (goose build jgoose.goose)"; exit 1; }
 work=$(cd "$(mktemp -d)" && pwd -P)

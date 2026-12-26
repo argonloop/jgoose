@@ -20,7 +20,7 @@ scripts/test.sh tools      # only suites whose name contains "tools"
 LIVE=1 scripts/test.sh     # also the checks that call real APIs (needs keys, costs a little)
 ```
 
-A test is a self-checking program `tests/<name>_test.goose` (plus `tests/<name>_test.build`) that prints `ok`/`FAIL` lines and exits 1 on failure, or a shell script `tests/<name>_test.sh` that drives the built binary. Every bug fix should come with a test that fails without the fix.
+A test is a self-checking program `tests/<name>_test.goose` (plus `tests/<name>_test.build`) that prints `ok`/`FAIL` lines and exits 1 on failure, or a shell script `tests/<name>_test.sh` that drives the built binary. Every bug fix should come with a test that fails without the fix. A shell test sources `tests/fixtures/clean_env.sh` right after `set -u`, so that settings of your shell do not reach it.
 
 ## Code layout and style
 

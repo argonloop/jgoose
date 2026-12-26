@@ -3,6 +3,7 @@
 # contained folder, with the agent as the fallback (offline). The fake provider echoes the request, and --note ends it,
 # so a ```json block in --note is the job it "proposes"; an ask step answers "pong: <its prompt>".
 set -u
+. "$(dirname "$0")/fixtures/clean_env.sh"
 root=$(pwd)
 bin="$root/jgoose"
 [ -x "$bin" ] || { echo "FAIL jgoose binary missing (goose build jgoose.goose)"; exit 1; }

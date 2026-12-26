@@ -2,6 +2,7 @@
 # End-to-end sandbox test (O5): real ./jgoose + fake provider, the bash tool runs scripted commands (BASHCMD:).
 # Skips cleanly when no sandbox backend works (no sandbox-exec / bwrap).
 set -u
+. "$(dirname "$0")/fixtures/clean_env.sh"
 root=$(pwd)
 bin="$root/jgoose"
 [ -x "$bin" ] || { echo "FAIL jgoose binary missing (goose build jgoose.goose)"; exit 1; }
@@ -29,7 +30,7 @@ out=$("$bin" -p "BASHCMD: touch inside.txt && echo made-inside" --yes 2>&1)
 [ -f inside.txt ] && has "$out" "made-inside"; check $? "--yes: write inside project allowed" "$out"
 
 out=$("$bin" -p "BASHCMD: touch '$outside'" --yes 2>&1)
-[ ! -e "$outside" ] && has "$out" "[sandbox]" && has "$out" "--no-sandbox"; check $? "--yes: write outside blocked with hint" "$out"
+[ ! -e "$outside" ] && has "$out" "[sandbox]" && has "$out" "--no-sandbox"; check_outside "$HOME" $? "--yes: write outside blocked with hint" "$out"; rm -f "$outside"
 
 out=$("$bin" -p "BASHCMD: curl -sS -m 5 http://127.0.0.1:$port/ && echo NET-\$((1+1))OK" --yes 2>&1)
 ! has "$out" "NET-2OK"; check $? "--yes: network blocked" "$out"
@@ -49,7 +50,7 @@ out=$(JGOOSE_SANDBOX=off "$bin" -p "BASHCMD: touch '$outside'" --yes 2>&1)
 rm -f "$outside"
 
 out=$("$bin" -p "BASHCMD: touch '$outside'" --sandbox --yes 2>&1)
-[ ! -e "$outside" ]; check $? "--sandbox enables" "$out"
+[ ! -e "$outside" ]; check_outside "$HOME" $? "--sandbox enables" "$out"
 
 echo "fails: $fails"
 [ $fails = 0 ]

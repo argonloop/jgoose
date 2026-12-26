@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end /try -> /compare -> /compare keep, /compare drop, and /branch, in a temp git repo against the fake provider.
 set -u
+. "$(dirname "$0")/fixtures/clean_env.sh"
 root=$(pwd)
 bin="$root/jgoose"
 [ -x "$bin" ] || { echo "FAIL jgoose binary missing"; exit 1; }

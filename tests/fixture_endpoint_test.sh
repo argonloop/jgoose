@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Verify that launchers use a held fixture port and fail closed if the worker dies.
 set -eu
+. "$(dirname "$0")/fixtures/clean_env.sh"
 root=$(pwd)
 work=$(mktemp -d)
 source "$root/tests/fixtures/start_fake_provider.sh"

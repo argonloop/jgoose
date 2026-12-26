@@ -2,6 +2,7 @@
 # jgoose's home, its sessions folder and session files are private to you: folders 0700, session files 0600.
 # Usage: tests/private_files_test.sh   (JGOOSE_BIN=path tests another binary)
 set -u
+. "$(dirname "$0")/fixtures/clean_env.sh"
 root=$(pwd)
 bin="${JGOOSE_BIN:-$root/jgoose}"
 case "$bin" in /*) ;; *) bin="$root/$bin" ;; esac

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # e2e for live text from the claude provider. No network or real credentials: a fake Claude CLI sends stream-json.
 set -u
+. "$(dirname "$0")/fixtures/clean_env.sh"
 bin=$PWD/jgoose
 [ -x "$bin" ] || { echo "FAIL jgoose binary missing (goose build jgoose.goose)"; exit 1; }
 work=$(mktemp -d)

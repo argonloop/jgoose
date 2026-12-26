@@ -2,6 +2,7 @@
 # End-to-end: /ui palette and spinner previews, persistence and legacy settings (real ./jgoose in tmux + fake provider).
 # Usage: tests/tui_themes_test.sh   (JGOOSE_BIN=path tests another binary)
 set -u
+. "$(dirname "$0")/fixtures/clean_env.sh"
 root=$(pwd)
 bin="${JGOOSE_BIN:-$root/jgoose}"
 [ -x "$bin" ] || { echo "FAIL jgoose binary missing (goose build jgoose.goose)"; exit 1; }

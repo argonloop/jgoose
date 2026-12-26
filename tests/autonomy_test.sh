@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # End-to-end: injection guard, proof of done, earned rules, /try --check, replay, background runs, fleet.
 # Real ./jgoose against the fake provider. Usage: tests/autonomy_test.sh [part ...]   parts: guard proof rules try replay jobs fleet
+# with it set, `git config --global` under a fake HOME would write to the real config of the user
+unset XDG_CONFIG_HOME
 set -u
 root=$(pwd)
 bin="${JGOOSE_BIN:-$root/jgoose}"

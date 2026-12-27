@@ -2,6 +2,7 @@
 namespace md;
 import std;
 import src.md_highlight;
+import src.theme;
 
 let RESET = "\x1b[0m";
 let BOLD_ON = "\x1b[1m"; let BOLD_OFF = "\x1b[22m";
@@ -17,6 +18,17 @@ let CODE_BG = "\x1b[48;5;235m";
 var code_mode: i64 = 0;
 // Underline headings with a thin rule.
 var head_rule: bool = false;
+// Text on the reply card: the colours of the theme's REPLY tokens and the markdown style of pi. Goes with code_mode 2.
+var card: bool = false;
+
+// On the card one escape with the attributes (such as "1;4;") and the colour of a token, else `plain`.
+// One escape, because wrap() drops one for every escape that ends a style.
+fn style(out: u8[>..]&, attrs: const u8[:], token: i64, plain: const u8[:]) {
+    if !card { out.append(plain); return; }
+    var t: u8[>..] = []; theme::token(token, t);
+    out.append("\x1b["); out.append(attrs); out.append(t[2..]);
+}
+fn bar(out: u8[>..]&) { style(out, "", theme::REPLY_MUTED, BAR); }
 
 // ---------- columns ----------
 
@@ -171,7 +183,7 @@ fn inline(s: const u8[:], base: const u8[:], out: u8[>..]&) {
             if k >= 0 {
                 var body = s[i + t..i + t + k];
                 if body.len >= 2 && body[0] == ' ' && body[body.len - 1] == ' ' { body = body[1..body.len - 1]; }
-                out.append(CODE_ON); out.append(body); out.append(CODE_OFF); out.append(base);
+                style(out, "", theme::REPLY_CODE, CODE_ON); out.append(body); out.append(CODE_OFF); out.append(base);
                 i += t + k + t; continue;
             }
             out.append(fence); i += t; continue;
@@ -198,8 +210,11 @@ fn inline(s: const u8[:], base: const u8[:], out: u8[>..]&) {
                 if ue >= 0 {
                     let label = s[i + 1..i + close];
                     let url = s[i + close + 2..i + close + 2 + ue];
-                    out.append(LINK_ON); out.append(label); out.append(LINK_OFF);
-                    if url != label { out.append(DIM_ON); out.append(" ("); out.append(url); out.append(")"); out.append(DIM_OFF); }
+                    style(out, "4;", theme::REPLY_LINK, LINK_ON); out.append(label); out.append(LINK_OFF);
+                    if url != label {
+                        style(out, "", theme::REPLY_MUTED, DIM_ON); out.append(" ("); out.append(url); out.append(")");
+                        out.append(if card { CODE_OFF } else { DIM_OFF });
+                    }
                     out.append(base);
                     i += close + 3 + ue; continue;
                 }
@@ -317,7 +332,7 @@ fn render_table(rows: const u8[:][:], width: i64, out: u8[>..]&) {
         for r in height {
             var line: u8[>..] = [];
             for k in ncols {
-                if k > 0 { line.append(BAR); line.append(" │ "); line.append(RESET); }
+                if k > 0 { bar(line); line.append(" │ "); line.append(RESET); }
                 var part: u8[>..] = [];
                 let li = first[k] + r;
                 if li < first[k + 1] { part.append(buf[starts[li]..ends[li]]); }
@@ -331,7 +346,7 @@ fn render_table(rows: const u8[:][:], width: i64, out: u8[>..]&) {
             out.append(fit); out.append(RESET); out.push('\n');
         }
         if ri == 0 {
-            out.append(BAR);
+            bar(out);
             var used = 0;
             for k in ncols {
                 if k > 0 { out.append("─┼─"); used += 3; }
@@ -371,6 +386,7 @@ fn render(text: const u8[:], width: i64, out: u8[>..]&) {
     var CW = W;                // width of the open code box
 
     fn code_top(l: const u8[:]) {
+        if card { bar(out); truncate(str("```", l), CW, out); out.append(RESET); out.push('\n'); return; }
         if code_mode == 3 { return; }
         if code_mode == 2 {
             if l.len > 0 { out.append("  "); out.append(DIM_ON); truncate(l, max(CW - 2, 1), out); out.append(RESET); out.push('\n'); }
@@ -385,6 +401,7 @@ fn render(text: const u8[:], width: i64, out: u8[>..]&) {
         truncate(t, CW, out); out.push('\n');
     }
     fn code_bottom() {
+        if card { bar(out); out.append("```"); out.append(RESET); out.push('\n'); return; }
         if code_mode >= 2 { return; }
         out.append(BAR); out.append("╰");
         for k in CW - 1 { out.append("─"); }
@@ -447,9 +464,12 @@ fn render(text: const u8[:], width: i64, out: u8[>..]&) {
             let body = trim(t[hlev..]);
             var b = body;
             while b.len > 0 && b[b.len - 1] == '#' { b = trim_end(b[..b.len - 1]); }
-            let st = if hlev == 1 { "\x1b[1;4;38;5;213m" } else if hlev == 2 { "\x1b[1;38;5;117m" } else if hlev == 3 { "\x1b[1;38;5;222m" } else { "\x1b[1;38;5;250m" };
+            var st: u8[>..] = [];
+            style(st, if hlev == 1 { "1;4;" } else { "1;" }, theme::REPLY_ACCENT,
+                  if hlev == 1 { "\x1b[1;4;38;5;213m" } else if hlev == 2 { "\x1b[1;38;5;117m" } else if hlev == 3 { "\x1b[1;38;5;222m" } else { "\x1b[1;38;5;250m" });
             var s: u8[>..] = [];
             s.append(st);
+            if card && hlev >= 3 { s.append(t[..hlev]); s.push(' '); }   // the lower levels share one style, so they keep their marks
             inline(b, st, s);
             wrap(s, W, "", "", false, false, out);
             if head_rule {
@@ -460,8 +480,8 @@ fn render(text: const u8[:], width: i64, out: u8[>..]&) {
             i++; continue;
         }
         if is_hr(t) {
-            out.append(BAR);
-            for k in W { out.append("─"); }
+            bar(out);
+            for k in if card { min(W, 80) } else { W } { out.append("─"); }
             out.append(RESET); out.push('\n');
             i++; continue;
         }
@@ -469,9 +489,9 @@ fn render(text: const u8[:], width: i64, out: u8[>..]&) {
             var q = t; var depth = 0;
             while q.len > 0 && q[0] == '>' { depth++; q = trim_start(q[1..]); }
             var p: u8[>..] = [];
-            for d in depth { p.append(BAR); p.append("▌ "); p.append(RESET); }
-            let st = "\x1b[3;38;5;250m";
-            var s: u8[>..] = [];
+            for d in depth { bar(p); p.append(if card { "│ " } else { "▌ " }); p.append(RESET); }
+            var st: u8[>..] = []; style(st, "3;", theme::REPLY_MUTED, "\x1b[3;38;5;250m");
+            var s:  u8[>..] = [];
             s.append(st);
             inline(q, st, s);
             wrap(s, W, p, p, false, false, out);
@@ -496,10 +516,11 @@ fn render(text: const u8[:], width: i64, out: u8[>..]&) {
             var p1: u8[>..] = [];
             for k in ind { p1.push(' '); }
             var mark_w = 2;
-            if ordered { p1.append("\x1b[38;5;117m"); p1.append(t[..mlen - 1]); p1.append(RESET); p1.push(' '); mark_w = mlen; }
-            else if starts_with(body, "[ ] ") { p1.append("\x1b[38;5;117m☐ "); p1.append(RESET); body = body[4..]; }
+            fn mark(m: const u8[:]) { style(p1, "", theme::REPLY_ACCENT, "\x1b[38;5;117m"); p1.append(m); p1.append(RESET); }
+            if ordered { mark(t[..mlen - 1]); p1.push(' '); mark_w = mlen; }
+            else if starts_with(body, "[ ] ") { mark("☐ "); body = body[4..]; }
             else if starts_with(body, "[x] ") || starts_with(body, "[X] ") { p1.append("\x1b[38;5;114m☑ "); p1.append(RESET); body = body[4..]; }
-            else { p1.append("\x1b[38;5;117m"); p1.append(if (ind / 2) % 2 == 0 { "•" } else { "◦" }); p1.append(RESET); p1.push(' '); }
+            else { mark(if (ind / 2) % 2 == 0 { "•" } else { "◦" }); p1.push(' '); }
             var p2: u8[>..] = [];
             for k in ind + mark_w { p2.push(' '); }
             var s: u8[>..] = [];

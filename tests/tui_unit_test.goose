@@ -468,6 +468,31 @@ fn main() {
         check(find(work, "● working") >= 0 && find(asks, "● needs an answer") >= 0 && find(bad, "● failed") >= 0, "header states: working, question, failed");
         check(!tv::turn_failed, "clearing the transcript clears the failed state");
     }
+    {   // replies sit on a card: every row painted to the full width, one empty row above and below, also for partial text
+        let was = theme::truecolor; theme::truecolor = true;
+        let src = "# Top\n### Low\n- see `x` and [a link that is long enough to wrap](http://e.x/y) then more words\n> quoted\n```c\nint a = f(1); // ü\n```\nend";
+        for v in 1..4 {
+            look::workspace = v;
+            var even = true;
+            for n in 1..src.len + 1 {
+                tv::clear_transcript(); tv::append(tv::K_TEXT, src[..n]); tv::layout(40);
+                for i in 0..tv::vo.len {
+                    var l: u8[>..] = []; vline(i, l);
+                    if tv::cols(l) != 40 || !starts_with(l, "\x1b[48;2;58;46;44m\x1b[38;2;242;238;238m") { even = false; }
+                    if (i == 0 || i == tv::vo.len - 1) && trim(strip(l)).len > 0 { even = false; }
+                }
+            }
+            check(even, str("reply card is even for every partial reply in ", look::VIEWS[v]));
+            let t = all_lines();
+            check(find(t, "\n  Top\n  ### Low\n  • see x") >= 0 && find(t, "\n  │ quoted\n  ```c\n    int a = f(1); // ü\n  ```\n  end\n") >= 0, str("pi markdown in ", look::VIEWS[v], ": ", t));
+            var f: u8[>..] = []; tv::on_surface(tv::vl, f);
+            check(find(f, "\x1b[1;4;38;2;255;137;151mTop") >= 0 && find(f, "\x1b[38;2;201;168;124mx\x1b[38;2;242;238;238m") >= 0, "heading and inline code colours");
+            check(find(f, "\x1b[24m\x1b[38;2;242;238;238m") >= 0 && find(f, "\x1b[23m\x1b[38;2;242;238;238m") >= 0 && find(f, "\x1b[39") < 0, "links and highlighted code go back to the card's text colour");
+        }
+        look::workspace = 0; tv::clear_transcript(); tv::append(tv::K_TEXT, "hi"); tv::layout(40);
+        check(find(tv::vl, "\x1b[48;") < 0 && !md::card, "older layouts have no card");
+        tv::clear_transcript(); theme::truecolor = was;
+    }
     {   // workspace frames bring their own colours: a keyword, a code background and raw ANSI red, on light and on dark
         let was = theme::truecolor; theme::truecolor = false; look::workspace = look::QUIET;
         let frame = "\x1b[38;5;176mfn\x1b[39;23m \x1b[48;5;235mx\x1b[0m \x1b[31mbad";

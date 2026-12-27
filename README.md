@@ -14,7 +14,7 @@ It is one small native binary with a full-screen chat, file and shell tools, MCP
 
 ```
  ╭──────────────────────────────────────────────────────────────────────╮
- │    __     jgoose v0.7.0                                              │
+ │    __     jgoose v0.8.0                                              │
  │  >(o )___ model openrouter · deepseek/deepseek-v4.1-flash-1214       │
  │   ( ._> / cwd   ~/code/my-app                                        │
  │    `---'  session 20261220-072355-c347                               │
@@ -58,13 +58,13 @@ brew install argonloop/tap/jgoose
 Pin a version or pick the install directory:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/argonloop/jgoose/master/install.sh | JGOOSE_VERSION=0.7.0 JGOOSE_INSTALL_DIR=/usr/local/bin sh
+curl -fsSL https://raw.githubusercontent.com/argonloop/jgoose/master/install.sh | JGOOSE_VERSION=0.8.0 JGOOSE_INSTALL_DIR=/usr/local/bin sh
 ```
 
 To install an archive you built with `scripts/release.sh` or downloaded yourself, pass its path explicitly:
 
 ```sh
-./install.sh dist/jgoose-0.7.0-linux-x86_64.tar.gz
+./install.sh dist/jgoose-0.8.0-linux-x86_64.tar.gz
 ```
 
 With no archive argument, the installer downloads the release archive for your OS and CPU. Set `JGOOSE_REPO` to download from a different `owner/repo` and `JGOOSE_VERSION` to pin the download. The installer requires a matching entry in `SHA256SUMS` before extraction. For local installs, keep `SHA256SUMS` beside the archive. It installs to `~/.local/bin/jgoose` by default; set `JGOOSE_INSTALL_DIR` to change the destination.
@@ -150,6 +150,8 @@ jgoose ssh --forward-keys devbox                    # also sends your API key en
 | `3` · `/ui swarm` | Swarm · lavender | Parallel agents, progress, costs and a checklist alongside chat. |
 
 `Ctrl+O` toggles successful tool previews; failures stay visible. In Minimal and Swarm, click a row or press `Ctrl+N` / `Ctrl+P` to select an edit or agent. `Ctrl+B` toggles the panel. Below 96 columns the panel stacks above chat; below 18 rows it hides. Edits show the last 32 successful writes and edits, not a Git working tree diff. In Minimal the panel appears once there is an edit or a test run to show. The selection is saved as `tui` in `config.json`. Older chat layouts still load until you choose a preset.
+
+In all three, a reply sits on a softly tinted card, also while it streams, with its markdown styled like [Durable Pi](https://earendil.com/posts/pi-durable/)'s terminal client.
 
 `/ui light` and `/ui dark` switch the colors of the three workspaces. Until you choose, jgoose asks the terminal for its background and uses the matching colors, or dark when the terminal does not answer. Your choice is saved as `appearance` in `config.json`. The older layouts are always dark.
 

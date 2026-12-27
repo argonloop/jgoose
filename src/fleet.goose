@@ -79,11 +79,11 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
     if want > 0 {
         ::write_stderr("planning the split...\n");
         var exe: u8[>..] = []; sys::self_exe(exe);
-        var c:   u8[>..] = []; mcprpc::shell_quote(c, exe); c.append(" --json --mode plan"); c.append(plan_opts); c.append(" -p ");
+        var c:   u8[>..] = []; c.append("exec "); mcprpc::shell_quote(c, exe); c.append(" --json --mode plan"); c.append(plan_opts); c.append(" -p ");
         mcprpc::shell_quote(c, str("Split the job below into at most ", want, " independent tasks for agents that work at the same time in separate copies of this repository. Tasks must not edit the same files and must not depend on each other. Each task text must be complete on its own. Use fewer tasks if the job does not split well. Look at the repository first. Answer with only a JSON array of strings.\n\nJob: ", job));
         c.append(" </dev/null 2>/dev/null");
         var t: u8[>..] = [];
-        let h = sys::proc_open(c, top, 0);
+        let h = sys::proc_open_keys(c, top, 0);
         guard h >= 0 else { out.append("cannot start the planner\n"); return false; }
         while sys::proc_read(h, 200, t) == 1 {}
         sys::proc_close(h);
@@ -132,10 +132,12 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
                 hosts[hi].busy = true; t.host = hi; t.state = 1; t.t0 = ::time();
                 var qh: u8[>..] = []; mcprpc::shell_quote(qh, hosts[hi].name);
                 // the script goes through stdin, so keys and prompts never show up in a process list
-                var s: u8[>..] = []; s.append(keys);
-                s.append(str("cd \"$HOME/", hosts[hi].dir, "/repo\" && git worktree add -q -b task-", n, " ../t", n, " jgoose-base && cd ../t", n, " || exit 9\n"));
-                s.append("\"$HOME/.jgoose/bin/jgoose\" --json --yes"); s.append(extra); s.append(" -p "); mcprpc::shell_quote(s, t.text); s.append(" </dev/null >../out 2>../err\n");
-                s.append("rc=$?; cat ../out; [ $rc -gt 1 ] && tail -5 ../err\n");
+                // and only jgoose gets the keys, the host's own ones included: git below can run filter programs
+                var s: u8[>..] = [];
+                s.append(str("cd \"$HOME/", hosts[hi].dir, "/repo\" && env -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u OPENROUTER_API_KEY -u ANTHROPIC_AUTH_TOKEN git worktree add -q -b task-", n, " ../t", n, " jgoose-base && cd ../t", n, " || exit 9\n(\n"));
+                s.append(keys);
+                s.append("exec \"$HOME/.jgoose/bin/jgoose\" --json --yes"); s.append(extra); s.append(" -p "); mcprpc::shell_quote(s, t.text); s.append(" </dev/null >../out 2>../err\n)\n");
+                s.append("rc=$?; unset ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY ANTHROPIC_AUTH_TOKEN; cat ../out; [ $rc -gt 1 ] && tail -5 ../err\n");
                 // the same rule as brtry::own_filter
                 if !inj::off {
                     s.append("if ! grep -q '\"untrusted\":false' ../out; then\n");

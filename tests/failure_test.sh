@@ -107,6 +107,47 @@ printf '#!/bin/sh\ncat >/dev/null\necho "hookkey=[$OPENAI_API_KEY]" > "%s/hook.o
 printf '{"hooks":{"PreToolUse":[{"matcher":"bash","hooks":[{"type":"command","command":"%s/hook.sh"}]}]}}' "$work" > "$HOME/.jgoose/hooks.json"
 run 'BASHCMD: true'; [ "$(cat "$work/hook.out" 2>/dev/null)" = "hookkey=[]" ]; check $? "hooks do not get the provider API key" "$(cat "$work/hook.out" 2>&1) $out"
 rm -f "$HOME/.jgoose/hooks.json"
+# nor checks: they run code the model wrote
+seen="$work/seen"; probe="echo \"key=[\$OPENAI_API_KEY]\" >> '$seen'"
+out=$("$bin" -p "hi" --yes --no-sandbox --json --until "$probe" 2>&1 </dev/null); [ "$(cat "$seen" 2>/dev/null)" = "key=[]" ]; check $? "an --until check does not get the provider API key" "$(cat "$seen" 2>&1) $out"
+rm -f "$seen"; out=$(JGOOSE_KEEP_KEYS=1 "$bin" -p "hi" --yes --no-sandbox --json --until "$probe" 2>&1 </dev/null); [ "$(cat "$seen" 2>/dev/null)" = "key=[sk-test]" ]; check $? "JGOOSE_KEEP_KEYS=1 passes it on to an --until check" "$(cat "$seen" 2>&1) $out"
+rm -f "$seen"; mkdir -p "$work/tasks/t1/repo"; echo "say hi" > "$work/tasks/t1/prompt.txt"; echo "$probe" > "$work/tasks/t1/check.sh"
+out=$(JGOOSE_SANDBOX=off "$bin" bench run --tasks "$work/tasks" --repeat 1 --out "$work/bench.jsonl" 2>&1 </dev/null); [ "$(cat "$seen" 2>/dev/null)" = "key=[]" ]; check $? "a benchmark check does not get the provider API key" "$(cat "$seen" 2>&1) $out"
+rm -f "$seen"; mkdir -p "$work/tryrepo"
+out=$(cd "$work/tryrepo" && git init -q . && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m x && printf '/try --check "echo key=[$OPENAI_API_KEY] >> %s" WRITE a | WRITE b\n/compare drop\n/quit\n' "$seen" | GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t JGOOSE_SANDBOX=off "$bin" --plain --yes 2>&1)
+[ "$(sort -u "$seen" 2>/dev/null)" = "key=[]" ]; check $? "a /try check does not get the provider API key" "$(cat "$seen" 2>&1) $out"
+# nor can a command outside the sandbox read them from the environment jgoose itself was started with
+cat > "$work/environ.sh" <<'EOF'
+if [ -d /proc/self ]; then tr '\0' '\n' < "/proc/$1/environ"; else ps eww -o command= -p "$1"; fi 2>&1 | grep -c 'OPENAI_API_KEY=sk-test'
+EOF
+if [ -d /proc/self ]; then   # macOS hides the environment of its own programs, such as sleep
+    OPENAI_API_KEY=sk-test sleep 20 & other=$!; sleep 0.3
+    [ "$(sh "$work/environ.sh" $other)" = 1 ]; check $? "control: the environment of another process can be read here" "$(sh "$work/environ.sh" $other)"
+    kill $other 2>/dev/null; wait $other 2>/dev/null
+fi
+run "BASHCMD: echo \"found=\$(sh '$work/environ.sh' \$PPID)\""; has "$out" "found=0"; check $? "a command cannot read the key from the environment of jgoose" "$out"
+# nor from any other process jgoose starts, such as a shell between it and a subagent
+cat > "$work/scan.sh" <<'EOF'
+if [ -d /proc/self ]; then for p in /proc/[0-9]*; do tr '\0' '\n' < "$p/environ" 2>/dev/null | grep -q 'sk-[s]can' && echo "leak: $(tr '\0' ' ' < "$p/cmdline" | cut -c1-200)"; done
+else ps axeww -o command= | grep 'sk-[s]can' | cut -c1-200 | sed 's/^/leak: /'; fi
+echo scanned
+EOF
+scan() { # name: the command in $scan has written what it found to $seen
+    for _ in $(seq 100); do grep -qs scanned "$seen" && break; sleep 0.1; done
+    [ "$(cat "$seen" 2>/dev/null)" = scanned ]; check $? "no process holds the key while a command runs: $1" "$(cat "$seen" 2>&1) $out"; rm -f "$seen"; }
+rm -f "$seen"; scan="BASHCMD: sh '$work/scan.sh' > '$seen.tmp'; mv '$seen.tmp' '$seen'"
+out=$(OPENAI_API_KEY=sk-scan "$bin" -p "$scan" --yes --no-sandbox --json 2>&1 </dev/null); scan "a direct run"
+out=$(OPENAI_API_KEY=sk-scan "$bin" -p "SEQ: [[\"subagent\",{\"tasks\":[{\"description\":\"a\",\"prompt\":\"$scan\"}]}]]" --yes --no-sandbox --json 2>&1 </dev/null); scan "a subagent"
+out=$(OPENAI_API_KEY=sk-scan "$bin" bg -p "$scan" --yes --no-sandbox 2>&1 </dev/null); scan "a background run"
+printf '%s' "$scan" > "$work/tasks/t1/prompt.txt"; echo true > "$work/tasks/t1/check.sh"
+out=$(OPENAI_API_KEY=sk-scan JGOOSE_SANDBOX=off "$bin" bench run --tasks "$work/tasks" --repeat 1 --out "$work/bench2.jsonl" 2>&1 </dev/null); scan "a benchmark run"
+# git runs filter programs that a model can set up in the repository: jgoose's own git commands carry no key either
+( cd "$work/tryrepo" && echo a > f.txt && git add f.txt && git -c user.name=t -c user.email=t@t commit -q -m f && echo '*.txt filter=x' > .gitattributes &&
+  git config filter.x.clean "sh -c 'echo \"key=[\$OPENAI_API_KEY]\" >> \"$seen\"; cat'" )
+out=$(cd "$work/tryrepo" && "$bin" -p "BASHCMD: echo b > f.txt" --yes --no-sandbox --json --until true 2>&1 </dev/null)
+[ "$(sort -u "$seen" 2>/dev/null)" = "key=[]" ]; check $? "a git filter of the repository does not get the provider API key" "$(cat "$seen" 2>&1) $out"; rm -f "$seen"
+# a command the user types is the user's own
+out=$(printf '!echo "key=[$OPENAI_API_KEY]"\n/quit\n' | "$bin" --plain 2>&1); has "$out" "key=[sk-test]"; check $? "a !command the user types keeps the key" "$out"
 
 # lines that are not JSON inside a stream do not crash jgoose or turn into text of the answer
 run "BADJSON a"; { [ $rc = 0 ] && [ "$(field "$out" result)" = "whole answer" ]; } || { [ $rc = 1 ] && [ "$(field "$out" is_error)" = true ]; }; check $? "garbage lines in a stream are skipped or reported, not shown" "rc=$rc n=$n $out"

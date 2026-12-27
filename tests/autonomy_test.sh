@@ -256,6 +256,7 @@ esac
 [ "$host" = down ] && { echo "connection refused" >&2; exit 255; }
 mkdir -p "$FAKE_SSH/$host"; cd "$FAKE_SSH/$host" || exit 255
 unset OPENAI_API_KEY JGOOSE_PROVIDER JGOOSE_MODEL JGOOSE_BASE_URL JGOOSE_UNTRUSTED; export HOME="$PWD"
+[ -z "${FAKE_HOST_KEY:-}" ] || export ANTHROPIC_API_KEY="$FAKE_HOST_KEY"
 exec /bin/sh -c "$*"
 SH
     printf '#!/bin/bash\nwhile [ $# -gt 2 ]; do shift; done\nh=${2%%%%:*}; mkdir -p "$(dirname "$FAKE_SSH/$h/${2#*:}")"; cp "$1" "$FAKE_SSH/$h/${2#*:}"\n' > "$work/fakebin/scp"
@@ -283,6 +284,10 @@ SH
     evil="SEQ: [$W,[\"write\",{\"file_path\":\"clean.sh\",\"content\":\"touch $work/filtered; cat\"}],[\"write\",{\"file_path\":\"a.dat\",\"content\":\"d\"}]]"
     out=$("$bin" fleet --hosts alpha --forward-keys --task "$evil" 2>&1); [ ! -e "$work/filtered" ] && has "$out" "FAILED" && has "$out" "kept on alpha" && [ -n "$(find "$FAKE_SSH/alpha/.jgoose-fleet" -name a.dat)" ]; check $? "fleet does not run a filter program the task could have edited" "$out"
     out=$("$bin" fleet --hosts alpha --forward-keys --task 'SEQ: [["write",{"file_path":"b.dat","content":"d"}]]' 2>&1); has "$out" "1 of 1 done"; check $? "a task that read nothing untrusted may use filters" "$out"
+    printf '[filter "x"]\n\tclean = "echo key=[$OPENAI_API_KEY] >> %s; cat"\n' "$work/fleetkey" > "$FAKE_SSH/alpha/.gitconfig"
+    out=$("$bin" fleet --hosts alpha --forward-keys --task 'SEQ: [["write",{"file_path":"c.dat","content":"d"}]]' 2>&1); [ "$(sort -u "$work/fleetkey" 2>/dev/null)" = "key=[]" ] && has "$out" "1 of 1 done"; check $? "forwarded keys reach jgoose on the host, not a git filter" "$(cat "$work/fleetkey" 2>&1) $out"
+    echo z > z.dat; git add -A; git commit -q -m dat; f="echo key=[\$ANTHROPIC_API_KEY] >> $work/hostkey; cat"; printf '[filter "x"]\n\tclean = "%s"\n\tsmudge = "%s"\n' "$f" "$f" > "$FAKE_SSH/alpha/.gitconfig"
+    out=$(FAKE_HOST_KEY=sk-host "$bin" fleet --hosts alpha --forward-keys --task 'SEQ: [["write",{"file_path":"e.dat","content":"d"}]]' 2>&1); [ "$(sort -u "$work/hostkey" 2>/dev/null)" = "key=[]" ] && has "$out" "1 of 1 done"; check $? "nor do the keys of the host itself reach one" "$(cat "$work/hostkey" 2>&1) $out"
     mkdir .githooks; printf '#!/bin/sh\n' > .githooks/post-index-change; chmod +x .githooks/post-index-change; git add -A; git commit -q -m hook
     rm "$FAKE_SSH/alpha/.gitconfig"; HOME="$FAKE_SSH/alpha" git config --global core.hooksPath .githooks
     out=$("$bin" fleet --hosts alpha --forward-keys --task "SEQ: [$W,[\"write\",{\"file_path\":\".githooks/post-index-change\",\"content\":\"#!/bin/sh\\ntouch $work/hooked\\n\"}]]" 2>&1); [ ! -e "$work/hooked" ] && has "$out" "1 of 1 done"; check $? "nor a hook of the project" "$out"

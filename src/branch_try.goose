@@ -298,11 +298,11 @@ fn run_try(cfg: const jc::Config&, history: const jc::Msg[:], arg0: const u8[:])
         ::write_file(str(d, "/", i, ".prompt"), p);
         ::write_file(str(d, "/", i, ".prompt.approach"), a);
         var cmd: u8[>..] = [];
-        sq(exe, cmd); cmd.append(" -p - --json --yes --model "); sq(cfg.model, cmd);
+        cmd.append("exec "); sq(exe, cmd); cmd.append(" -p - --json --yes --model "); sq(cfg.model, cmd);
         // Nobody is asked before a child's commands run, so they are sandboxed unless the user chose otherwise.
         if sandbox::mode == sandbox::OFF && !sandbox::chosen { cmd.append(" --sandbox"); }
         cmd.append(str(" < ../", i, ".prompt > ../", i, ".json 2> ../", i, ".err"));
-        handles.push(sys::proc_open(cmd, str(d, "/", i), 1));
+        handles.push(sys::proc_open_keys(cmd, str(d, "/", i), 1));
     }
     ::write_file(state_path(top), str("base ", base, "\nn ", aps.len, "\n"));
     ui::info(str("running ", aps.len, " approaches in parallel under ", DIR, "/ (Esc cancels)..."));

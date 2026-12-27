@@ -663,22 +663,45 @@ static int jc_sb_denied(const char *o, size_t n) {
     return 0;
 }
 
-/* Provider API keys are for jgoose's own requests. While jc_env_scrub(1) is set, children started by jc_run_start and
-   jc_proc_open get an environment without them: the model decides what those commands print. JGOOSE_KEEP_KEYS=1
-   turns this off. The list is built before fork(), because the child may only make async-signal-safe calls. */
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
+/* Provider API keys are for jgoose's own requests. Children started by jc_run_start and jc_proc_open get an environment
+   without them, whatever they are: even a git command can run a program the model has set up. Only while jc_env_keys(1)
+   is set, for another jgoose or a command the user typed, do they get the keys. JGOOSE_KEEP_KEYS=1 passes them to all.
+   The list is built before fork(), because the child may only make async-signal-safe calls. */
 extern char **environ;
-static int jc_scrub;
-static void jc_env_scrub(int32_t on) { const char *k = getenv("JGOOSE_KEEP_KEYS"); jc_scrub = on && !(k && k[0] == '1' && !k[1]); }
+static int jc_pass_keys;
+static void jc_env_keys(int32_t on) { jc_pass_keys = on; }
 static int jc_env_secret(const char *e) {
     static const char *names[] = { "ANTHROPIC_API_KEY=", "OPENAI_API_KEY=", "OPENROUTER_API_KEY=", "ANTHROPIC_AUTH_TOKEN=", NULL };
     for (int i = 0; names[i]; i++) if (strncmp(e, names[i], strlen(names[i])) == 0) return 1;
     return 0;
 }
+/* Keeps the keys out of what other programs of this user can read about this process, so that a command outside the
+   sandbox cannot look them up in its parent. The system shows the environment block a process was started with
+   (/proc/PID/environ, `ps eww`): the keys move to the heap, where getenv() and children still find them, and the
+   block is overwritten. Linux can also close /proc/PID to others, memory included; that ends with exec, so children
+   are not affected. Call it first in main(). */
+static void jc_hide_keys(void) {
+    for (char **e = environ; e && *e; e++) {
+        if (!jc_env_secret(*e)) continue;
+        char *c = strdup(*e);
+        if (!c) continue;
+        volatile char *p = *e;
+        *e = c;
+        while (*p) *p++ = 0;
+    }
+#ifdef __linux__
+    prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
+#endif
+}
 /* The environment for a child: environ itself, or a malloc'd copy of its pointers without the keys (jc_child_env_free).
    *fail is set when that copy cannot be made: the caller then starts no child, not one that gets the keys after all. */
 static char **jc_child_env(int *fail) {
     *fail = 0;
-    if (!jc_scrub || !environ) return environ;
+    const char *keep = getenv("JGOOSE_KEEP_KEYS");
+    if (jc_pass_keys || (keep && !strcmp(keep, "1")) || !environ) return environ;
     size_t n = 0; while (environ[n]) n++;
     char **e = (char **)malloc((n + 1) * sizeof *e);
     if (!e) { *fail = 1; return NULL; }

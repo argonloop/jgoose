@@ -312,7 +312,7 @@ fn preprocess(cfg: const jc::Config&, line: const u8[:], out_prompt: u8[>..]&) -
     if t.len > 1 && t[0] == '!' {
         let cmd = trim(t[1..]);
         var o: u8[>..] = [];
-        let code = sys::run(cmd, cfg.cwd, 120000, o);
+        let code = sys::run_keys(cmd, cfg.cwd, 120000, o);
         if o.len > 30000 { o.resize(30000, 0); o.append("\n... (truncated)"); }
         var shown: u8[>..] = []; shown.append(str("$ ", cmd, "\n", trim_end(o)));
         if code != 0 { shown.append(str("\n[exit code ", code, "]")); }

@@ -698,7 +698,7 @@ fn start(cfg0: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> i32 {
     guard tmp(w) else { out.append("cannot create a temporary folder\n"); return 1; }
     let pf = str(w, "/prompt.txt"); ::write_file(pf, ask);
     var exe: u8[>..] = []; sys::self_exe(exe);
-    var c:   u8[>..] = []; c.append(str(q(exe), " -p - --yes"));
+    var c:   u8[>..] = []; c.append(str("exec ", q(exe), " -p - --yes"));
     var sm:  u8[>..] = [];
     if !::env("JGOOSE_SANDBOX", sm) || sandbox::parse_mode(sm) < 0 { c.append(" --sandbox"); }
     if model.len > 0 { c.append(str(" --model ", q(model))); }

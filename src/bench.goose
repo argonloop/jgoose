@@ -40,7 +40,8 @@ let IMPROVE_DIR = ".jgoose-improve";
 // A run has its own process group, so the terminal's Ctrl+C never reaches it, and bench waiting on its runs dies of it
 // at once. The run's stdin is a pipe only bench holds: it reads end-of-file when bench is gone, and the watcher then
 // asks the run's group to stop. The command is exec'd, so the run itself stays the process bench waits for.
-let TIED = "exec 3<&0; ( read -r x <&3; kill -TERM 0 ) >/dev/null 2>&1 & exec ";
+// The watcher drops the API keys from its environment: the run's commands could read them there.
+let TIED = "exec 3<&0; env -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u OPENROUTER_API_KEY -u ANTHROPIC_AUTH_TOKEN sh -c 'read -r x; kill -TERM 0' <&3 >/dev/null 2>&1 & exec ";
 
 // ---- pure parts (unit-tested) ----
 
@@ -388,7 +389,7 @@ fn run_all(cfg: const jc::Config&, o: const Opts&, report: u8[>..]&, results: u8
                 c.append(" < "); c.append(q(str(td, "/prompt.txt")));
                 c.append(" > "); c.append(q(str(rdir, "/", n, ".json"))); c.append(" 2> "); c.append(q(str(rdir, "/", n, ".log"))); c.append(" 3<&-");
                 r.t0 = ::time(); r.state = 1;
-                r.h = sys::proc_open(c, w, 1);
+                r.h = sys::proc_open_keys(c, w, 1);
                 // a run that cannot start is not a failed task, and a machine that cannot start one cannot judge the rest
                 if r.h < 0 { r.state = 2; unstarted = true; stopped = true; break; }
             } else if r.state == 1 {
@@ -719,7 +720,7 @@ fn improve(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> i32 {
     ::write_file(pf, str(IMPROVE_PROMPT, if goal.len > 0 { goal[..] } else { "Pick the change yourself." }));
     var exe: u8[>..] = []; sys::self_exe(exe);
     var c:   u8[>..] = [];
-    c.append(q(exe)); c.append(" -p - --json --yes --session "); c.append(q(str("improve-", tag)));
+    c.append("exec "); c.append(q(exe)); c.append(" -p - --json --yes --session "); c.append(q(str("improve-", tag)));
     var sm: u8[>..] = [];
     if !sandbox::chosen && (!::env("JGOOSE_SANDBOX", sm) || sandbox::parse_mode(sm) < 0) { c.append(" --sandbox"); }
     if o.model.len > 0 { c.append(" --model "); c.append(q(o.model)); }
@@ -727,7 +728,7 @@ fn improve(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> i32 {
     var bs: u8[>..] = []; format_flt(bs, share, 4); c.append(" --budget "); c.append(bs);
     c.append(" < "); c.append(q(pf)); c.append(" > "); c.append(q(str(pd, "/change.json"))); c.append(" 2> "); c.append(q(str(pd, "/change.log")));
     ::write_stderr("improve: asking for one change\n");
-    sc.clear(); sys::run(c, wt, 1800000, sc);
+    sc.clear(); sys::run_keys(c, wt, 1800000, sc);
     // Ctrl+C: nothing is built or benched after it, whatever was changed so far
     if sys::run_cancelled() != 0 { out.append("stopped\n"); undo(top, d, pd); return 1; }
     var ch = brtry::Result { ok: false, is_error: false, cost: 0.0, text: [] };

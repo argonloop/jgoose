@@ -65,7 +65,7 @@ fn runner(cfg: const jc::Config&, id: const u8[:]) -> i32 {
     var crashes: i64     = 0;
     loop {
         let saved = session::exists(cfg, id);
-        var cmd: u8[>..] = []; mcprpc::shell_quote(cmd, exe);
+        var cmd: u8[>..] = []; cmd.append("exec "); mcprpc::shell_quote(cmd, exe);
         if saved { cmd.append(" --json --continue --resume "); mcprpc::shell_quote(cmd, id); }
         else { cmd.append(" -p - --json --session "); mcprpc::shell_quote(cmd, id); }
         cmd.append(str(" ", args, " < "));

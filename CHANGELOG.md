@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-27
+
 ### Changed
 - In the three workspaces a reply now sits on a softly tinted card with padding, while it streams and after. Its markdown is styled like Durable Pi's terminal client: pink headings and list marks, amber inline code, plain fences around code and a thin bar beside quotes. `/ui light` has its own colors. The older layouts look as before.
 
@@ -191,7 +193,8 @@ Security release: everyone on 0.3.1 should update.
 
 First public release: full-screen chat, headless mode (`-p`, `--json`), file/shell/search tools, undo, hooks, MCP, subagents, Anthropic, OpenAI and OpenRouter providers. macOS universal and static Linux x86_64/arm64 binaries.
 
-[Unreleased]: https://github.com/argonloop/jgoose/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/argonloop/jgoose/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/argonloop/jgoose/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/argonloop/jgoose/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/argonloop/jgoose/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/argonloop/jgoose/compare/v0.4.0...v0.5.0

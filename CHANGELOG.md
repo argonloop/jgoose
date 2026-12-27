@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- `/login` without an argument lists the sign-in providers (Claude subscription, Azure, custom OAuth) and continues straight into the one you pick. `/login <provider>` works as before.
+
 ## [0.8.0] - 2026-12-27
 
 ### Changed

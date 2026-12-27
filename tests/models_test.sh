@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end tests for the models lane (budget, router, local provider) against tests/fixtures/fake_provider.py.
 set -u
+. "$(dirname "$0")/fixtures/clean_env.sh"
 root=$(pwd)
 bin="$root/jgoose"
 [ -x "$bin" ] || { echo "FAIL jgoose binary missing"; exit 1; }

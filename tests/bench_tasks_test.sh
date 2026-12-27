@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The starter tasks in bench/tasks are fair: every check fails on the starting files and passes on a correct fix.
 set -u
+. "$(dirname "$0")/fixtures/clean_env.sh"
 root=$(pwd); work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 fails=0
 check() { if [ "$1" = 0 ]; then echo "ok   $2"; else echo "FAIL $2"; fails=$((fails + 1)); fi; }

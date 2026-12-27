@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+- Tests: settings of the calling shell no longer reach the tests. `autonomy_test` could write to your real git config when `XDG_CONFIG_HOME` was set, suites failed when run from inside jgoose, and `cli_scripting_test` failed with a global `core.hooksPath`. Sandbox checks that need a folder outside the temp folders are skipped, with the reason, when there is none.
+
 ## [0.7.0] - 2026-12-24
 
 ### Added

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # No network or real Claude credentials: isolate HOME and provide a fake CLI.
 set -eu
+. "$(dirname "$0")/fixtures/clean_env.sh"
 bin=$PWD/jgoose
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

@@ -2,6 +2,7 @@
 # e2e for `jgoose update` (offline): copies of the binary in a script-style folder, a Homebrew-style folder and a source
 # checkout. The real install.sh comes from a local server; its `curl` is a stub that hands out a fake 9.9.9 release.
 set -u
+. "$(dirname "$0")/fixtures/clean_env.sh"
 root=$(pwd)
 bin="$root/jgoose"
 [ -x "$bin" ] || { echo "FAIL jgoose binary missing (goose build jgoose.goose)"; exit 1; }

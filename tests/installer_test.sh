@@ -1,6 +1,7 @@
 #!/bin/sh
 # Exercise the installer with an inert archive and a local release fixture.
 set -eu
+. "$(dirname "$0")/fixtures/clean_env.sh"
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 FIXTURE=$(mktemp -d)
 trap 'rm -rf "$FIXTURE"' EXIT

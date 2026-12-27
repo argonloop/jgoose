@@ -4,6 +4,7 @@
 # The sections run in separate windows at the same time.
 # Usage: tests/tui_ui_test.sh   (JGOOSE_BIN=path tests another binary)
 set -u
+. "$(dirname "$0")/fixtures/clean_env.sh"
 root=$(pwd)
 bin="${JGOOSE_BIN:-$root/jgoose}"
 case "$bin" in /*) ;; *) bin="$root/$bin" ;; esac   # the windows start in other folders

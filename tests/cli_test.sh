@@ -2,6 +2,7 @@
 # End-to-end CLI test: real ./jgoose binary against tests/fixtures/fake_provider.py (offline).
 # Run from repo root after `goose build jgoose.goose`. Prints ok/FAIL lines, exits 1 on any failure.
 set -u
+. "$(dirname "$0")/fixtures/clean_env.sh"
 root=$(pwd)
 bin="$root/jgoose"
 [ -x "$bin" ] || { echo "FAIL jgoose binary missing (goose build jgoose.goose)"; exit 1; }

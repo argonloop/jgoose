@@ -2,6 +2,7 @@
 # e2e for the scripting surface: piped stdin context, `jgoose watch`, `jgoose hook`, `jgoose ssh` (offline parts).
 # Real ./jgoose against tests/fixtures/fake_provider.py. Run from repo root after `goose build jgoose.goose`.
 set -u
+. "$(dirname "$0")/fixtures/clean_env.sh"
 root=$(pwd)
 bin="$root/jgoose"
 [ -x "$bin" ] || { echo "FAIL jgoose binary missing (goose build jgoose.goose)"; exit 1; }
@@ -50,6 +51,7 @@ has "$w" "pong: file changed"; check $? "watch runs the task headlessly" "$w"
 # ---- hook ----
 git init -q repo && cd repo
 git config user.email t@t; git config user.name t
+git config core.hooksPath .git/hooks   # a global core.hooksPath of the user must not move the hook
 "$bin" hook install pre-commit >/dev/null; check $? "hook install exits 0"
 grep -q 'jgoose-hook' .git/hooks/pre-commit && [ -x .git/hooks/pre-commit ]; check $? "hook written and executable"
 echo ok > f.txt; git add f.txt

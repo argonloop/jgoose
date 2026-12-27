@@ -132,10 +132,12 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
                 hosts[hi].busy = true; t.host = hi; t.state = 1; t.t0 = ::time();
                 var qh: u8[>..] = []; mcprpc::shell_quote(qh, hosts[hi].name);
                 // the script goes through stdin, so keys and prompts never show up in a process list
-                var s: u8[>..] = []; s.append(keys);
-                s.append(str("cd \"$HOME/", hosts[hi].dir, "/repo\" && git worktree add -q -b task-", n, " ../t", n, " jgoose-base && cd ../t", n, " || exit 9\n"));
-                s.append("\"$HOME/.jgoose/bin/jgoose\" --json --yes"); s.append(extra); s.append(" -p "); mcprpc::shell_quote(s, t.text); s.append(" </dev/null >../out 2>../err\n");
-                s.append("rc=$?; cat ../out; [ $rc -gt 1 ] && tail -5 ../err\n");
+                // and only jgoose gets the keys, the host's own ones included: git below can run filter programs
+                var s: u8[>..] = [];
+                s.append(str("cd \"$HOME/", hosts[hi].dir, "/repo\" && git worktree add -q -b task-", n, " ../t", n, " jgoose-base && cd ../t", n, " || exit 9\n(\n"));
+                s.append(keys);
+                s.append("exec \"$HOME/.jgoose/bin/jgoose\" --json --yes"); s.append(extra); s.append(" -p "); mcprpc::shell_quote(s, t.text); s.append(" </dev/null >../out 2>../err\n)\n");
+                s.append("rc=$?; unset ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY ANTHROPIC_AUTH_TOKEN; cat ../out; [ $rc -gt 1 ] && tail -5 ../err\n");
                 // the same rule as brtry::own_filter
                 if !inj::off {
                     s.append("if ! grep -q '\"untrusted\":false' ../out; then\n");

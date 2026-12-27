@@ -79,11 +79,11 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
     if want > 0 {
         ::write_stderr("planning the split...\n");
         var exe: u8[>..] = []; sys::self_exe(exe);
-        var c:   u8[>..] = []; mcprpc::shell_quote(c, exe); c.append(" --json --mode plan"); c.append(plan_opts); c.append(" -p ");
+        var c:   u8[>..] = []; c.append("exec "); mcprpc::shell_quote(c, exe); c.append(" --json --mode plan"); c.append(plan_opts); c.append(" -p ");
         mcprpc::shell_quote(c, str("Split the job below into at most ", want, " independent tasks for agents that work at the same time in separate copies of this repository. Tasks must not edit the same files and must not depend on each other. Each task text must be complete on its own. Use fewer tasks if the job does not split well. Look at the repository first. Answer with only a JSON array of strings.\n\nJob: ", job));
         c.append(" </dev/null 2>/dev/null");
         var t: u8[>..] = [];
-        let h = sys::proc_open(c, top, 0);
+        let h = sys::proc_open_keys(c, top, 0);
         guard h >= 0 else { out.append("cannot start the planner\n"); return false; }
         while sys::proc_read(h, 200, t) == 1 {}
         sys::proc_close(h);

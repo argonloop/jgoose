@@ -43,7 +43,22 @@ extern fn proc_term(h: i32) = "jc_proc_term";
 extern fn proc_close(h: i32) = "jc_proc_close";
 extern fn sandbox_set(spec: const u8[:], hint: const u8[:]) = "jc_sandbox_set"; // NUL-separated jc_run prefix argv; empty spec blocks with hint, or disables with empty hint
 extern fn is_macos() -> i32 = "jc_is_macos";
-extern fn env_scrub(on: i32) = "jc_env_scrub";   // 1: children started from now on get no provider API keys (JGOOSE_KEEP_KEYS=1 keeps them); 0: off
+extern fn env_keys(on: i32) = "jc_env_keys";     // run() and proc_open() withhold the provider API keys from the child, except between 1 and 0
+extern fn hide_keys() = "jc_hide_keys";          // other programs cannot read the provider API keys from this process; first thing in main
+// run() and proc_open() with the provider API keys: only for another jgoose and for a command the user typed.
+// Start a jgoose with "exec": a shell that waits for it would hold the keys where other commands can read them.
+fn run_keys(cmd: const u8[:], cwd: const u8[:], timeout_ms: i64, out: u8[>..]&) -> i32 {
+    env_keys(1);
+    let code = run(cmd, cwd, timeout_ms, out);
+    env_keys(0);
+    return code;
+}
+fn proc_open_keys(cmd: const u8[:], cwd: const u8[:], merge_stderr: i32) -> i32 {
+    env_keys(1);
+    let h = proc_open(cmd, cwd, merge_stderr);
+    env_keys(0);
+    return h;
+}
 extern fn setenv(name: const u8[:], val: const u8[:]) -> i32 = "jc_setenv";     // "" val unsets
 extern fn spawn_detached(cmd: const u8[:], cwd: const u8[:], log: const u8[:]) -> i32 = "jc_spawn_detached";  // own session, output appended to log; pid or -1
 extern fn lock_file_own(path: const u8[:]) -> i32 = "jc_lock_file_own";  // like lock_file, not inherited by children; -1 held by someone, -2 cannot open

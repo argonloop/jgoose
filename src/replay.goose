@@ -18,7 +18,7 @@ let DIR = ".jgoose-replay";
 let MAX_RUNS: i64 = 12;
 let PARALLEL: i64 = 4;
 
-struct Run { model: u8[..160], h: i32, state: i32, t0: f64, secs: f64, cost: f64, ok: bool, finished: bool, kept: bool, gd: u8[..1024], stat: u8[..200] }   // state 0 waiting 1 running 2 over
+struct Run { model: u8[..160], h: i32, step: i64, state: i32, t0: f64, secs: f64, cost: f64, ok: bool, finished: bool, kept: bool, gd: u8[..1024], stat: u8[..200] }   // state 0 waiting 1 running 2 over
 
 // The prompts a person typed: no tool results and none of jgoose's own messages.
 fn prompts(history: const jc::Msg[:], out: const u8[:][>..]&, texts: u8[>..]&) -> i64 {
@@ -80,7 +80,7 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
     for md in split(models, ',') {
         let t = trim(md); guard t.len > 0;
         guard t.len <= 160 else { out.append("model id too long\n"); return false; }
-        for _r in 0..runs { list.push(Run { model: t, h: -1, state: 0, t0: 0.0, secs: 0.0, cost: 0.0, ok: false, finished: false, kept: false, gd: [], stat: [] }); }
+        for _r in 0..runs { list.push(Run { model: t, h: -1, step: 1, state: 0, t0: 0.0, secs: 0.0, cost: 0.0, ok: false, finished: false, kept: false, gd: [], stat: [] }); }
     }
     guard list.len >= 1 && list.len <= MAX_RUNS else { out.append(str("replay does 1 to ", MAX_RUNS, " runs at a time\n")); return false; }
     var o: u8[>..] = [];
@@ -97,6 +97,19 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
     ::write_stderr(str("replaying ", np, " prompt", if np == 1 { "" } else { "s" }, " in ", list.len, " run", if list.len == 1 { "" } else { "s" }, " from ", base[..min(12, base.len)], "\n"));
     var left = list.len;
     let sub = if cwd.len > top.len && starts_with(cwd, top) { cwd[top.len..] } else { "" };
+    // Starts prompt j of run n, which goes on in the session of the prompt before it.
+    fn start(model: const u8[:], n: i64, j: i64) -> i32 {
+        var c: u8[>..] = [];
+        c.append("exec "); mcprpc::shell_quote(c, exe);
+        c.append(" -p - --json --yes --model "); mcprpc::shell_quote(c, model);
+        c.append(if j == 1 { " --session " } else { " --resume " }); c.append(str(tag, "-r", n));
+        var sm: u8[>..] = [];
+        if !sandbox::chosen && (!::env("JGOOSE_SANDBOX", sm) || sandbox::parse_mode(sm) < 0) { c.append(" --sandbox"); }
+        if until.len > 0 && j == np { c.append(" --until "); mcprpc::shell_quote(c, until); }
+        c.append(" < "); mcprpc::shell_quote(c, str(d, "/p", j)); c.append(" > "); mcprpc::shell_quote(c, str(d, "/", n, ".", j, ".json"));
+        c.append(" 2>> "); mcprpc::shell_quote(c, str(keep, "/", tag, "-", n, ".log"));
+        return sys::proc_open_keys(c, str(d, "/", n, sub), 1);
+    }
     while left > 0 {
         var busy = 0; for r in list { if r.state == 1 { busy++; } }
         var n = 0;
@@ -110,25 +123,19 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
                     ::write_stderr(str("run ", n, ": ", trim(o), "\n")); r.state = 2; left--; continue;
                 }
                 o.clear(); brtry::git(w, "rev-parse --absolute-git-dir", o); meta::put(r.gd, trim(o), 1024);   // before anything runs in there
-                var c: u8[>..] = [];
-                for j in 1..np + 1 {
-                    if j > 1 { c.append(" && "); }
-                    mcprpc::shell_quote(c, exe);
-                    c.append(" -p - --json --yes --model "); mcprpc::shell_quote(c, r.model);
-                    c.append(if j == 1 { " --session " } else { " --resume " }); c.append(str(tag, "-r", n));
-                    var sm: u8[>..] = [];
-                    if !sandbox::chosen && (!::env("JGOOSE_SANDBOX", sm) || sandbox::parse_mode(sm) < 0) { c.append(" --sandbox"); }
-                    if until.len > 0 && j == np { c.append(" --until "); mcprpc::shell_quote(c, until); }
-                    c.append(" < "); mcprpc::shell_quote(c, str(d, "/p", j)); c.append(" > "); mcprpc::shell_quote(c, str(d, "/", n, ".", j, ".json"));
-                    c.append(" 2>> "); mcprpc::shell_quote(c, str(keep, "/", tag, "-", n, ".log"));
-                }
                 r.t0 = ::time(); r.state = 1;
-                r.h = sys::proc_open(c, str(w, sub), 1);
+                r.h = start(r.model, n, 1);
                 if r.h < 0 { r.state = 2; left--; }
             } else if r.state == 1 {
                 var junk: u8[>..] = [];
                 if sys::proc_read(r.h, 30, junk) != 1 {
-                    sys::proc_close(r.h); r.state = 2; left--; r.secs = ::time() - r.t0;
+                    let ended_well = sys::proc_exit_code(r.h) == 0;
+                    sys::proc_close(r.h);
+                    if ended_well && r.step < np {
+                        r.step++; r.h = start(r.model, n, r.step);
+                        if r.h >= 0 { continue; }
+                    }
+                    r.state = 2; left--; r.secs = ::time() - r.t0;
                     r.ok = true; var wary = false;
                     for j in 1..np + 1 {
                         var res = brtry::Result { .. };

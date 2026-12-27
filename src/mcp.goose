@@ -299,9 +299,7 @@ fn fail(si: i64, what: const u8[:], err: const u8[:]) {
 fn connect(cfg: const jc::Config&, si: i64) {
     if servers[si].err.len > 0 { return; }
     if !servers[si].http {
-        sys::env_scrub(1);   // a server gets the variables of its own "env" block, not jgoose's provider keys
-        let h = sys::proc_open(servers[si].cmd, cfg.cwd, 0);
-        sys::env_scrub(0);
+        let h = sys::proc_open(servers[si].cmd, cfg.cwd, 0);   // with the variables of its own "env" block, not jgoose's provider keys
         if h < 0 { fail(si, "start", "could not spawn process"); return; }
         servers[si].h = h;
     }
@@ -334,9 +332,7 @@ fn connect(cfg: const jc::Config&, si: i64) {
 fn reopen(cfg: const jc::Config&, si: i64) -> bool {
     if servers[si].h >= 0 { sys::proc_kill(servers[si].h); sys::proc_close(servers[si].h); servers[si].h = -1; }
     servers[si].restarts = servers[si].restarts + 1;
-    sys::env_scrub(1);
     let h = sys::proc_open(servers[si].cmd, cfg.cwd, 0);
-    sys::env_scrub(0);
     if h < 0 { fail(si, "restart", "could not spawn process"); return false; }
     servers[si].h = h;
     var res: u8[>..] = []; var err: u8[>..] = [];

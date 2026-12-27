@@ -24,6 +24,7 @@ import src.jobs;
 import src.doctor;
 
 fn main() {
+    sys::hide_keys();
     let dc = doctor::cli();
     if dc >= 0 { exit(dc); }
     let rc = clicmd::maybe_run();

@@ -66,7 +66,7 @@ fn watch<A>(argv: const A&) -> i32 {
     var o:  u8[>..] = [];
     capture(str("touch ", qs), o);
     var exe: u8[>..] = []; self_path(exe);
-    var run: u8[>..] = []; sq(run, exe); run.append(" -p "); sq(run, task); run.append(extra); run.append(" </dev/null");
+    var run: u8[>..] = []; run.append("exec "); sq(run, exe); run.append(" -p "); sq(run, task); run.append(extra); run.append(" </dev/null");
     // globs are shell patterns, expanded by sh on each poll so new files count
     let probe = str("find", globs, " -newer ", qs, " -type f -print 2>/dev/null | grep -v '/\\.git/' | head -1");
     print(str("watching", globs, " (Ctrl+C stops)"));

@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Added
 - `/login` without an argument lists the sign-in providers (Claude subscription, Azure, custom OAuth) and continues straight into the one you pick. `/login <provider>` works as before.
 
+### Security
+- Checks and builds no longer get your provider API keys: the `--until` and `/until` check, `/try --check`, the checks of `jgoose bench` and the build of `jgoose improve` all run code the model may have written. The same goes for the `git` commands jgoose runs, which can start filter programs set up in the repository. If a check needs a key, `JGOOSE_KEEP_KEYS=1` passes the keys on as before.
+- A command that runs without the sandbox can no longer read the keys from the environment of jgoose, or of a shell between jgoose and a subagent or background run. On Linux, other programs of your account cannot read its memory either, so jgoose leaves no core dump and a debugger cannot attach to it without root.
+
 ## [0.8.0] - 2026-12-27
 
 ### Changed

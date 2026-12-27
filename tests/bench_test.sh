@@ -220,6 +220,7 @@ improve_section() {
 if [ -f FIXED ]; then printf '#!/bin/sh\nprintf WRITE | exec "%s" "\$@"\n' "$bin" > jgoose
 else printf '#!/bin/sh\nexec "%s" "\$@"\n' "$bin" > jgoose; fi
 chmod +x jgoose
+echo "key=[\$OPENAI_API_KEY]" >> "$work/build-key"
 EOF
     echo jgoose > "$R/.gitignore"; git -C "$R" add -A && git -C "$R" commit -qm base
     task "$T" t1 'say hi' 'grep -q "hello from tool" out.txt'
@@ -227,6 +228,7 @@ EOF
     br=$(git -C "$R" branch --list 'improve/*' | tr -d ' *')
     [ "$rc" = 0 ] && echo "$out" | grep -qF 'verdict: better' && [ -n "$br" ] && git -C "$R" show "$br" --stat | grep -qF FIXED
     check $? "a change that passes more tasks is kept on a branch" "$out"
+    [ "$(sort -u "$work/build-key")" = "key=[]" ]; check $? "the build of a proposed change does not get the provider API key" "$(cat "$work/build-key" 2>&1)"
     [ ! -d "$R/.jgoose-improve" ] && [ -z "$(git -C "$R" worktree list | sed 1d)" ] && [ ! -e "$R/FIXED" ]
     check $? "improve cleans up and leaves your files alone" "$(git -C "$R" worktree list; ls -a "$R")"
     out=$(cd "$R" && JGOOSE_HOME="$H" "$bin" improve --tasks "$T" --build-cmd 'sh build.sh' --goal 'BASHCMD: touch NOTHING' 2>&1); rc=$?

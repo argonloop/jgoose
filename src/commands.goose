@@ -620,12 +620,18 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
         return NONE;
     }
     if cmd == "login" || cmd == "logout" {
-        if arg.len == 0 && !oauth::supported(cfg.provider) && cfg.provider != "claude" {
-            if cmd == "login" { ui::info(LOGIN_HELP); }
-            else { ui::info("/logout claude|azure|oauth (choose the provider to sign out of)"); }
+        var picked: u8[>..] = [];
+        if arg.len == 0 && cmd == "login" {
+            // Bare /login: choose the provider, then continue straight into its sign-in.
+            let which = ui::choose("Sign in with", str("Claude subscription (Claude Code CLI)\nAzure OpenAI (device code)  - ", oauth::status("azure"), "\nCustom OAuth (device code)  - ", oauth::status("oauth")));
+            guard which >= 0 else { ui::info("Login cancelled"); return NONE; }
+            picked.append(if which == 0 { "claude" } else if which == 1 { "azure" } else { "oauth" });
+        }
+        else if arg.len == 0 && !oauth::supported(cfg.provider) && cfg.provider != "claude" {
+            ui::info("/logout claude|azure|oauth (choose the provider to sign out of)");
             return NONE;
         }
-        let name = if arg.len > 0 { arg } else { cfg.provider[..] };
+        let name = if picked.len > 0 { picked[..] } else if arg.len > 0 { arg } else { cfg.provider[..] };
         if name == "claude" {
             if cmd == "logout" { oclaude::logout(); return NONE; }
             if oclaude::login() {

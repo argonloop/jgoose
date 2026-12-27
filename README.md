@@ -151,6 +151,8 @@ jgoose ssh --forward-keys devbox                    # also sends your API key en
 
 `Ctrl+O` toggles successful tool previews; failures stay visible. In Minimal and Swarm, click a row or press `Ctrl+N` / `Ctrl+P` to select an edit or agent. `Ctrl+B` toggles the panel. Below 96 columns the panel stacks above chat; below 18 rows it hides. Edits show the last 32 successful writes and edits, not a Git working tree diff. In Minimal the panel appears once there is an edit or a test run to show. The selection is saved as `tui` in `config.json`. Older chat layouts still load until you choose a preset.
 
+In all three, a reply sits on a softly tinted card, also while it streams, with its markdown styled like [Durable Pi](https://earendil.com/posts/pi-durable/)'s terminal client.
+
 `/ui light` and `/ui dark` switch the colors of the three workspaces. Until you choose, jgoose asks the terminal for its background and uses the matching colors, or dark when the terminal does not answer. Your choice is saved as `appearance` in `config.json`. The older layouts are always dark.
 
 **Tools.** `bash`, `read`, `write`, `edit`, `multiedit`, `grep`, `glob`, `ls`, `todo`, `webfetch`, `websearch`, `subagent` (up to 64 child agents per call, 12 at once by default) and any tools from your MCP servers.

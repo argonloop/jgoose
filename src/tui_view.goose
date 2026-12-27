@@ -377,6 +377,8 @@ fn paint(line: const u8[:], out: u8[>..]&) {
         else if starts_with(q, "\x1b[0;") { out.append("\x1b[0m"); out.append(on); out.append("\x1b["); out.append(q[4..]); }
         else if soft(q, out) {}
         else if q == "\x1b[37m" || q == "\x1b[39m" { out.append(pfg); }
+        else if q == "\x1b[39;23m" { out.append("\x1b[23m"); out.append(pfg); }   // end of a highlighted token
+        else if q == "\x1b[24;39m" { out.append("\x1b[24m"); out.append(pfg); }   // end of a link
         else if q == "\x1b[49m" { out.append(pbg); }
         else { out.append(q); }
         i += e;
@@ -511,10 +513,12 @@ fn render_seg(kind: u8, text: const u8[:], width: i64, live: bool, prev: u8 = 0,
             if kind == K_USER { pbg.clear(); tint(pbg); }
             if kind == K_PREV || kind == K_THINK { muted(pfg); }
         }
-        md::code_mode = if st == look::CARDS { 1 } else if st == look::COMPACT { 3 } else { 2 };
-        md::head_rule = st == look::AIRY || st == look::FOCUS;
+        md::card = look::workspace != 0 && kind == K_TEXT;
+        if md::card { pbg.clear(); pfg.clear(); theme::token(theme::REPLY, pbg, true); theme::token(theme::REPLY_TEXT, pfg); }
+        md::code_mode = if md::card { 2 } else if st == look::CARDS { 1 } else if st == look::COMPACT { 3 } else { 2 };
+        md::head_rule = !md::card && (st == look::AIRY || st == look::FOCUS);
         render_styled(kind, text, width, live, prev, next);
-        md::code_mode = 0; md::head_rule = false;
+        md::code_mode = 0; md::head_rule = false; md::card = false;
     }
     pbg.clear(); pfg.clear();
 }
@@ -665,12 +669,14 @@ fn render_styled(kind: u8, text: const u8[:], width: i64, live: bool, prev: u8, 
     if kind == K_TEXT {
         var o: u8[>..] = [];
         let lw = if st == look::CARDS { 7 } else { ind };
-        md::render(text, max(tw - lw - 1, 10), o);
+        md::render(text, max(tw - lw - (if md::card { ind } else { 1 }), 10), o);
         var p1: u8[>..] = []; var p2: u8[>..] = [];
         if st == look::CARDS { p1.append(" "); accent(p1); p1.append("goose"); p1.append(RESET); p1.append(" "); spaces(p2, 7); }
         else { p1.append(lead); p2.append(lead); }
         var first = true;
+        if md::card { emit(lead, "", ""); }   // the card has an empty row above and below the text
         each_split(trim_end(o), '\n') { emit(if first { p1[..] } else { p2[..] }, "", it); first = false; };
+        if md::card { emit(lead, "", ""); }
         return;
     }
     var p1: u8[>..] = []; p1.append(lead); if st == look::CARDS { p1.append("  "); }

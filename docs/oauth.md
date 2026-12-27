@@ -6,7 +6,8 @@ code. Never share that code. Esc cancels polling in the TUI. A successful login
 switches the current session. `/auth` checks local credentials, not remote validity.
 `/logout azure` or `/logout oauth` deletes the matching local credential, not
 remote consent. Without an argument, `/login` lets you pick the provider.
-`/logout` uses the active provider, or shows the choices if it has no sign-in.
+`/logout` signs out of the active provider if that is `claude`, `azure` or
+`oauth`, and otherwise prints its usage.
 
 ## Claude
 

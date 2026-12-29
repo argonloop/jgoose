@@ -40,7 +40,7 @@ cfg="$work/a/config.json"
 open_win a a ""
 say a '/ui'; wait_for a '3. Swarm' 5; check $? "/ui opens the workspace picker" "$(cap a)"
 [ "$(cap a | grep -E '^[╭│╰].*[╮│╯]$' | LC_ALL=C tr -d '\200-\277' | LC_ALL=C awk '{print length($0)}' | LC_ALL=C sort -u | wc -l)" -eq 1 ]; check $? "the box is even" "$(cap a)"
-cap a | grep -F 'Focus' | grep -q '[◜◝◞◟]'; check $? "Focus previews the arc" "$(cap a)"
+cap a | grep -F 'Focus' | grep -qE '⠀⠶⠀|⠰⣿⠆|⢾⣉⡷|⣏⠀⣹|⡁⠀⢈'; check $? "Focus previews the pulse" "$(cap a)"
 key a Down; ccap a | grep -F '207;211;222' | grep -qF 'Minimal'; check $? "Minimal previews mist" "$(ccap a)"
 key a Down; ccap a | grep -F "$lavender" | grep -qF 'Swarm'; check $? "Swarm previews lavender" "$(ccap a)"
 key a Escape; sleep 0.3; ! ccap a | grep -qF "$lavender" && ! grep -qs '"tui"' "$cfg"; check $? "Esc restores colors" "$(ccap a)"
@@ -49,8 +49,8 @@ grep -qs '"tui":"swarm"' "$cfg" && ! grep -Eq '"(ui|theme|spinner)"' "$cfg"; che
 open_win b a "--allow bash"
 ccap b | grep -F 'normal' | grep -qF "$lavender"; check $? "a new window starts with it" "$(ccap b)"
 say b 'BASHCMD: sleep 3'; wait_for b 'Running sleep 3' 5
-seen=$(for _ in 1 2 3 4 5 6 7 8; do cap b | grep -F 'Running sleep 3' | grep -F 'esc to stop' | grep -o '[⣾⣽⣻⢿⡿⣟⣯⣷]'; sleep 0.15; done | LC_ALL=C sort -u | wc -l)
-[ "$seen" -ge 2 ]; check $? "Swarm ring moves while a command runs" "$seen shapes, $(cap b)"
+seen=$(for _ in 1 2 3 4 5 6 7 8; do cap b | grep -F 'Running sleep 3' | grep -F 'esc to stop' | grep -oE '⢌⣉⢎⣉|⣉⡱⣉⡱|⣉⢎⣉⢎|⡱⣉⡱⣉|⢎⣉⢎⣉'; sleep 0.15; done | LC_ALL=C sort -u | wc -l)
+[ "$seen" -ge 2 ]; check $? "Swarm helix moves while a command runs" "$seen shapes, $(cap b)"
 wait_for b 'Done in' 8
 mkdir -p "$work/old"
 printf '{"tui":"mission","theme":"gold","spinner":"square","ui":"cards"}' > "$work/old/config.json"

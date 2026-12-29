@@ -32,7 +32,7 @@ fn apply(view: i64) {
     if !theme::chosen { theme::light = view != 0 && theme::term_light; }
     cur = if view == MINIMAL { COMPACT } else { AIRY };
     theme::color = theme::index_color(if view == QUIET { "mint" } else if view == MINIMAL { "mist" } else { "lavender" });
-    theme::shape = theme::index_shape(if view == QUIET { "arc" } else if view == MINIMAL { "breathing" } else { "ring" });
+    theme::shape = theme::index_shape(if view == QUIET { "rattle-pulse" } else if view == MINIMAL { "waverows" } else { "helix" });
 }
 fn rows(out: u8[>..]&) {
     for i in 0..LABELS.len {

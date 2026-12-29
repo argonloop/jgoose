@@ -5,11 +5,13 @@ import src.types;
 import src.markdown;
 import src.config;
 import src.theme;
+import src.look;
 
 var fails = 0;
 fn check(ok: bool, what: const u8[:]) { if !ok { print("FAIL ", what); fails++; } else { print("ok   ", what); } }
 fn rd(p: const u8[:]) -> u8[>..] { var t: u8[>..] = []; ::read_file(p, t); return t; }
 fn spin(t: f64) -> u8[>..] { var o: u8[>..] = []; theme::spin(t, o); return o; }
+fn loader(t: f64) -> u8[>..] { var o: u8[>..] = []; theme::loader(t, o); return o; }
 fn paint(role: i64) -> u8[>..] { var o: u8[>..] = []; theme::paint(role, o); return o; }
 
 fn main() {
@@ -34,6 +36,21 @@ fn main() {
             check(moves >= 8 && narrow, str(theme::SHAPES[s], " moves and is one column wide, ", if tc == 1 { "24-bit" } else { "256 colors" }));
         }
     }
+
+    // ---- status line loader ----
+    for s in 0..theme::SHAPES.len {
+        theme::shape = s;
+        var moves = 0; var fits = true; var prev = loader(0.0);
+        for i in 1..60 { let n = loader(i * 0.05); if n[..] != prev[..] { moves++; } if md::vis_width(n) != theme::loader_cols() { fits = false; } prev = copy(n); }
+        check(moves >= 8 && fits, str(theme::SHAPES[s], " loader moves and keeps its width of ", theme::loader_cols()));
+    }
+    look::apply(look::QUIET);
+    check(theme::loader_cols() == 3 && ends_with(loader(0.0), "⠀⠶⠀") && ends_with(loader(0.19), "⠰⣿⠆"), "Focus uses the rattles pulse, 180 ms a frame");
+    look::apply(look::MINIMAL);
+    check(theme::loader_cols() == 4 && ends_with(loader(0.0), "⠖⠉⠉⠑") && ends_with(loader(0.1), "⡠⠖⠉⠉"), "Minimal uses waverows, 90 ms a frame");
+    look::apply(look::SWARM);
+    check(theme::loader_cols() == 4 && ends_with(loader(0.0), "⢌⣉⢎⣉") && ends_with(loader(0.09), "⣉⡱⣉⡱"), "Swarm uses helix, 80 ms a frame");
+    look::workspace = 0; look::cur = 0; theme::choose("default");
 
     // ---- config.json ----
     var home: u8[>..] = []; ::env("JGOOSE_HOME", home);

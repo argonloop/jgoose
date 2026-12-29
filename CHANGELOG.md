@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-29
+
 ### Added
 - `/login` without an argument lists the sign-in providers (Claude subscription, Azure, custom OAuth) and continues straight into the one you pick. `/login <provider>` works as before.
 
@@ -203,7 +205,8 @@ Security release: everyone on 0.3.1 should update.
 
 First public release: full-screen chat, headless mode (`-p`, `--json`), file/shell/search tools, undo, hooks, MCP, subagents, Anthropic, OpenAI and OpenRouter providers. macOS universal and static Linux x86_64/arm64 binaries.
 
-[Unreleased]: https://github.com/argonloop/jgoose/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/argonloop/jgoose/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/argonloop/jgoose/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/argonloop/jgoose/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/argonloop/jgoose/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/argonloop/jgoose/compare/v0.5.0...v0.6.0

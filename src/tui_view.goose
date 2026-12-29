@@ -1286,7 +1286,7 @@ fn draw_picker(f: u8[>..]&, h: i64, w: i64) -> i64 {
 }
 
 // The running turn in n rows from row: the square loader with the step, the numbers and the last result beside it.
-// With another shape, or when n is 1, all of it is one line behind a one-column spinner.
+// With another shape, or when n is 1, all of it is one line behind the loader of that shape, 1 to 4 columns wide.
 fn draw_step(f: u8[>..]&, row: i64, n: i64, w: i64) {
     let t = ::clock();
     var step: u8[>..] = [];
@@ -1310,9 +1310,10 @@ fn draw_step(f: u8[>..]&, row: i64, n: i64, w: i64) {
         var tail: u8[>..] = []; tail.append("\x1b[2m · ");
         if pk_preview || tlane::has_event(t) { tail.append(RESET); tail.append(last); } else { tail.append(nums); tail.append(" · esc to stop\x1b[0m"); }
         for r in 0..n { goto(f, row + r, 1); f.append("\x1b[K"); }
-        goto(f, row + n / 2, 1); f.append("  "); theme::spin(t, f); f.append("\x1b[0m ");
-        let sw = min(vcols(step), max(w - 5 - vcols(tail), 10));
-        trunc(f, step, sw); f.append(RESET); trunc(f, tail, max(w - 5 - sw, 0)); f.append(RESET);
+        goto(f, row + n / 2, 1); f.append("  "); theme::loader(t, f); f.append("\x1b[0m ");
+        let room = w - 4 - theme::loader_cols();
+        let sw = min(vcols(step), max(room - vcols(tail), 10));
+        trunc(f, step, sw); f.append(RESET); trunc(f, tail, max(room - sw, 0)); f.append(RESET);
         return;
     }
     var g: u8[>..] = []; theme::paint(theme::SPINNER, g);

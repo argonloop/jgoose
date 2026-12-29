@@ -5,9 +5,10 @@ import std;
 let COLORS = ["gold", "lavender", "sky", "mint", "peach", "mist"];
 let COLORS_ABOUT = ["Gold and blue, the default", "Calm and neutral purple", "Cool blue, like a classic developer tool",
                     "Fresh and light green", "Warm, close to orange", "Almost grey, colour only when something needs you"];
-let SHAPES = ["square", "breathing", "arc", "moon", "filling", "pulse", "ring"];
+let SHAPES = ["square", "breathing", "arc", "moon", "filling", "pulse", "ring", "rattle-pulse", "waverows", "helix"];
 let SHAPES_ABOUT = ["A bar slides round a small square, the default", "One dot fades in and out", "A thin arc runs round",
-                    "A half-filled circle turns", "The circle fills, then empties", "A dot grows and shrinks", "A gap runs round a ring"];
+                    "A half-filled circle turns", "The circle fills, then empties", "A dot grows and shrinks", "A gap runs round a ring",
+                    "A ring spreads from the centre", "A wave rolls across", "Two strands twist"];
 
 // What a colour is for: columns of RGB.
 let SPINNER: i64 = 0;
@@ -31,6 +32,12 @@ let FILLING = ["○", "◔", "◑", "◕", "●", "◕", "◑", "◔"];
 let PULSE = ["·", "•", "●", "•"];
 let RING = ["⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷"];
 let BREATH = [100, 90, 75, 55, 40, 30, 40, 55, 75, 90];   // brightness of the breathing dot, percent
+// Status line loaders of the workspaces, 3 or 4 columns wide. Frames and intervals from https://github.com/vyfor/rattles (MIT or Apache-2.0).
+let RATTLE_PULSE = ["⠀⠶⠀", "⠰⣿⠆", "⢾⣉⡷", "⣏⠀⣹", "⡁⠀⢈"];
+let WAVEROWS = ["⠖⠉⠉⠑", "⡠⠖⠉⠉", "⣠⡠⠖⠉", "⣄⣠⡠⠖", "⠢⣄⣠⡠", "⠙⠢⣄⣠", "⠉⠙⠢⣄", "⠊⠉⠙⠢",
+                "⠜⠊⠉⠙", "⡤⠜⠊⠉", "⣀⡤⠜⠊", "⢤⣀⡤⠜", "⠣⢤⣀⡤", "⠑⠣⢤⣀", "⠉⠑⠣⢤", "⠋⠉⠑⠣"];
+let HELIX = ["⢌⣉⢎⣉", "⣉⡱⣉⡱", "⣉⢎⣉⢎", "⡱⣉⡱⣉", "⢎⣉⢎⣉", "⣉⡱⣉⡱", "⣉⢎⣉⢎", "⡱⣉⡱⣉",
+             "⢎⣉⢎⣉", "⣉⡱⣉⡱", "⣉⢎⣉⢎", "⡱⣉⡱⣉", "⢎⣉⢎⣉", "⣉⡱⣉⡱", "⣉⢎⣉⢎", "⡱⣉⡱⣉"];
 
 var color:     i64  = 0;
 var shape:     i64  = 0;
@@ -140,16 +147,28 @@ fn paint(role: i64, out: u8[>..]&, bright: i64 = 100) {
 }
 
 // The one-column spinner at time t, coloured. The square has no one-column form, so braille dots stand in for it.
+// The wide loaders have none either: arc, breathing and ring stand in for rattle-pulse, waverows and helix.
 fn spin(t: f64, out: u8[>..]&) {
     let ms = (t * 1000.0) as i64;
-    if shape == 1 { paint(SPINNER, out, BREATH[ms / 110 % BREATH.len]); out.append("●"); return; }
+    if shape == 1 || shape == 8 { paint(SPINNER, out, BREATH[ms / 110 % BREATH.len]); out.append("●"); return; }
     paint(SPINNER, out);
-    out.append(if shape == 2 { ARC[ms / 130 % ARC.len] }
+    out.append(if shape == 2 || shape == 7 { ARC[ms / 130 % ARC.len] }
                else if shape == 3 { MOON[ms / 160 % MOON.len] }
                else if shape == 4 { FILLING[ms / 170 % FILLING.len] }
                else if shape == 5 { PULSE[ms / 200 % PULSE.len] }
-               else if shape == 6 { RING[ms / 90 % RING.len] }
+               else if shape == 6 || shape == 9 { RING[ms / 90 % RING.len] }
                else { BRAILLE[ms / 100 % BRAILLE.len] });
+}
+
+// The status line loader at time t, coloured, and its width in columns. Shapes without a wide form use the one-column spinner.
+fn loader_cols() -> i64 { return if shape == 7 { 3 } else if shape == 8 || shape == 9 { 4 } else { 1 }; }
+fn loader(t: f64, out: u8[>..]&) {
+    if loader_cols() == 1 { spin(t, out); return; }
+    let ms = (t * 1000.0) as i64;
+    paint(SPINNER, out);
+    out.append(if shape == 7 { RATTLE_PULSE[ms / 180 % RATTLE_PULSE.len] }
+               else if shape == 8 { WAVEROWS[ms / 90 % WAVEROWS.len] }
+               else { HELIX[ms / 80 % HELIX.len] });
 }
 
 // Applies legacy theme words: a colour, a shape, both, or "default". Changes nothing and returns false on an unknown word.

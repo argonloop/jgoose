@@ -79,13 +79,13 @@ let REPLY_MUTED:  i64 = 19;     // fences, quotes, rules, link targets
 let REPLY_LINK:   i64 = 20;
 // Backgrounds of the other rows in the chat, one per type. Like REPLY they are faint: close to the window background.
 // The 256 colours have no faint dark tints, only greys, so there some types share a shade.
-let ROW_USER:     i64 = 21;     // blue
-let ROW_THINK:    i64 = 22;     // violet
-let ROW_TOOL:     i64 = 23;     // gold
-let ROW_OUTPUT:   i64 = 24;     // grey
-let ROW_INFO:     i64 = 25;     // cyan
-let ROW_ERROR:    i64 = 26;     // red
-let TOKENS:       i64 = 27;
+let ROW_USER:   i64 = 21;       // blue
+let ROW_THINK:  i64 = 22;       // violet
+let ROW_TOOL:   i64 = 23;       // gold
+let ROW_OUTPUT: i64 = 24;       // grey
+let ROW_INFO:   i64 = 25;       // cyan
+let ROW_ERROR:  i64 = 26;       // red
+let TOKENS:     i64 = 27;
 let TOKEN_RGB = [0x1f1d1a, 0x2b2824, 0x25231f, 0x3a3328, 0xd8d0c4, 0xaaa093, 0x7e7568, 0x62ded1, 0xcfd3de, 0xcdb8f5,
                  0x95bcff, 0x83dba8, 0xefc27c, 0xff929a, 0xffaf87,
                  0x1f2a20, 0xf2eeee, 0xff8997, 0xc9a87c, 0xb39c86, 0x8ec5ff,

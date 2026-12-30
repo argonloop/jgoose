@@ -47,7 +47,7 @@ fn group_note(src: const u8[:], gid: const u8[:], ts: i64, msg: const u8[:]) -> 
 // The same as expect, for a session whose group is G1=.
 fn expect_group(line: const u8[:], want: const u8[:], what: const u8[:]) {
     var out: u8[>..] = [];
-    var v: u8[>..] = [];
+    var v:   u8[>..] = [];
     if sig::accept(line, OWN, "", "G1=", 1000, out) { v.append("got: "); v.append(out); } else { v.append("ignored"); }
     check(v == want, what, v);
 }

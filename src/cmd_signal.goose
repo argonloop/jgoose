@@ -8,7 +8,7 @@ import src.ui;
 import src.tui_view;
 import src.signal;
 
-let NOTICE = "signal-cli makes its own TLS connections. jgoose cannot enforce post-quantum key exchange for them; its own connections are not affected.";
+let NOTICE = "signal-cli makes its own TLS connections, and jgoose cannot enforce post-quantum key exchange for them. Version 0.14.10 on macOS used classical key exchange when tested on 2026-12-30. The connections jgoose makes itself are not affected.";
 
 fn show_status() {
     var s: u8[>..] = []; sig::status(s);

@@ -58,7 +58,8 @@ let LINK_SCRIPT = """
         exit 0
     fi
     echo "This computer will be able to read new messages of the whole Signal account."
-    echo "signal-cli makes its own TLS connections; jgoose cannot enforce post-quantum key exchange for them."
+    echo "signal-cli makes its own TLS connections, and jgoose cannot enforce post-quantum key exchange for them."
+    echo "Version 0.14.10 on macOS used classical key exchange when tested on 2026-12-30."
     echo "On your phone: Signal > Settings > Linked devices > Link new device, then scan this code."
     echo "Waiting for the code..."
     signal-cli --config "$DIR" link -n jgoose | while IFS= read -r line; do

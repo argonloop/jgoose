@@ -306,7 +306,7 @@ This is enforced, not just offered. jgoose offers only ML-KEM groups, so a serve
 
 `jgoose update` is an exception: github.com does not support ML-KEM yet, so the installer it runs downloads the release with your system's `curl` over classical TLS and checks its SHA-256. jgoose says so and asks first. Homebrew uses its own connections.
 
-The optional [Signal link](#signal) is another exception: `signal-cli` is a separate program that makes its own TLS connections. jgoose cannot enforce ML-KEM for them, a classical fallback would not be reported, and what they negotiate has not been measured. `JGOOSE_PQ_TLS` does not apply to them. It runs only after `jgoose signal link` or `/signal on`, and both say so. jgoose's own connections are not affected.
+The optional [Signal link](#signal) is another exception: `signal-cli` is a separate program that makes its own TLS connections. jgoose cannot enforce ML-KEM for them and does not report what they negotiate. When tested on 2026-12-30 with `signal-cli` 0.14.10 from Homebrew on macOS, they were **not post-quantum**: both the connection that links a device (`chat.signal.org`) and the one `/signal on` opens (`grpc.chat.signal.org`) used classical X25519. `signal-cli` did not offer ML-KEM on either, although both servers accepted it from another client. Other versions and platforms have not been tested. Signal's end-to-end encryption of the messages is a separate layer inside TLS and was not part of this test. `JGOOSE_PQ_TLS` does not apply to these connections. It runs only after `jgoose signal link` or `/signal on`, and both say so. jgoose's own connections are not affected.
 
 ```sh
 jgoose --tls-info                # TLS library and the active policy

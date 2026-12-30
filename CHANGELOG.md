@@ -5,7 +5,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ## [Unreleased]
 
 ### Added
-- Use an open jgoose session from Signal on your phone. `jgoose signal link` links this computer to your Signal account once, and `/signal on` creates a Signal group for the session, with only you in it. Prompts you write there run in the session, the final answer comes back, and approval questions can be answered with a code that works once. If Signal refuses the group, Note to Self is used instead. It is off by default and needs `signal-cli` and `qrencode`. `signal-cli` makes its own TLS connections, for which jgoose cannot enforce post-quantum key exchange; read [docs/security.md](docs/security.md#signal-link) before you link an account.
+- Use an open jgoose session from Signal on your phone. `jgoose signal link` links this computer to your Signal account once, and `/signal on` creates a Signal group for the session, with only you in it. Prompts you write there run in the session, the final answer comes back, and approval questions can be answered with a code that works once. If Signal refuses the group, Note to Self is used instead. It is off by default and needs `signal-cli` and `qrencode`. `signal-cli` makes its own TLS connections, for which jgoose cannot enforce post-quantum key exchange; version 0.14.10 from Homebrew on macOS used classical X25519 when tested on 2026-12-30. Read [docs/security.md](docs/security.md#signal-link) before you link an account.
 - `jgoose doctor` checks the optional Signal link: whether `signal-cli` is installed and only you can open the key folder.
 
 ### Changed

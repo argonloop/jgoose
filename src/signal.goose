@@ -44,6 +44,7 @@ var place:      u8[>..] = []; // end of the working directory, shown in the grou
 var keys:       u8[>..] = []; // the Signal key directory
 var group_req:  i64     = 0;  // request id of the updateGroup that is under way
 var hello_id:   i64     = 0;  // request id of the first message to a saved group, 0 for a new one
+var check_req:  i64     = 0;  // request id of the listGroups that checks the saved group, 0 when none is under way
 var last_err:   u8[>..] = []; // why the link went off, or why a message was not sent
 var since_ms:   i64     = 0;  // messages sent before this are ignored
 var next_id:    i64     = 3;
@@ -61,7 +62,9 @@ var ask_code:   u8[>..] = [];    // the code that answers it, empty when there i
 var ask_answer: i32     = 0;     // what the phone answered
 var ask_first:  i64     = 0;     // request ids of the messages that carry the question: ask_first <= id < ask_last
 var ask_last:   i64     = 0;     // 0: no question is open on the phone
-var last_code:  i64     = -1;
+var ask_left:   i64     = 0;     // parts of the question that signal-cli has not confirmed yet
+var ask_held:   i32     = 0;     // an answer that came before all parts were confirmed
+var used_codes: u8[>..] = [];    // 1 for every code that was given out since jgoose started
 
 // ---- JSON access ----
 
@@ -184,7 +187,7 @@ fn answer_of(text: const u8[:], code: u8[>..]&) -> i32 {
     return if head == "yes" { YES } else { NO };
 }
 
-fn clear_ask() { ask_code.clear(); ask_answer = NONE; ask_first = 0; ask_last = 0; }
+fn clear_ask() { ask_code.clear(); ask_answer = NONE; ask_first = 0; ask_last = 0; ask_left = 0; ask_held = NONE; }
 
 // Sends an approval question to the phone: what is asked and the full text to approve. False when only the laptop can
 // answer it. A question that was opened must be closed with close_ask.
@@ -200,13 +203,17 @@ fn ask(question: const u8[:], body: const u8[:]) -> bool {
     var v: i64 = 0;
     for c in b { v = v * 256 + c; }
     v = v % 10000;
-    if v == last_code { v = (v + 1) % 10000; }   // a late answer to the question before must not fit this one
-    last_code = v;
+    if used_codes.len == 0 { used_codes.resize(10000, 0); }
+    var tries = 0;
+    while tries < 10000 && used_codes[v] != 0 { v = (v + 1) % 10000; tries++; }   // a late answer to an earlier question must not fit this one
+    if tries == 10000 { send("Approval needed on the laptop."); return false; }
+    used_codes[v] = 1;
     var code: u8[>..] = []; format_int(code, v, 10, 4, '0');
     let p = if owner.len > 0 || group.len > 0 { "" } else { "g " };
     let first = next_id;
     if !send(str(question, "\n\n", body, "\n\nReply \"", p, "yes ", code, "\" to allow this once, or \"", p, "no ", code, "\".")) { return false; }
     ask_first = first; ask_last = next_id;
+    ask_left = ask_last - ask_first;
     ask_code.append(code);
     return true;
 }
@@ -228,6 +235,7 @@ fn take(msg: const u8[:]) {
         if ask_code.len == 0 { send("No question is open for that code. Nothing was approved."); }
         else if code.len == 0 { send("Add the code from the question. Nothing was approved."); }
         else if code[..] != ask_code[..] { send("That code does not fit the open question. Nothing was approved."); }
+        else if ask_left > 0 { ask_held = ans; }       // counts once every part of the question is confirmed, see handle
         else { ask_answer = ans; ask_code.clear(); }   // tv::pick takes the answer, close_ask replies
         return;
     }
@@ -373,7 +381,7 @@ fn greet() {
 
 // Asks Signal for a new group with only the user in it. handle() takes the reply.
 fn create_group() {
-    group.clear(); hello_id = 0;
+    group.clear(); hello_id = 0; check_req = 0;
     var name: u8[>..] = []; name.append("jgoose");
     if place.len > 0 { name.append(": "); name.append(place); }
     var p: u8[>..] = [];
@@ -393,24 +401,54 @@ fn open_chat() {
     var g: u8[>..] = [];
     if !load_group(sid, g) { create_group(); return; }
     group.clear(); group.append(g);
+    check_req = 0;
     state = ON;
-    hello_id = next_id;   // when this message is refused, the group is gone and a new one is made
+    hello_id = next_id;   // when this message is refused, check_group looks whether the group is gone
     greet();
 }
 
-// Moves the link to the group of the session that is open now. Call it only while no turn is running, and before next():
-// a message written for the old session must not run in the new one.
+// The first message to the saved group failed. That can be temporary, so ask signal-cli whether the user is still in the
+// group. handle() takes the reply; until then the saved group stays in use.
+fn check_group(code: i64) {
+    hello_id = 0;
+    last_err.clear(); last_err.append(str("a message to the phone was not sent (error ", code, ")"));
+    var p: u8[>..] = []; p.push('{'); json::format_key(p, "account"); json::format_string(p, account); p.push('}');
+    check_req = next_id; next_id++;
+    if !request(check_req, "listGroups", p) { fail("signal-cli stopped while checking the group"); }
+}
+
+// True when the listGroups result (an array) shows that the user is not in group id any more. False when it is no list.
+fn group_gone(list: const u8[:], id: const u8[:]) -> bool {
+    guard list.len > 0 && list[0] == '[' else { return false; }
+    var gone = true;
+    var r = json::reader(list);
+    json::each_element(r) {
+        let a = r.pos; json::skip(r);
+        let e = trim(list[a..r.pos]);
+        var g: u8[>..] = []; var member: u8[>..] = [];
+        if string_of(e, "id", g) && g[..] == id {
+            mcprpc::raw_member(e, "isMember", member);
+            gone = trim(member) == "false";
+        }
+    };
+    return gone;
+}
+
+// Moves the link to the session that is open now, and to its group unless an owner is set. Call it only while no turn is
+// running, and before next(): a message written for the old session must not run in the new one.
 fn follow(cfg: const jc::Config&) {
-    guard state == ON && owner.len == 0 && sid != cfg.session_id else { return; }
+    guard state != OFF && sid != cfg.session_id else { return; }
     let dropped = inbox.len > 0;
     inbox.clear();
-    if group.len > 0 { send("The laptop switched to another session. Messages here are ignored until this one is open again."); }
+    guard state == ON else { return; }   // still connecting: the rest follows once the link is on
+    if owner.len > 0 { send("The laptop switched to another session. New messages go to that one."); }
+    else if group.len > 0 { send("The laptop switched to another session. Messages here are ignored until this one is open again."); }
     if dropped && state == ON { send("Waiting messages were dropped."); }
     guard state == ON else { return; }   // a failed send ends the link
     sid.clear(); sid.append(cfg.session_id);
     place_of(cfg.cwd, place);
     since_ms = (::time() * 1000.0) as i64;
-    open_chat();
+    if owner.len == 0 { open_chat(); }
 }
 
 // ---- connection ----
@@ -428,7 +466,7 @@ fn stop() {
     state = OFF;
     buf.clear(); inbox.clear(); account.clear(); own.clear(); owner.clear();
     group.clear(); sid.clear(); place.clear(); keys.clear();
-    group_req = 0; hello_id = 0;
+    group_req = 0; hello_id = 0; check_req = 0;
     clear_ask();   // an open question can still be answered on the laptop
 }
 
@@ -535,7 +573,18 @@ fn handle(line: const u8[:]) {
         greet();
         return;
     }
-    if id == hello_id && hello_id > 0 && bad && state == ON { create_group(); return; }   // the saved group is gone
+    if id == hello_id && hello_id > 0 && bad && state == ON { check_group(code); return; }
+    if id == check_req && check_req > 0 && state == ON {
+        check_req = 0;
+        var groups: u8[>..] = []; mcprpc::raw_member(line, "result", groups);
+        if !bad && group_gone(groups, group) { last_err.clear(); create_group(); }
+        return;
+    }
+    if !bad && id >= ask_first && id < ask_last {   // a part of the question has arrived
+        if ask_left > 0 { ask_left--; }
+        if ask_left == 0 && ask_held != NONE { ask_answer = ask_held; ask_held = NONE; ask_code.clear(); }
+        return;
+    }
     if id >= ID_SEND && bad {
         last_err.clear(); last_err.append(str("a message to the phone was not sent (error ", code, ")"));
         if id >= ask_first && id < ask_last {   // a part of the question is missing on the phone

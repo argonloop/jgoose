@@ -78,6 +78,13 @@ echo "$out" | grep -q "^warn signal: signal-cli is not installed" && [ $rc = 0 ]
 out=$(PATH="$work/sigbin" JGOOSE_SIGNAL_ACCOUNT=+15550100123 JGOOSE_SIGNAL_OWNER=+15550199999 "$bin" doctor 2>&1)
 has "$out" "JGOOSE_SIGNAL_ACCOUNT" && has "$out" "JGOOSE_SIGNAL_OWNER" && ! has "$out" "5550100123" && ! has "$out" "5550199999"; check $? "the Signal variables are named, the phone numbers are not shown" "$out"
 [ ! -e "$work/started" ]; check $? "doctor does not start signal-cli"
+# A private folder of another user needs root to set up. One that is private but not writable takes the same path.
+if [ "$(id -u)" = 0 ]; then echo "skip a Signal key folder that cannot be written (root can write everywhere)"; else
+    chmod 500 "$JGOOSE_HOME/signal"
+    out=$(PATH="$work/sigbin" "$bin" doctor 2>&1); rc=$?
+    echo "$out" | grep -q "^FAIL signal: .*cannot be written by you" && [ $rc = 1 ]; check $? "a private Signal key folder that you cannot write to is a FAIL line" "rc=$rc $out"
+    chmod 700 "$JGOOSE_HOME/signal"
+fi
 rm -rf "$JGOOSE_HOME/signal"; echo x > "$JGOOSE_HOME/signal"
 out=$(PATH="$work/sigbin" "$bin" doctor 2>&1); rc=$?
 echo "$out" | grep -q "^FAIL signal: .*is not a folder" && [ $rc = 1 ]; check $? "a signal entry that is a file is a FAIL line" "rc=$rc $out"

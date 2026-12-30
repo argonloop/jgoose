@@ -1126,15 +1126,18 @@ fn pick(title: const u8[:], items: const u8[:], sep: u8, filter: bool, numbered:
     var by_phone = false;
     // A question can open while the user is typing their next message. Keys already on their way must not answer it
     // (a typed '1' would approve a command), so they go to the composer until the keyboard is quiet for a moment.
-    // A paste that is still arriving is not quiet, however long its gaps are.
+    // A paste that is still arriving is not quiet, however long its gaps are. The phone can answer or stop meanwhile: the
+    // loop below then takes that before it reads a key.
     if numbered && !pk_preview {
         draw();
         loop {
             let k = read_key(SETTLE_MS);
+            if k == KEY_ESC || k == 3 { pk_on = false; draw(); return -1; }
+            if k != KEY_NONE && k != KEY_EOF && k != 13 { edit_key(k); }
+            sig::poll();
+            if sig::stop_asked || sig::ask_answer != sig::NONE { break; }
             if k == KEY_NONE && pasting { continue; }
             guard k != KEY_NONE && k != KEY_EOF else { break; }
-            if k == KEY_ESC || k == 3 { pk_on = false; draw(); return -1; }
-            if k != 13 { edit_key(k); }
             draw_soon();
         }
     }

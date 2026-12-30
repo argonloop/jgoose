@@ -63,6 +63,11 @@ fn test_group_filter() {
     expect_group(direct(OTHER, 2000, "fix it"), "ignored", "group: direct message from another person");
     expect(group_note(ME, "G1=", 2000, "g hi"), "", "ignored", "Note to Self mode: a group does not count");
 
+    check(!sig::group_gone("[{\"id\":\"G1=\",\"isMember\":true}]", "G1="), "group gone: no, still a member", "");
+    check(sig::group_gone("[{\"id\":\"G2=\",\"isMember\":true},{\"id\":\"G1=\",\"isMember\":false}]", "G1="), "group gone: yes, not a member any more", "");
+    check(sig::group_gone("[{\"id\":\"G2=\",\"isMember\":true}]", "G1="), "group gone: yes, not in the list", "");
+    check(!sig::group_gone("", "G1=") && !sig::group_gone("{}", "G1="), "group gone: unknown without a list", "");
+
     var p: u8[>..] = [];
     sig::place_of("/home/me/lab/jgoose", p);
     check(p == "lab/jgoose", "group name: last two folders", p);
@@ -164,6 +169,18 @@ fn test_answers() {
           && sig::answer_of("yesterday", c) == sig::NONE, "answer: other texts are not answers", c);
 }
 
+// What signal-cli answers to request id: sent, or an error.
+fn sent_reply(id: i64, ok: bool) {
+    if ok { sig::handle(str("{\"jsonrpc\":\"2.0\",\"result\":{\"timestamp\":1},\"id\":", id, "}")); }
+    else { sig::handle(str("{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-1,\"message\":\"x\"},\"id\":", id, "}")); }
+}
+// Confirms every part of the open question.
+fn confirm_ask() {
+    var id = sig::ask_first;
+    let end = sig::ask_last;
+    while id < end { sent_reply(id, true); id++; }
+}
+
 // Approval questions. The link must be on.
 fn test_ask() {
     sig::from_phone = false;
@@ -178,6 +195,8 @@ fn test_ask() {
     sig::take(str("yes ", wrong)); sig::take("yes");
     check(sig::ask_answer == sig::NONE, "ask: a wrong or missing code approves nothing", "");
     sig::take(str("yes ", code));
+    check(sig::ask_answer == sig::NONE, "ask: an answer does not count before the question is confirmed", "");
+    confirm_ask();
     check(sig::ask_answer == sig::YES, "ask: the right code approves", "");
     sig::take(str("no ", code));
     check(sig::ask_answer == sig::YES && sig::ask_code.len == 0, "ask: a code works once", "");
@@ -187,6 +206,7 @@ fn test_ask() {
     var code2: u8[>..] = []; code2.append(sig::ask_code);
     sig::take(str("yes ", code));
     check(second && code2 != code && sig::ask_answer == sig::NONE, "ask: the code of an earlier question does not fit", "");
+    confirm_ask();
     sig::take(str("no ", code2));
     check(sig::ask_answer == sig::NO, "ask: no denies", "");
     sig::close_ask(false);
@@ -207,6 +227,28 @@ fn test_ask() {
     sig::handle(failed);
     sig::take(str("yes ", code4));
     check(fourth && sig::ask_last == 0 && sig::ask_answer == sig::NONE, "ask: a question that was not delivered cannot be answered", "");
+
+    // a question in two parts: the answer comes first, then the second part is confirmed and the first one fails
+    var two: u8[>..] = [];
+    i = 0; while i < 3000 { two.push('c'); i++; }
+    let fifth = sig::ask("Run this?", two);
+    var code5: u8[>..] = []; code5.append(sig::ask_code);
+    let part = sig::ask_first;
+    check(fifth && sig::ask_left == 2, "ask: a long question has two parts to confirm", str(sig::ask_left));
+    sig::take(str("yes ", code5));
+    sent_reply(part + 1, true);
+    check(sig::ask_answer == sig::NONE, "ask: one confirmed part of two is not enough", "");
+    sent_reply(part, false);
+    check(sig::ask_answer == sig::NONE && sig::ask_held == sig::NONE && sig::ask_last == 0, "ask: a failed part drops the answer that was held", "");
+
+    // only one code was never given out: it is the next one, and after it only the laptop can approve
+    i = 0; while i < 10000 { sig::used_codes[i] = 1; i++; }
+    sig::used_codes[1234] = 0;
+    let sixth = sig::ask("Run this?", "ls");
+    check(sixth && sig::ask_code == "1234", "ask: a code is never given out twice", sig::ask_code);
+    sig::close_ask(false);
+    check(!sig::ask("Run this?", "ls") && sig::ask_code.len == 0, "ask: without an unused code only the laptop can approve", sig::ask_code);
+    sig::used_codes.clear();
 
     var m: u8[>..] = [];
     check(!sig::next(m), "ask: answers never become prompts", m);
@@ -290,17 +332,50 @@ fn test_group() {
     check(sig::group == "G1=" && wait_req("🪿 Connected", TO1, 3) && count_req("updateGroup", "updateGroup") == 2, "group: a new connection makes no new group", sig::group);
     sig::stop();
 
-    // the saved group does not take messages any more
+    // the first message fails, but the user is still in the group
+    sys::setenv("FAKE_MODE", "flaky");
+    err.clear();
+    check(sig::start(cfg, err), "group error: start", err);
+    var i = 0;
+    while i < 200 && (count_req("listGroups", "listGroups") < 1 || sig::check_req != 0) { sig::poll(); ::sleep_ms(50); i++; }
+    check(sig::state == sig::ON && sig::group == "G1=" && sig::check_req == 0, "group error: the saved group is kept", sig::group);
+    check(count_req("listGroups", "listGroups") == 1 && count_req("updateGroup", "updateGroup") == 2, "group error: membership is checked, no new group is made", "");
+    check(find(sig::last_err, "not sent (error -1)") >= 0, "group error: the failed message is reported", sig::last_err);
+    sig::stop();
+
+    // the user is not in the saved group any more
     sys::setenv("FAKE_MODE", "gone");
     err.clear();
     check(sig::start(cfg, err), "group gone: start", err);
-    var i = 0;
+    i = 0;
     while i < 200 && sig::group != "G3=" { sig::poll(); ::sleep_ms(50); i++; }
     check(sig::state == sig::ON && sig::group == "G3=", "group gone: a new one is made", sig::group);
     check(wait_req("🪿 Connected", TO3, 1), "group gone: first message in the new one", "");
     var g: u8[>..] = [];
     check(sig::load_group("S1", g) && g == "G3=", "group gone: the new one is saved", g);
     sig::stop();
+
+    // jgoose has its own number: no group, but a waiting prompt must not run in another session either
+    sys::setenv("FAKE_MODE", "group");
+    sys::setenv("JGOOSE_SIGNAL_OWNER", OTHER);
+    err.clear();
+    check(sig::start(cfg, err), "owner: start", err);
+    settle();
+    check(sig::state == sig::ON && sig::group.len == 0, "owner: connected without a group", sig::group);
+    sig::handle(direct(OTHER, LATE, "old task"));
+    let had = inbox_count();
+    cfg.session_id.clear(); cfg.session_id.append("S2");
+    sig::follow(cfg);
+    m.clear();
+    check(had == 1 && !sig::next(m), "owner: waiting messages of the old session are dropped", m);
+    check(sig::state == sig::ON && sig::sid == "S2" && sig::group.len == 0, "owner: the link follows the session without a group", sig::sid);
+    check(wait_req("switched to another session", "\"recipient\":[", 1) && wait_req("Waiting messages were dropped", "\"recipient\":[", 1), "owner: the phone is told", "");
+    sig::handle(direct(OTHER, LATE, "new task"));
+    m.clear();
+    check(sig::next(m) && m == "new task", "owner: new messages run in the new session", m);
+    check(count_req("updateGroup", "updateGroup") == 3, "owner: no group is created", "");
+    sig::stop();
+    sys::setenv("JGOOSE_SIGNAL_OWNER", "");
 
     var o: u8[>..] = [];
     sys::run(str("ls -l ", DIR, "/keys/jgoose-groups | cut -c1-10"), "", 5000, o);
@@ -321,6 +396,9 @@ fn test_link() {
                 *subscribeReceive*)
                     if [ "$FAKE_MODE" = crash ]; then exit 3; fi
                     echo '{"jsonrpc":"2.0","result":0,"id":2}' ;;
+                *listGroups*)
+                    member=true; if [ "$FAKE_MODE" = gone ]; then member=false; fi
+                    echo '{"jsonrpc":"2.0","result":[{"id":"G1=","name":"jgoose","isMember":'"$member"'}],"id":'"$id"'}' ;;
                 *updateGroup*)
                     if [ "$FAKE_MODE" = senderr ]; then
                         echo '{"jsonrpc":"2.0","error":{"code":-1,"message":"No group for +15550100123"},"id":'"$id"'}'
@@ -330,7 +408,7 @@ fn test_link() {
                         echo '{"jsonrpc":"2.0","result":{"groupId":"G'"$n"'=","timestamp":1},"id":'"$id"'}'
                     fi ;;
                 *'"groupId":"G1="'*)
-                    if [ "$FAKE_MODE" = gone ]; then echo '{"jsonrpc":"2.0","error":{"code":-1,"message":"Not a member"},"id":'"$id"'}'; fi ;;
+                    if [ "$FAKE_MODE" = gone ] || [ "$FAKE_MODE" = flaky ]; then echo '{"jsonrpc":"2.0","error":{"code":-1,"message":"Not a member"},"id":'"$id"'}'; fi ;;
                 *noteToSelf*)
                     if [ "$FAKE_MODE" = senderr ]; then echo '{"jsonrpc":"2.0","error":{"code":-1,"message":"Failed to send to +15550100123"},"id":'"$id"'}'; fi ;;
             esac

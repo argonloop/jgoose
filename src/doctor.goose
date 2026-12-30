@@ -137,6 +137,11 @@ fn check_signal(cfg: const jc::Config&, out: u8[>..]&) {
         row(out, "FAIL", "signal", str(shown, " can be opened by other users (mode ", o, "); run: chmod 700 ", shown));
         return;
     }
+    // The mode does not name the owner: a private folder of another user looks the same, but cannot be used.
+    if sys::can_write(d) != 1 {
+        row(out, "FAIL", "signal", str(shown, " cannot be written by you (another owner, or read-only): /signal on cannot connect"));
+        return;
+    }
     if !cli { row(out, "warn", "signal", "signal-cli is not installed: /signal on cannot connect"); return; }
     row(out, "ok", "signal", str("signal-cli found; only you can open ", shown, " (the link itself is not checked)"));
 }

@@ -201,6 +201,23 @@ group_case() {
     in_group grp G2= "🪿 Connected" 2 && [ "$(grep -cF '"updateGroup"' "$work/grp/requests")" = 2 ]
     report grp $? "/signal off and on uses the same group again"; }
 
+empty_case() {
+    open_win empty; phone empty "g EMPTYREPLY"
+    replied empty "🪿 Failed: the model ended its turn with an empty reply" 20 && ! got empty "Done, without a text answer"
+    report empty $? "an empty reply is reported to the phone as an error"; }
+# Somebody types on the laptop without a pause, from before the question opens until after the phone has answered it.
+typing_case() {
+    local c t
+    open_win typing
+    ( for _ in $(seq 300); do tmux -L "$sock" send-keys -t typing -l x; sleep 0.1; done ) 2>/dev/null &
+    t=$!
+    phone typing "g BASHCMD: touch ran"
+    c=$(question typing) && sleep 1 && phone typing "g yes $c" && replied typing "🪿 Approved." 5 \
+        && kill -0 "$t" 2>/dev/null && file_there "$work/typing/proj/ran"
+    report typing $? "the phone can answer while somebody types on the laptop"
+    kill "$t" 2>/dev/null; wait "$t" 2>/dev/null; }
+
 prompt_case; queue_case; stop_case; approval_case; yes_case; laptop_case; long_case; refused_case; end_case; group_case
+empty_case; typing_case
 ! grep -q 5550100123 "$work/screens"; report ask $? "the phone number is never on screen"
 [ $fails = 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

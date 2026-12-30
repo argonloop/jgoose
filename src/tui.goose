@@ -199,9 +199,10 @@ fn send(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, text: const
 
 var sig_seen: i32 = 0;   // the link state last shown in the chat
 
-// Moves the link to the group of the open session after /clear, /resume or the session picker. Only between turns.
+// Moves the link to the open session after /clear, /resume or the session picker. Only between turns. Also while the
+// link is still connecting and with an owner: prompts waiting for the old session are dropped then too.
 fn phone_follow(cfg: const jc::Config&) {
-    guard sig::state == sig::ON && sig::owner.len == 0 && sig::sid != cfg.session_id else { return; }
+    guard sig::state != sig::OFF && sig::sid != cfg.session_id else { return; }
     sig::follow(cfg);
     sig_seen = -1;   // phone_poll shows the new chat, or why the link broke
 }
@@ -245,6 +246,10 @@ fn phone_turn(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, text:
         reply.append("Failed"); if e.len > 0 { reply.append(": "); reply.append(e); }
     } else if agent::turn_denied { reply.append("Stopped: a tool call was denied."); }
     else if sys::tool_cancelled { reply.append("Stopped."); }
+    else if agent::last_is_empty(history) {   // the turn counts as finished, but the chat shows an error
+        var e: u8[>..] = []; last_error(mark, e);
+        reply.append("Failed: "); reply.append(if e.len > 0 { e[..] } else { "the model ended its turn with an empty reply" });
+    }
     else {
         for m in history {   // the text of the last message
             reply.clear();

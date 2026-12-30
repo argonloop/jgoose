@@ -1,6 +1,6 @@
 # Sessions at rest, signatures and the audit log
 
-The post-quantum TLS policy for connections is in the [README](../README.md#post-quantum-tls). This page is about what jgoose stores on disk.
+The post-quantum TLS policy for connections is in the [README](../README.md#post-quantum-tls). This page is about what jgoose stores on disk, and about the optional [Signal link](#signal-link).
 
 ```sh
 jgoose keys init        # or /keys init: ML-KEM-768 + ML-DSA-65 keys in ~/.jgoose/keys (dir 0700, private keys 0600)
@@ -13,3 +13,19 @@ Once keys exist (or with `JGOOSE_ENCRYPT=1`, which creates them), every saved se
 Every tool call is appended to `~/.jgoose/audit/<session>.jsonl` as `{ts, tool, input_sha256, output_sha256, is_error, prev, hash}` with `hash = SHA-256(prev || line)`. `/audit` shows the last entries, and `/audit verify` reports the first modified, removed or reordered record. With keys, the chain head is signed with ML-DSA, which also catches records cut off the end.
 
 Caveats. The private keys live on the same disk, unencrypted, under the same account. The encryption therefore protects session files that are copied, synced or backed up without `~/.jgoose/keys`; it does not protect against anyone who can read your account's files. The same holds for signatures and the audit log: they detect accidental or third-party edits, but someone with your account can re-sign. Only file contents are encrypted, not names, sizes or timestamps. `/keys init --force` replaces keys and leaves older sealed sessions unreadable. These features need OpenSSL 3.5 or newer; a build against an older libcrypto reports them as unavailable. If keys exist or `JGOOSE_ENCRYPT=1` is set, the save fails when encryption cannot be completed. Without either, sessions are saved as plain JSON.
+
+## Signal link
+
+`jgoose signal link` adds this computer to your Signal account as a linked device, and `/signal on` connects one open session to it. How to use it is in the [README](../README.md#signal).
+
+**What it can read.** A linked device receives the new messages of the whole account, not only Note to Self. While connected, `signal-cli` passes them to jgoose, which drops everything that is not addressed to it: they are not shown, saved or sent to the model. To keep your own chats off this computer, link a separate number and set `JGOOSE_SIGNAL_OWNER`.
+
+**Where the keys are.** In `~/.jgoose/signal` (or `JGOOSE_SIGNAL_DIR`), a folder only your account can open. `jgoose keys init` does not encrypt them. Whoever can read that folder can act as the linked device, and that includes commands the model runs: the sandbox limits writes and the network, not reads. Leave the folder out of backups and synced folders.
+
+**Who can prompt and approve.** Anyone who can write to Note to Self from your account: a person holding your unlocked phone, and every other device or program linked to the account. jgoose checks the account, not the device. The code in an approval question makes sure that an answer fits the question that is open now. It is not a password, because it can be read in Note to Self on all those devices. With `JGOOSE_SIGNAL_OWNER` the same holds for the owner's account.
+
+**What a phone prompt can do.** It runs in the open session with that session's permissions. Whatever runs there without a question (`--yes`, `--allow`, accept edits, saved rules) also runs without one for the phone. Slash commands, `!shell` and `#memory` lines are refused, and `@file` attaches nothing. A yes from the phone allows one call.
+
+**What leaves this computer.** Answers, errors and the full text of approval questions, which can contain code or secrets. They go through Signal and stay in the chat on your devices until you delete them there. `signal-cli` makes its own TLS connections, for which jgoose cannot enforce post-quantum key exchange (see the [README](../README.md#post-quantum-tls)).
+
+**To undo it,** type `/signal off`, remove `jgoose` on your phone under Signal > Settings > Linked devices, then delete `~/.jgoose/signal`.

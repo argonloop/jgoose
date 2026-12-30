@@ -24,6 +24,7 @@ import src.mcp;
 import src.hooks;
 import src.clipboard;
 import src.cmd_sandbox;
+import src.cmd_signal;
 import src.cmd_audit;
 import src.cmd_models;
 import src.router;
@@ -53,7 +54,7 @@ let NAMES = ["help", "model", "resume", "clear", "compact", "undo", "cost", "ui"
              "cls", "rewind", "sessions", "save", "unsave", "rename", "todos", "git",
              "commit", "commit-push", "merge", "plan", "improve", "refactor", "shed", "orchestrate", "review", "fix", "triage", "btw",
              "init", "memory", "permissions", "plan-mode",
-             "export", "copy", "fallback", "mcp", "hooks",
+             "export", "copy", "fallback", "mcp", "hooks", "signal",
              "sandbox", "audit", "keys", "budget", "router", "effort", "thinking", "local", "branch", "try", "compare",
              "until", "guard", "rules", "receipt", "jobs", "version", "id", "quit", "exit"];
 let SHORT = ["Show commands, or /help <command>", "Pick a model (picker), or /model <id>[@provider]", "List or resume sessions (/resume <id>)",
@@ -74,7 +75,7 @@ let SHORT = ["Show commands, or /help <command>", "Pick a model (picker), or /mo
              "Toggle plan mode (read-only research and planning)",
              "Write the session as markdown (/export [path])", "Copy the last answer to the clipboard",
              "Show/set the fallback model (/fallback <model>|off)",
-             "Show MCP servers and tools", "Show configured tool hooks",
+             "Show MCP servers and tools", "Show configured tool hooks", "Connect this session to Signal on your phone (/signal on|off|status)",
              "Sandbox for tools (/sandbox on|off|status)", "Tamper-evident activity log (/audit verify)", "Post-quantum keys (/keys init|show)",
              "Session spending cap (/budget <usd>|off)", "Pick cheap or strong model per turn (/router on|off)",
              "How hard the model thinks (/effort low|medium|high|off)", "How much reasoning to show (/thinking short|full)", "Use a local model (/local [model])",
@@ -155,7 +156,7 @@ fn long_help(name: const u8[:], out: u8[>..]&) -> bool {
     else if name == "plan-mode" { out.append("/plan-mode\nToggle plan mode: read-only research and planning, write/edit/bash are refused."); }
     else if name == "thinking" { out.append("/thinking\nShow the current setting.\n\n/thinking short\nShow reasoning as a 3-sentence summary (the default).\n\n/thinking full\nShow the whole reasoning text. Saved in config.json."); }
     else if name == "ui" { out.append("/ui [focus|minimal|swarm|light|dark]  (also /tui, /themes)\nPreview with ↑↓, Enter to save, Esc to cancel. Press 1–3 to switch directly.\nFocus: quiet chat with clickable tool previews. Minimal: compact chat with optional edits and tests. Swarm: agents and tasks.\nCtrl+O toggles tool output. In Minimal and Swarm, Ctrl+B toggles the panel and Ctrl+N/P selects a row.\n/ui light and /ui dark switch the colours of the workspaces. Dark is the default."); }
-    else if cmdsb::help(name, out) || cmdau::help(name, out) || cmdmd::help(name, out) || cmdbr::help(name, out) || cmdtr::help(name, out) {}
+    else if cmdsb::help(name, out) || cmdsig::help(name, out) || cmdau::help(name, out) || cmdmd::help(name, out) || cmdbr::help(name, out) || cmdtr::help(name, out) {}
     else {
         for u in UNAVAILABLE { if u == name { out.append(str("/", name, "\nNot available in jgoose.")); return true; } }
         return false;
@@ -248,7 +249,7 @@ let GROUPS = ["Session\tresume sessions clear compact rewind branch save unsave 
               "Changes and git\tundo git commit commit-push merge review try compare",
               "Agent tasks\tplan plan-mode orchestrate improve refactor shed fix triage btw until receipt jobs todos",
               "Safety\tpermissions rules sandbox guard hooks audit keys",
-              "Setup\thelp ui config auth login logout init memory mcp version"];
+              "Setup\thelp ui config auth login logout init memory mcp signal version"];
 fn help_row(out: u8[>..]&, name: const u8[:]) {
     for i in 0..NAMES.len {
         if NAMES[i] == name {
@@ -845,6 +846,7 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
         return NONE;
     }
     if cmd == "sandbox" { return cmdsb::run(cfg, history, usage, cmd, arg, prompt); }
+    if cmd == "signal" { return cmdsig::run(cfg, history, usage, cmd, arg, prompt); }
     if cmd == "audit" || cmd == "keys" { return cmdau::run(cfg, history, usage, cmd, arg, prompt); }
     if cmd == "budget" || cmd == "router" || cmd == "effort" || cmd == "local" { return cmdmd::run(cfg, history, usage, cmd, arg, prompt); }
     if cmd == "until" || cmd == "guard" || cmd == "rules" || cmd == "receipt" || cmd == "jobs" { return cmdtr::run(cfg, cmd, arg); }

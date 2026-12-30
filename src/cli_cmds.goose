@@ -1,4 +1,4 @@
-// Scripting subcommands: `jgoose watch`, `jgoose hook`, `jgoose ssh`. OWNER: cli lane.
+// Scripting subcommands: `jgoose watch`, `jgoose hook`, `jgoose ssh`, `jgoose signal link`. OWNER: cli lane.
 namespace clicmd;
 import std;
 import os;
@@ -27,6 +27,8 @@ fn maybe_run() -> i32 {
     if a[1] == "watch" { return watch(a); }
     if a[1] == "hook" { return hook(a); }
     if a[1] == "ssh" { return ssh(a); }
+    // Anything longer is a prompt that happens to start with "signal".
+    if a[1] == "signal" && (a.len == 2 || (a.len == 3 && a[2] == "link")) { return signal_link(a.len == 3); }
     if a[1] == "update" {
         var rest: const u8[:][>..] = []; for i in 2..a.len { rest.push(a[i]); }
         if update::ours(rest) { return update::cli(rest); }
@@ -35,6 +37,48 @@ fn maybe_run() -> i32 {
 }
 
 fn self_path(out: u8[>..]&) { sys::self_exe(out); if out.len == 0 { out.append("jgoose"); } }
+
+// ---- signal link ----
+// Links signal-cli to the user's Signal account as a secondary device. The key directory is the one sig::start uses.
+// The link URI grants access to the account: it goes to qrencode on stdin (printf is a shell builtin), so it is in no
+// argument list, file or log. Phone numbers are not shown. signal-cli does not get the provider API keys.
+let LINK_SCRIPT = """
+    set -eu
+    umask 077
+    unset ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY
+    DIR="${JGOOSE_SIGNAL_DIR:-${JGOOSE_HOME:-$HOME/.jgoose}/signal}"
+    for tool in signal-cli qrencode; do
+        command -v "$tool" >/dev/null 2>&1 || { echo "jgoose: $tool is missing (brew install $tool)" >&2; exit 1; }
+    done
+    mkdir -p "$DIR"
+    chmod 700 "$DIR"
+    accounts() { signal-cli --config "$DIR" listAccounts 2>/dev/null | grep -c '+' || true; }
+    if [ "$(accounts)" != 0 ]; then
+        echo "Already linked. Type /signal on in a jgoose session."
+        exit 0
+    fi
+    echo "This computer will be able to read new messages of the whole Signal account."
+    echo "signal-cli makes its own TLS connections; jgoose cannot enforce post-quantum key exchange for them."
+    echo "On your phone: Signal > Settings > Linked devices > Link new device, then scan this code."
+    echo "Waiting for the code..."
+    signal-cli --config "$DIR" link -n jgoose | while IFS= read -r line; do
+        case "$line" in
+            sgnl://*|tsdevice:*) printf '%s' "$line" | qrencode -t ANSIUTF8 ;;
+        esac
+    done
+    if [ "$(accounts)" != 0 ]; then
+        echo "Linked. Clear this terminal, then type /signal on in a jgoose session."
+    else
+        echo "jgoose: not linked (the code may have expired). Run jgoose signal link again." >&2
+        exit 1
+    fi
+""";
+
+fn signal_link(link: bool) -> i32 {
+    guard link else { err("usage: jgoose signal link"); return 2; }
+    guard sys::isatty(1) != 0 else { err("signal link: run this directly in a terminal, without a pipe or redirect"); return 1; }
+    return shell(LINK_SCRIPT);
+}
 
 // ---- watch ----
 fn watch<A>(argv: const A&) -> i32 {

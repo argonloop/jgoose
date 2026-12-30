@@ -13,6 +13,7 @@ import src.tui_lanes;
 import src.theme;
 import src.look;
 import src.tui_workspace;
+import src.signal;
 
 // Transcript segment kinds.
 let K_USER: u8 = 1; let K_TEXT: u8 = 2; let K_THINK: u8 = 3;
@@ -1079,6 +1080,7 @@ fn pick(title: const u8[:], items: const u8[:], sep: u8, filter: bool, numbered:
     pk_items.clear(); pk_items.append(items); pk_sep = sep; pk_filter = filter; pk_q.clear();
     pk_sel = if pk_preview { max(look::workspace - 1, 0) } else { 0 };
     var result = -1;
+    var by_phone = false;
     // A question can open while the user is typing their next message. Keys already on their way must not answer it
     // (a typed '1' would approve a command), so they go to the composer until the keyboard is quiet for a moment.
     // A paste that is still arriving is not quiet, however long its gaps are.
@@ -1097,9 +1099,23 @@ fn pick(title: const u8[:], items: const u8[:], sep: u8, filter: bool, numbered:
         if pk_preview { look::apply(pk_sel + 1); }
         draw();
         var k = KEY_NONE;
-        while k == KEY_NONE { k = read_key(if pk_preview { 60 } else { 200 }); if k == KEY_NONE { draw(); } }
+        while k == KEY_NONE && !sig::stop_asked && sig::ask_answer == sig::NONE {
+            k = read_key(if pk_preview { 60 } else { 200 });
+            sig::poll();
+            if k == KEY_NONE { draw(); }
+        }
+        // The phone stopped the turn: close without an answer, even if a key came at the same moment. The flag stays
+        // set, so the rest of the turn stops too; tui::turn clears it.
+        if sig::stop_asked { break; }
         var idx: i64[>..] = []; var o: i64[>..] = []; var e: i64[>..] = [];
         pk_visible(idx, o, e);
+        // Answered on the phone (only an approval sent by sig::ask can be): yes is the first option, "once", and no is the
+        // last one. The options between them allow more than this call and stay on the laptop.
+        if k == KEY_NONE {
+            by_phone = true;
+            if idx.len > 0 { result = if sig::ask_answer == sig::YES { idx[0] } else { idx[idx.len - 1] }; }
+            break;
+        }
         if k == KEY_EOF || k == KEY_ESC || k == 3 { break; }
         if k == KEY_UP || k == 16 || (k == 18 && filter) { pk_sel = max(pk_sel - 1, 0); continue; }
         if k == KEY_DOWN || k == 14 || k == 9 { pk_sel = min(pk_sel + 1, max(idx.len - 1, 0)); continue; }
@@ -1112,6 +1128,7 @@ fn pick(title: const u8[:], items: const u8[:], sep: u8, filter: bool, numbered:
             if k >= 32 && k < 256 && k != 127 { pk_q.push(k as u8); pk_sel = 0; continue; }
         }
     }
+    if !by_phone { sig::ask_answer = sig::NONE; }   // the laptop was first: an answer that came with the key does not count
     pk_on = false;
     if !pk_preview { draw(); }
     return result;
@@ -1886,6 +1903,7 @@ fn focus_footer(f: u8[>..]&, w: i64, pct: i64) {
     l.append(if mode == 1 { " accept edits " } else if mode == 2 { " plan " } else { " normal " });
     var cost: u8[>..] = []; format_flt(cost, live.cost_usd, 3);
     surface(l); muted(l); l.append("  ");
+    if sig::state == sig::ON { l.append("signal  "); }   // the phone can send prompts
     let fit = w - cols(l) - cols(cost) - 6;   // what the cost and the margins leave for the model
     trunc_dots(l, short_model(), max(6, min(fit, max(w / 3, 24))));
     // A note on the right needs its own room: the context meter gives way first, then the cost.
@@ -2194,6 +2212,7 @@ fn draw() {
         if note.len > 0 { right.append("\x1b[33m"); right.append(note); right.append("\x1b[0m"); }
         else {
             right.append(pc); right.append(str("◔ ", pct, "% ctx")); right.append("\x1b[0;2m · ");
+            if sig::state == sig::ON { right.append("signal · "); }
             if live.cost_usd > 0.0 { var c: u8[>..] = []; format_flt(c, live.cost_usd, 3); right.append(str("$", c, " · ")); }
             let hint = if busy { "esc interrupt" }
                        else if file_popup() { "tab insert file" }

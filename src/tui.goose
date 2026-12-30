@@ -20,6 +20,7 @@ import src.tui_attach;
 import src.pricing;
 import src.hooks;
 import src.mcp;
+import src.signal;
 
 var hist:      u8[>..];   // sent inputs, each followed by 0x00
 var hist_idx:  i64 = -1;  // entry being shown while browsing, -1 = draft
@@ -156,12 +157,14 @@ fn turn(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, msg: const 
     tlane::turn_start();
     sys::tool_cancelled = false; tv::turn_failed = false;   // a cancel of an earlier turn must not hide an error of this one
     tv::busy = true; tv::scroll = 0; tv::draw();
+    sig::stop_asked = false; sig::working = true;
     agent::save_steps = keep;   // a side question is taken out of the history again below
     let finished = agent::run_turn(cfg, history, tv::live);
     agent::save_steps = true;
     tv::turn_failed = !finished && !sys::tool_cancelled;   // stopped by the user is not failed
     usage = tv::live;
     tv::busy = false;
+    sig::working = false; sig::stop_asked = false;   // a stop that came too late must not end the next turn
     refresh_location(cfg);
     tlane::turn_end((::clock() - tv::turn_t0) as i64, if tv::turn_failed { tlane::FAILED } else if !finished { tlane::STOPPED } else if agent::turn_denied { tlane::DENIED } else { tlane::DONE });
     tv::lc_dirty = true;   // segments rendered as "live" (streaming reasoning) get their final form
@@ -190,6 +193,58 @@ fn send(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, text: const
     var nimg = 0; for b in msg.blocks { if b.kind == jc::IMAGE { nimg++; } }
     if nimg > 0 { ui::info(str("  attached ", nimg, " image", if nimg > 1 { "s" } else { "" })); }
     turn(cfg, history, usage, msg, true);
+}
+
+// ---------- Signal ----------
+
+var sig_seen: i32 = 0;   // the link state last shown in the chat
+
+// Reads new messages from the phone and shows when the link comes up or breaks.
+fn phone_poll() {
+    sig::poll();
+    guard sig::state != sig_seen else { return; }
+    sig_seen = sig::state;
+    if sig::state == sig::ON { var s: u8[>..] = []; sig::status(s); ui::info(s); }
+    else if sig::state == sig::OFF && sig::last_err.len > 0 { ui::error(str("Signal: ", sig::last_err)); }
+}
+
+// The last error row the transcript got after byte mark.
+fn last_error(mark: i64, out: u8[>..]&) {
+    guard tv::tr.len > mark else { return; }
+    var seg: u8[>..] = [];   // one row as stored: 0x01, kind, text
+    for c in tv::tr[mark..] {
+        if c == 1 {
+            if seg.len > 2 && seg[1] == tv::K_ERR { out.clear(); out.append(seg[2..]); }
+            seg.clear();
+        }
+        seg.push(c);
+    }
+    if seg.len > 2 && seg[1] == tv::K_ERR { out.clear(); out.append(seg[2..]); }
+}
+
+// Runs one prompt from the phone and sends the outcome back. The text goes to the model as it is: no !shell, no
+// #memory, and @file attaches nothing, because on the laptop that reads any file without asking.
+fn phone_turn(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, text: const u8[:]) {
+    tv::add(tv::K_USER, str("[Signal] ", text));
+    let mark = tv::tr.len;
+    let um = user_msg(text);
+    sig::from_phone = true;   // approval questions of this turn also go to the phone
+    turn(cfg, history, usage, um, true);
+    sig::from_phone = false;
+    var reply: u8[>..] = [];
+    if tv::turn_failed {
+        var e: u8[>..] = []; last_error(mark, e);
+        reply.append("Failed"); if e.len > 0 { reply.append(": "); reply.append(e); }
+    } else if agent::turn_denied { reply.append("Stopped: a tool call was denied."); }
+    else if sys::tool_cancelled { reply.append("Stopped."); }
+    else {
+        for m in history {   // the text of the last message
+            reply.clear();
+            if m.role == jc::ASSISTANT { for b in m.blocks { if b.kind == jc::TEXT { reply.append(b.text); } } }
+        }
+        if trim(reply).len == 0 { reply.clear(); reply.append("Done, without a text answer."); }
+    }
+    if !sig::send(reply) { ui::error("the answer was not sent to the phone: Signal is not connected"); }
 }
 
 // /model with no argument: searchable picker, direct models (Claude account, local, Anthropic, OpenAI) first, then OpenRouter.
@@ -274,6 +329,8 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
             send(cfg, history, usage, full);
             continue;
         }
+        var phone: u8[>..] = [];
+        if !tv::pasting && sig::next(phone) { phone_turn(cfg, history, usage, phone); continue; }
         tv::draw();
         last_size = sys::term_size();
         var k = tv::KEY_NONE;
@@ -281,7 +338,10 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
             k = tv::read_key(200);
             let sz = sys::term_size();
             if sz != last_size { last_size = sz; tv::full_clear = true; tv::draw(); }
+            phone_poll();
+            if k == tv::KEY_NONE && !tv::pasting && sig::inbox.len > 0 { break; }
         }
+        if k == tv::KEY_NONE { continue; }   // a message from the phone is waiting
         if k == tv::KEY_EOF { break; }
         if k != 3 { armed = false; tv::note.clear(); }
         var popup: u8[>..] = [];
@@ -365,4 +425,5 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
         tv::edit_key(k);
     }
     tv::leave();
+    sig::stop();
 }

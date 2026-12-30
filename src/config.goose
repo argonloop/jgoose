@@ -299,6 +299,7 @@ fn usage() {
     print("  watch <glob>... -p TASK [--yes] [--debounce ms]   rerun TASK headlessly when matching files change");
     print("  hook install|uninstall pre-commit [--task T] [--force]   review staged diffs; a reply starting BLOCK stops the commit");
     print("  ssh [--forward-keys] HOST [args...]   copy or install jgoose on HOST, then run it there over ssh -t");
+    print("  signal link                        link jgoose to your Signal account (QR code); then /signal on in a session");
     print("  update [--yes]                     update jgoose the way it was installed (Homebrew or install.sh)");
     print("  keys init|show                     ML-KEM-768 + ML-DSA-65 keys; when present, sessions are saved encrypted and signed");
     print("  audit [verify] [SESSION]           show or verify the hash-chained tool audit log");
@@ -316,6 +317,7 @@ fn usage() {
     print("     JGOOSE_BUDGET=<usd>  spend cap   JGOOSE_ROUTER=1  cheap/strong model router   JGOOSE_CONTEXT_WINDOW=<tokens>");
     print("     JGOOSE_DEBUG_LOG=<file>  one line per model request: address, status, time. No keys, prompts or answers");
     print("     JGOOSE_PQ_TLS=require|prefer|off  post-quantum (ML-KEM) TLS key exchange, default require");
+    print("     JGOOSE_SIGNAL_DIR=<dir>  Signal keys   JGOOSE_SIGNAL_ACCOUNT=<number>  which linked account   JGOOSE_SIGNAL_OWNER=<number>  your number, if jgoose has its own");
     print("config: ~/.jgoose/config.json {provider, model, base_url, max_tokens, context_window, fallback_model, budget, router, router_cheap, router_strong}");
 }
 

@@ -5,6 +5,7 @@ import os;
 import json;
 import src.sys;
 import src.tui_view;
+import src.signal;
 import src.tui_workspace;
 import src.tui_lanes;
 import src.tools;
@@ -289,7 +290,11 @@ fn tick() { if tv::active { tv::draw_soon(); } }
 // return true after Esc / Ctrl+C. Plain mode never cancels. A cancel also marks the running tool
 // cancelled, which ends the turn (the agent loop clears the mark before each tool and reads it after).
 fn poll_cancel() -> bool {
-    guard tv::active && tv::poll_cancel() else { return false; }
+    guard tv::active else { return false; }
+    sig::poll();   // the phone can stop the turn too
+    let key = tv::poll_cancel();
+    let phone = sig::take_stop();
+    guard key || phone else { return false; }
     sys::tool_cancelled = true;
     return true;
 }
@@ -298,12 +303,16 @@ fn poll_cancel() -> bool {
 // Returns the chosen index, or -1 if cancelled (Esc). Plain mode: numbered prompt on stdin.
 // OWNER: chatbox lane (TUI version: arrow-key selectable box).
 // body: the full text to approve. The chat window shows it inside the box, plain mode prints it under the question.
-fn choose(q: const u8[:], options: const u8[:], body: const u8[:] = "") -> i64 {
+// phone_q, phone_body: set for approvals that may also be answered on the phone (see sig::ask): the question and the full
+// text, nothing shortened. The first option must then mean "yes, once" and the last one "no".
+fn choose(q: const u8[:], options: const u8[:], body: const u8[:] = "", phone_q: const u8[:] = "", phone_body: const u8[:] = "") -> i64 {
     if tv::active {
+        let asked = phone_q.len > 0 && sig::ask(phone_q, phone_body);
         let r = tv::pick(q, options, '\n', false, true, body);
         var label: u8[>..] = [];
         var i = 0;
         each_split(options, '\n') { if i == r { label.append(it); } i++; };
+        if asked { sig::close_ask(r >= 0 && r < i - 1); }   // i: number of options, the last one is "no"
         var about: u8[>..] = [];   // the box is gone after the answer, so the transcript keeps a short form of the body
         if body.len > 0 { about.push(' '); oneline(about, body, 100); }
         tv::add(tv::K_INFO, str("  ", q, about, " → ", if r >= 0 { label[..] } else if body.len > 0 { "denied" } else { "cancelled" })); tv::draw();

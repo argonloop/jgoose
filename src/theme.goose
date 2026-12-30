@@ -77,19 +77,31 @@ let REPLY_ACCENT: i64 = 17;     // headings, list marks
 let REPLY_CODE:   i64 = 18;     // inline code
 let REPLY_MUTED:  i64 = 19;     // fences, quotes, rules, link targets
 let REPLY_LINK:   i64 = 20;
-let TOKENS:       i64 = 21;
+// Backgrounds of the other rows in the chat, one per type. Like REPLY they are faint: close to the window background.
+// The 256 colours have no faint dark tints, only greys, so there some types share a shade.
+let ROW_USER:     i64 = 21;     // blue
+let ROW_THINK:    i64 = 22;     // violet
+let ROW_TOOL:     i64 = 23;     // gold
+let ROW_OUTPUT:   i64 = 24;     // grey
+let ROW_INFO:     i64 = 25;     // cyan
+let ROW_ERROR:    i64 = 26;     // red
+let TOKENS:       i64 = 27;
 let TOKEN_RGB = [0x1f1d1a, 0x2b2824, 0x25231f, 0x3a3328, 0xd8d0c4, 0xaaa093, 0x7e7568, 0x62ded1, 0xcfd3de, 0xcdb8f5,
                  0x95bcff, 0x83dba8, 0xefc27c, 0xff929a, 0xffaf87,
-                 0x3a2e2c, 0xf2eeee, 0xff8997, 0xc9a87c, 0xb39c86, 0x8ec5ff,
+                 0x1f2a20, 0xf2eeee, 0xff8997, 0xc9a87c, 0xb39c86, 0x8ec5ff,
+                 0x212733, 0x28232f, 0x2d2917, 0x262626, 0x1a2a30, 0x35211f,
                  0xfafaf8, 0xeef0f3, 0xf4f5f7, 0xd0ece8, 0x1f242c, 0x525b69, 0x76808c, 0x00625c, 0x3d4450, 0x6b3fa0,
                  0x1950aa, 0x0f622d, 0x7d4800, 0xaa1928, 0x873714,
-                 0xf6ebe6, 0x1f242c, 0xa61e3c, 0x7a4a00, 0x6b5847, 0x1950aa];
+                 0xeff7f0, 0x1f242c, 0xa61e3c, 0x7a4a00, 0x6b5847, 0x1950aa,
+                 0xe9f0fb, 0xf3eefa, 0xfaf4e2, 0xf1f2f3, 0xe8f5f7, 0xfceceb];
 let TOKEN_256 = [234, 236, 235, 237, 252, 247, 243, 80, 252, 183,
                  111, 115, 222, 210, 216,
-                 236, 255, 211, 180, 144, 117,
+                 235, 255, 211, 180, 144, 117,
+                 236, 234, 236, 235, 234, 237,
                  231, 255, 255, 254, 235, 240, 244, 23, 238, 55,
                  25, 22, 94, 124, 88,
-                 255, 235, 125, 94, 240, 25];
+                 194, 235, 125, 94, 240, 25,
+                 189, 225, 230, 255, 195, 224];
 var light:      bool = false; // use the light set
 var chosen:     bool = false;   // the user picked light or dark (config.json or /ui): the terminal does not decide
 var term_light: bool = false;   // the terminal said its background is light

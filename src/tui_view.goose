@@ -270,13 +270,37 @@ fn on_surface(frame: const u8[:], out: u8[>..]&) {
 fn clean_push(c: u8) { if c != 1 { tr.push(c); } }
 var replaying: bool = false;   // the transcript is being rebuilt from a saved session (resume, rewind)
 var run_t0:    f64[>..]; // start times of the tool rows still running, oldest first
+
+// Smooth streaming: tr always holds the whole text, but the last `hold` bytes of a streamed answer or thinking are not
+// shown yet. Every frame shows some more of them. A new row, a question and the end of the turn show everything.
+var hold:     i64 = 0;
+var reveal_t: f64 = 0.0;      // when the last bytes were revealed
+let REVEAL_LAG: f64 = 0.25;   // roughly how many seconds the screen is behind the model
+let REVEAL_MIN: f64 = 90.0;   // bytes per second when little is waiting
+fn reveal_step(waiting: i64, dt: f64) -> i64 {
+    let share = (waiting * dt / REVEAL_LAG) as i64;
+    let least = (dt * REVEAL_MIN) as i64;
+    return max(max(share, least), 1);
+}
+fn reveal() {
+    guard hold > 0 else { return; }
+    if !busy || pk_on { hold = 0; return; }
+    let now = ::clock();
+    let dt = min(now - reveal_t, 0.1);   // a late frame must not become a jump
+    reveal_t = now;
+    hold = max(hold - reveal_step(hold, dt), 0);
+    while hold > 0 && is_cont(tr[tr.len - hold]) { hold--; }   // never stop inside a character
+}
+
 fn add(kind: u8, text: const u8[:]) {
+    hold = 0;
     if kind == K_RUN && !replaying { run_t0.push(::clock()); }
     tr.push(1); tr.push(kind); last_kind = kind;
     for c in text { clean_push(c); }
 }
 // Like add, but keeps ANSI escapes (trusted text such as the banner).
 fn add_raw(kind: u8, text: const u8[:]) {
+    hold = 0;
     tr.push(1); tr.push(kind); last_kind = kind;
     for c in text { if c != 1 { tr.push(c); } }
 }
@@ -289,11 +313,16 @@ fn retry_line(text: const u8[:]) {
     add(K_INFO, cut);
 }
 fn append(kind: u8, text: const u8[:]) {
-    if last_kind != kind { tr.push(1); tr.push(kind); last_kind = kind; }
+    if last_kind != kind { tr.push(1); tr.push(kind); last_kind = kind; hold = 0; }
     if busy { stream_bytes += text.len; }
+    let was = tr.len;
     for c in text { clean_push(c); }
+    if busy && !replaying && tr.len > was {
+        if hold == 0 { reveal_t = ::clock(); }
+        hold += tr.len - was;
+    }
 }
-fn clear_transcript() { turn_failed = false; desk::clear(); toggled.clear(); tr.clear(); run_t0.clear(); last_kind = 0; scroll = 0; full_clear = true; lc_dirty = true; }
+fn clear_transcript() { turn_failed = false; hold = 0; desk::clear(); toggled.clear(); tr.clear(); run_t0.clear(); last_kind = 0; scroll = 0; full_clear = true; lc_dirty = true; }
 
 // "0.4s", "12s", "2m 5s"
 fn fmt_dur(out: u8[>..]&, d: f64) {
@@ -348,13 +377,32 @@ fn tc(out: u8[>..]&, fg: bool, r: i64, g: i64, b: i64, c256: i64) {
     if truecolor { out.append(str(if fg { "\x1b[38;2;" } else { "\x1b[48;2;" }, r, ";", g, ";", b, "m")); }
     else { out.append(str(if fg { "\x1b[38;5;" } else { "\x1b[48;5;" }, c256, "m")); }
 }
+// The background token of a row type, -1 for rows without one (the banner).
+fn row_token(kind: u8) -> i64 {
+    if kind == K_USER { return theme::ROW_USER; }
+    if kind == K_TEXT { return theme::REPLY; }
+    if kind == K_THINK { return theme::ROW_THINK; }
+    if kind == K_PREV { return theme::ROW_OUTPUT; }
+    if is_tool(kind) { return theme::ROW_TOOL; }
+    if kind == K_INFO { return theme::ROW_INFO; }
+    if kind == K_ERR { return theme::ROW_ERROR; }
+    return -1;
+}
 fn set_paint(kind: u8) {
     pbg.clear(); pfg.clear();
-    if kind == K_USER { tc(pbg, false, 40, 46, 60, 236); tc(pfg, true, 170, 200, 255, 153); }          // pastel blue
-    else if kind == K_THINK { tc(pbg, false, 36, 38, 46, 235); tc(pfg, true, 150, 160, 185, 146); }    // misty blue
-    else if is_tool(kind) { tc(pbg, false, 52, 44, 36, 236); tc(pfg, true, 255, 200, 155, 223); }     // pastel orange
-    else if kind == K_INFO { tc(pbg, false, 44, 41, 36, 235); tc(pfg, true, 235, 210, 175, 187); }     // sand
-    else if kind == K_ERR { tc(pbg, false, 58, 38, 40, 236); tc(pfg, true, 255, 160, 160, 217); }     // pastel red
+    let row = row_token(kind);
+    guard row >= 0 else { return; }
+    theme::token(row, pbg, true);
+    if kind == K_TEXT { theme::token(theme::REPLY_TEXT, pfg); return; }
+    if look::style() != look::CLASSIC || theme::light {   // the pastel text of classic is made for dark rows
+        if kind == K_PREV || kind == K_THINK { muted(pfg); } else { ink(pfg); }
+        return;
+    }
+    if kind == K_USER { tc(pfg, true, 170, 200, 255, 153); }          // pastel blue
+    else if kind == K_THINK { tc(pfg, true, 150, 160, 185, 146); }    // misty blue
+    else if is_tool(kind) { tc(pfg, true, 255, 200, 155, 223); }      // pastel orange
+    else if kind == K_INFO { tc(pfg, true, 235, 210, 175, 187); }     // sand
+    else { tc(pfg, true, 255, 160, 160, 217); }                       // pastel red
 }
 // Soft replacements for the bright ANSI colours inside painted rows.
 fn soft(q: const u8[:], out: u8[>..]&) -> bool {
@@ -506,16 +554,10 @@ let THINK_ROWS: i64 = 3;
 fn render_seg(kind: u8, text: const u8[:], width: i64, live: bool, prev: u8 = 0, next: u8 = 0) {
     pw = width;
     let st = look::style();
-    if st == look::CLASSIC { set_paint(kind); render_body(kind, text, width, live); }
+    set_paint(kind);   // every row type has its own background, in every layout
+    if st == look::CLASSIC { render_body(kind, text, width, live); }
     else {
-        pbg.clear(); pfg.clear();
-        if look::workspace == look::QUIET {
-            surface(pbg); ink(pfg);
-            if kind == K_USER { pbg.clear(); tint(pbg); }
-            if kind == K_PREV || kind == K_THINK { muted(pfg); }
-        }
         md::card = look::workspace != 0 && kind == K_TEXT;
-        if md::card { pbg.clear(); pfg.clear(); theme::token(theme::REPLY, pbg, true); theme::token(theme::REPLY_TEXT, pfg); }
         md::code_mode = if md::card { 2 } else if st == look::CARDS { 1 } else if st == look::COMPACT { 3 } else { 2 };
         md::head_rule = !md::card && (st == look::AIRY || st == look::FOCUS);
         render_styled(kind, text, width, live, prev, next);
@@ -781,7 +823,7 @@ fn layout(width: i64) {
     let style = look::cur + look::workspace * look::NAMES.len;
     if style != lc_style || theme::color != lc_color { lc_dirty = true; lc_style = style; lc_color = theme::color; }
     if width != lc_w { lc_dirty = true; }
-    if !lc_dirty && tr.len == lc_trlen { return; }
+    if !lc_dirty && tr.len - hold == lc_trlen { return; }
     var prev: u8 = 0;
     var i = 0;
     if lc_dirty || lc_at > tr.len {
@@ -798,7 +840,8 @@ fn layout(width: i64) {
         while j < tr.len && tr[j] != 1 { j++; }
         if j >= tr.len { lc_at = i; lc_vl = vl.len; lc_vo = vo.len; lc_prev = prev; }
         clean.clear();
-        if kind == K_BANNER { clean.append(tr[i + 2..j]); } else { sanitize(tr[i + 2..j], clean); }
+        let end = if j >= tr.len { tr.len - hold } else { j };   // the part of a streamed text that is shown so far
+        if kind == K_BANNER { clean.append(tr[i + 2..end]); } else { sanitize(tr[i + 2..end], clean); }
         var body = clean[..];
         if kind == K_TEXT || kind == K_THINK { body = trim(body); }
         if body.len > 0 || kind == K_USER {
@@ -823,7 +866,7 @@ fn layout(width: i64) {
         }
         i = j;
     }
-    lc_trlen = tr.len;
+    lc_trlen = tr.len - hold;
 }
 
 // ---------- composer ----------
@@ -1958,6 +2001,7 @@ fn focus_edge(f: u8[>..]&, w: i64, top: bool) {
 fn draw() {
     guard active;
     last_draw = ::clock();
+    reveal();
     let sz = sys::term_size();
     if sz != last_size { last_size = sz; full_clear = true; }
     let h = max(sz / 65536, 8); let w = max(sz % 65536, 30);

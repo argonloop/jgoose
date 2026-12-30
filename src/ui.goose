@@ -286,6 +286,24 @@ fn lanes_set(text: const u8[:]) { if tv::active { desk::publish(text); tv::lanes
 // Keeps the chat window moving during a long wait.
 fn tick() { if tv::active { tv::draw_soon(); } }
 
+// How long a loop that reads a reply may wait for more of it: short while streamed text is still being revealed, so the
+// frames stay even, else idle.
+fn wait_ms(idle: i32) -> i32 { return if tv::active && tv::hold > 0 { 15 } else { idle }; }
+
+// Lets the rest of a streamed reply appear at its own pace before the next step, for at most FLOW_OUT_S seconds. What is
+// left then shows at once with the next row or the end of the turn. False when the user cancelled meanwhile.
+let FLOW_OUT_S: f64 = 0.8;
+fn flow_out() -> bool {
+    guard tv::active else { return true; }
+    let t0 = ::clock();
+    // Not while a paste is arriving: a longer turn could push a pause in it over tv::PASTE_IDLE, which cuts the paste off.
+    while tv::hold > 0 && !tv::pasting && ::clock() - t0 < FLOW_OUT_S {
+        if poll_cancel() { return false; }   // also draws
+        ::sleep_ms(15);
+    }
+    return true;
+}
+
 // Cancel hook: the provider and long-running tools call this between polls; the TUI makes it
 // return true after Esc / Ctrl+C. Plain mode never cancels. A cancel also marks the running tool
 // cancelled, which ends the turn (the agent loop clears the mark before each tool and reads it after).

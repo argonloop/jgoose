@@ -478,7 +478,7 @@ fn main() {
                 tv::clear_transcript(); tv::append(tv::K_TEXT, src[..n]); tv::layout(40);
                 for i in 0..tv::vo.len {
                     var l: u8[>..] = []; vline(i, l);
-                    if tv::cols(l) != 40 || !starts_with(l, "\x1b[48;2;58;46;44m\x1b[38;2;242;238;238m") { even = false; }
+                    if tv::cols(l) != 40 || !starts_with(l, "\x1b[48;2;31;42;32m\x1b[38;2;242;238;238m") { even = false; }
                     if (i == 0 || i == tv::vo.len - 1) && trim(strip(l)).len > 0 { even = false; }
                 }
             }
@@ -490,8 +490,76 @@ fn main() {
             check(find(f, "\x1b[24m\x1b[38;2;242;238;238m") >= 0 && find(f, "\x1b[23m\x1b[38;2;242;238;238m") >= 0 && find(f, "\x1b[39") < 0, "links and highlighted code go back to the card's text colour");
         }
         look::workspace = 0; tv::clear_transcript(); tv::append(tv::K_TEXT, "hi"); tv::layout(40);
-        check(find(tv::vl, "\x1b[48;") < 0 && !md::card, "older layouts have no card");
+        check(find(tv::vl, "\x1b[48;2;31;42;32m") >= 0 && tv::vo.len == 1 && !md::card, "older layouts: a background, but no empty card rows");
+        // every row type has its own background, over the full width, in every workspace and in both themes
+        let kinds = [tv::K_USER, tv::K_TEXT, tv::K_THINK, tv::K_RUN, tv::K_PREV, tv::K_INFO, tv::K_ERR];
+        let was_light = theme::light;
+        for th in 0..2 {
+            theme::light = th == 1;
+            var seen: u8[>..] = []; var own = true; var full = true;
+            for k in kinds {
+                var want: u8[>..] = []; theme::token(tv::row_token(k), want, true);
+                if find(seen, want) >= 0 { own = false; }
+                seen.append(want);
+                for v in 0..4 {
+                    look::workspace = v;
+                    tv::vl.clear(); tv::vo.clear(); tv::vg.clear();
+                    tv::render_seg(k, if k == tv::K_RUN { "bash\x1fls" } else { "some words that are long enough to need a second row" }, 40, false, tv::K_FAIL);
+                    if tv::vo.len == 0 { full = false; }
+                    for i in 0..tv::vo.len {
+                        var l: u8[>..] = []; vline(i, l);
+                        if tv::cols(l) != 40 || !starts_with(l, want) { full = false; }
+                    }
+                }
+            }
+            check(own, str("every row type has its own background, ", if th == 1 { "light" } else { "dark" }));
+            check(full, str("row backgrounds fill the width in every workspace, ", if th == 1 { "light" } else { "dark" }));
+        }
+        theme::light = was_light; look::workspace = 0;
+        var faint = true;   // the brown card used before was 62 away from the window colour, summed over red, green and blue
+        for k in kinds {
+            let c = theme::TOKEN_RGB[tv::row_token(k)]; let s = theme::TOKEN_RGB[theme::SURFACE];
+            let dr = c / 65536 - s / 65536; let dg = c / 256 % 256 - s / 256 % 256; let db = c % 256 - s % 256;
+            if max(dr, -dr) + max(dg, -dg) + max(db, -db) >= 62 { faint = false; }
+        }
+        check(faint, "dark row backgrounds are fainter than the old brown");
         tv::clear_transcript(); theme::truecolor = was;
+    }
+    {   // smooth streaming: the transcript has the whole text at once, the screen catches up step by step
+        look::workspace = 0; tv::clear_transcript(); tv::busy = true; tv::pk_on = false;
+        let full = "Ąžuolas 🪿 one two three four five six seven eight nine ten";
+        tv::append(tv::K_TEXT, full);
+        check(ends_with(tv::tr, full) && tv::hold == full.len, "streaming: the whole text is in the transcript, none of it is shown yet");
+        var steps = 0; var whole = true; var moves = true;
+        while tv::hold > 0 && steps < 1000 {
+            let before = tv::hold;
+            tv::reveal_t = ::clock() - 0.02;
+            tv::reveal();
+            if tv::hold >= before { moves = false; }
+            if tv::hold > 0 && tv::is_cont(tv::tr[tv::tr.len - tv::hold]) { whole = false; }
+            steps++;
+        }
+        check(tv::hold == 0 && moves && steps > 5, str("streaming: the text appears in several steps: ", steps));
+        check(whole, "streaming: never stops inside a character");
+        check(tv::reveal_step(10000, 0.033) > tv::reveal_step(100, 0.033) && tv::reveal_step(1, 0.0) == 1, "streaming: faster when more is waiting, never stuck");
+
+        tv::hold = 3; tv::layout(80);
+        let part = all_lines();
+        tv::hold = 0; tv::layout(80);
+        let done = all_lines();
+        check(find(part, "nine") >= 0 && find(part, "ten") < 0 && find(done, "nine ten") >= 0, "streaming: only the revealed part is drawn");
+
+        tv::append(tv::K_TEXT, " more"); tv::add(tv::K_INFO, "note");
+        check(tv::hold == 0, "streaming: a new row shows everything before it");
+        tv::append(tv::K_THINK, "some thinking"); tv::append(tv::K_TEXT, "ab");
+        check(tv::hold == 2, "streaming: the answer shows all of the thinking before it");
+        tv::pk_on = true; tv::reveal();
+        check(tv::hold == 0, "streaming: a question shows everything");
+        tv::pk_on = false; tv::append(tv::K_TEXT, "cd"); tv::busy = false; tv::reveal();
+        check(tv::hold == 0, "streaming: the end of the turn shows everything");
+        tv::append(tv::K_TEXT, "ef");
+        check(tv::hold == 0, "streaming: text outside a turn is not held back");
+        tv::clear_transcript();
     }
     {   // workspace frames bring their own colours: a keyword, a code background and raw ANSI red, on light and on dark
         let was = theme::truecolor; theme::truecolor = false; look::workspace = look::QUIET;

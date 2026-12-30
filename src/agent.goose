@@ -112,7 +112,16 @@ fn gate(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>
         if clean.len > 0 { title.append(" in "); tv::trunc_path(title, clean, max(sys::term_size() % 65536 - 8 - 21, 12)); }
         title.push('?');
     } else { title.append(str("Allow ", name, "?")); }
-    let c = ui::choose(title, opts, body);
+    // The phone gets everything in full: the title above can shorten the folder, and the body of a subagent call is a summary.
+    var pq: u8[>..] = []; var pb: u8[>..] = [];
+    if name == "bash" { var dir: u8[>..] = []; printable(cfg.cwd[..], dir); pq.append(str("Run this command in ", dir, "?")); }
+    else { pq.append(str("Allow ", name, "?")); }
+    if held {
+        var from: u8[>..] = []; printable(inj::source, from);
+        pq.append(str("\nWarning: this session has read untrusted content (", from, "). Check that this is something you asked for."));
+    }
+    if name == "subagent" { printable(input, pb); } else { pb.append(body); }
+    let c = ui::choose(title, opts, body, pq, pb);
     let last: i64 = if earned { 3 } else { 2 };
     if c >= 0 && c < last {
         rules::note(cfg, cmd, true);
@@ -163,7 +172,7 @@ fn gate_reach(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out
     var opts: u8[>..] = []; opts.append("Yes, once\n");
     if keep { opts.append(str("Yes, and don't ask again for ", scope, " this session\n")); }
     opts.append("No, stop and tell jgoose what to change");
-    let c = ui::choose(q, opts);
+    let c = ui::choose(q, opts, "", str(what, "?"), t);
     if c == 0 { return GATE_RUN; }
     if keep && c == 1 { if search { allow(name); return GATE_RUN; } allow(str(if site { "webfetch:" } else { "read:" }, scope)); return GATE_RUN; }
     out.append(str("user denied permission to run ", name, ". Wait for the user's instructions."));
@@ -370,7 +379,8 @@ fn steps_loop(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&,
         steps++;
         if steps > limit {   // long tasks are normal: ask instead of dropping the turn
             if cfg.headless { ui::error(str("agent: step limit reached (", limit, ")")); return false; }
-            let c = ui::choose(str("jgoose has taken ", limit, " steps in this turn. Keep going?"), "Yes, keep going\nNo, stop here");
+            let c = ui::choose(str("jgoose has taken ", limit, " steps in this turn. Keep going?"), "Yes, keep going\nNo, stop here", "",
+                               str("jgoose has taken ", limit, " steps in this turn."), "Keep going?");
             if c != 0 { sys::tool_cancelled = true; ui::error(str("stopped after ", limit, " steps")); return false; }   // the user's choice, not a failure
             limit += STEP_LIMIT;
         }

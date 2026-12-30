@@ -28,6 +28,7 @@
 # GET .../api/tags and .../models list local models (fake-local:7b, other:latest).
 #   contains "SAYBLOCK" -> text "BLOCK: <last user text>"
 #   contains "SLOWTEXT" -> text "alpha ", a 1s pause, then "omega"
+#   contains "BIGCHUNK" -> text "w001 w002 ... w300" in one piece, then a 2s pause before the reply ends
 #   contains "NARRATE" -> text "looking first" and a tool call bash(true); after the tool result: text "done writing"
 #   anything else      -> text "pong: <last user text>"
 # Anthropic POST /v1/messages (SSE): "WRITE" -> tool_use write(a.txt, "anthropic tool") then "anthropic done",
@@ -425,6 +426,11 @@ class H(BaseHTTPRequestHandler):
                 {"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]},
                 usage,
             ])
+            return
+        if "BIGCHUNK" in text:
+            words = " ".join("w%03d" % i for i in range(1, 301))
+            self.sse([{"choices": [{"index": 0, "delta": {"content": words}}]}, 2.0,
+                      {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}, usage])
             return
         if "SLOWTEXT" in text:
             self.sse([{"choices": [{"index": 0, "delta": {"content": "alpha "}}]}, 1.0,

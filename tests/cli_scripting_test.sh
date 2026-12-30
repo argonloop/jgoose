@@ -3,7 +3,7 @@
 # Real ./jgoose against tests/fixtures/fake_provider.py. Run from repo root after `goose build jgoose.goose`.
 set -u
 . "$(dirname "$0")/fixtures/clean_env.sh"
-root=$(pwd)
+root=$(pwd -P)   # jgoose writes its resolved path into the hook
 bin="$root/jgoose"
 [ -x "$bin" ] || { echo "FAIL jgoose binary missing (goose build jgoose.goose)"; exit 1; }
 work=$(mktemp -d)

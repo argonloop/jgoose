@@ -59,6 +59,38 @@ out=$(JGOOSE_ENCRYPT=1 "$bin" doctor 2>&1); rc=$?
 echo "$out" | grep -q "^FAIL .*keys is not a folder" && [ $rc = 1 ]; check $? "a keys entry that is a file is a FAIL line" "rc=$rc $out"
 rm -f "$JGOOSE_HOME/keys"
 
+# Signal link: PATH holds only the fakes or nothing, so an installed signal-cli does not change the result
+mkdir -p "$work/sigbin" "$work/nobin"
+printf '#!/bin/sh\n: > "%s/started"\n' "$work" > "$work/sigbin/signal-cli"; cp "$work/sigbin/signal-cli" "$work/sigbin/qrencode"
+chmod +x "$work/sigbin/signal-cli" "$work/sigbin/qrencode"
+out=$(PATH="$work/sigbin" "$bin" doctor 2>&1); rc=$?
+echo "$out" | grep -q "^ok .*signal: not linked" && ! has "$out" " needs " && [ $rc = 0 ]; check $? "Signal not linked is ok, it is optional" "rc=$rc $out"
+out=$(PATH="$work/nobin" "$bin" doctor 2>&1); rc=$?
+echo "$out" | grep -q "^ok .*signal: not linked.*needs signal-cli and qrencode" && [ $rc = 0 ]; check $? "... and names the programs that linking needs" "rc=$rc $out"
+mkdir -p "$JGOOSE_HOME/signal"; chmod 755 "$JGOOSE_HOME/signal"
+out=$(PATH="$work/sigbin" "$bin" doctor 2>&1); rc=$?
+echo "$out" | grep -q "^FAIL signal: .*mode 755.*chmod 700 ~/.jgoose/signal" && [ $rc = 1 ]; check $? "Signal keys that others can open are a FAIL line, exit 1" "rc=$rc $out"
+chmod 700 "$JGOOSE_HOME/signal"
+out=$(PATH="$work/sigbin" "$bin" doctor 2>&1); rc=$?
+echo "$out" | grep -q "^ok .*signal: signal-cli found.*link itself is not checked" && [ $rc = 0 ]; check $? "a private Signal key folder passes" "rc=$rc $out"
+out=$(PATH="$work/nobin" "$bin" doctor 2>&1); rc=$?
+echo "$out" | grep -q "^warn signal: signal-cli is not installed" && [ $rc = 0 ]; check $? "a key folder without signal-cli is a warning" "rc=$rc $out"
+out=$(PATH="$work/sigbin" JGOOSE_SIGNAL_ACCOUNT=+15550100123 JGOOSE_SIGNAL_OWNER=+15550199999 "$bin" doctor 2>&1)
+has "$out" "JGOOSE_SIGNAL_ACCOUNT" && has "$out" "JGOOSE_SIGNAL_OWNER" && ! has "$out" "5550100123" && ! has "$out" "5550199999"; check $? "the Signal variables are named, the phone numbers are not shown" "$out"
+[ ! -e "$work/started" ]; check $? "doctor does not start signal-cli"
+# A private folder of another user needs root to set up. One that is private but not writable (500) or not searchable
+# (600) gives the same FAIL line.
+for m in 500 600; do
+    chmod $m "$JGOOSE_HOME/signal"
+    out=$(PATH="$work/sigbin" "$bin" doctor 2>&1); rc=$?
+    echo "$out" | grep -q "^FAIL signal: .*must be readable, writable and searchable by you (mode $m.*chmod 700 ~/.jgoose/signal" && [ $rc = 1 ]; check $? "a private Signal key folder with mode $m is a FAIL line" "rc=$rc $out"
+    chmod 700 "$JGOOSE_HOME/signal"
+done
+rm -rf "$JGOOSE_HOME/signal"; echo x > "$JGOOSE_HOME/signal"
+out=$(PATH="$work/sigbin" "$bin" doctor 2>&1); rc=$?
+echo "$out" | grep -q "^FAIL signal: .*is not a folder" && [ $rc = 1 ]; check $? "a signal entry that is a file is a FAIL line" "rc=$rc $out"
+rm -f "$JGOOSE_HOME/signal"
+
 echo '{"provider": "openai", ' > "$JGOOSE_HOME/config.json"
 out=$("$bin" doctor 2>&1); rc=$?
 echo "$out" | grep -q "^FAIL .*config" && [ $rc = 1 ]; check $? "a config.json that does not parse is a FAIL line, exit 1" "rc=$rc $out"

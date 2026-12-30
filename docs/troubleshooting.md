@@ -17,6 +17,7 @@ Checks what most often stops jgoose from working and prints one line per check. 
 | home | the jgoose home folder and its `sessions` folder can be written |
 | permissions | `config.json` cannot be changed by other users |
 | keys | the `keys` folder and the private keys in it can be read only by you |
+| signal | the optional Signal link: whether `signal-cli` is installed and only you can open the Signal key folder (`signal-cli` is not started, so the link itself is not checked) |
 | environment | the names of the jgoose variables that are set (not their values) |
 
 The report holds no key and shows your home folder as `~`, so you can paste it into a bug report as it is.

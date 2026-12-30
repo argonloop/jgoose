@@ -114,8 +114,42 @@ fn check_keys(cfg: const jc::Config&, out: u8[>..]&) {
     else { row(out, "warn", "keys", str(shown, "/keys holds no key pair (kem.pub is missing): sessions are saved unencrypted; `jgoose keys init` creates keys")); }
 }
 
+// sys::system is never wrapped by the sandbox, so a blocked sandbox does not look like a missing program.
+fn has_program(name: const u8[:]) -> bool { return sys::system(str("command -v ", name, " >/dev/null 2>&1")) == 0; }
+
+// The optional Signal link. signal-cli is not started, so this does not say whether the link still works.
+fn check_signal(cfg: const jc::Config&, out: u8[>..]&) {
+    var d: u8[>..] = [];   // the same folder as sig::start
+    if !::env("JGOOSE_SIGNAL_DIR", d) || d.len == 0 { d.clear(); d.append(cfg.home); d.append("/signal"); }
+    var shown: u8[>..] = []; tilde(d, shown);
+    let cli = has_program("signal-cli");
+    let m = sys::file_mode(d);
+    if !::is_dir(d) {
+        if m >= 0 { row(out, "FAIL", "signal", str(shown, " is not a folder: Signal cannot be linked")); return; }
+        var need: u8[>..] = [];
+        if !cli { need.append("signal-cli"); }
+        if !has_program("qrencode") { if need.len > 0 { need.append(" and "); } need.append("qrencode"); }
+        row(out, "ok", "signal", str("not linked (optional; `jgoose signal link`", if need.len > 0 { " needs " } else { "" }, need, ")"));
+        return;
+    }
+    if m >= 0 && (m as i64) % 64 != 0 {
+        var o: u8[>..] = []; octal(m, o);
+        row(out, "FAIL", "signal", str(shown, " can be opened by other users (mode ", o, "); run: chmod 700 ", shown));
+        return;
+    }
+    // The mode does not name the owner: a private folder of another user looks the same, but cannot be used.
+    // Opening the lock file in it also needs the search bit, so the owner bits must be rwx.
+    if sys::can_write(d) != 1 || (m >= 0 && (m as i64) / 64 != 7) {
+        var o: u8[>..] = []; octal(m, o);
+        row(out, "FAIL", "signal", str(shown, " must be readable, writable and searchable by you (mode ", o, ", or another owner): /signal on cannot connect; if it is yours, run: chmod 700 ", shown));
+        return;
+    }
+    if !cli { row(out, "warn", "signal", "signal-cli is not installed: /signal on cannot connect"); return; }
+    row(out, "ok", "signal", str("signal-cli found; only you can open ", shown, " (the link itself is not checked)"));
+}
+
 fn check_env(out: u8[>..]&) {
-    let NAMES = ["JGOOSE_PROVIDER", "JGOOSE_MODEL", "JGOOSE_BASE_URL", "JGOOSE_HOME", "JGOOSE_SANDBOX", "JGOOSE_GUARD", "JGOOSE_BUDGET", "JGOOSE_ROUTER", "JGOOSE_CONTEXT_WINDOW", "JGOOSE_PQ_TLS", "JGOOSE_ENCRYPT", "JGOOSE_DEBUG_LOG", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY"];
+    let NAMES = ["JGOOSE_PROVIDER", "JGOOSE_MODEL", "JGOOSE_BASE_URL", "JGOOSE_HOME", "JGOOSE_SANDBOX", "JGOOSE_GUARD", "JGOOSE_BUDGET", "JGOOSE_ROUTER", "JGOOSE_CONTEXT_WINDOW", "JGOOSE_PQ_TLS", "JGOOSE_SIGNAL_DIR", "JGOOSE_SIGNAL_ACCOUNT", "JGOOSE_SIGNAL_OWNER", "JGOOSE_ENCRYPT", "JGOOSE_DEBUG_LOG", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY"];
     var set: u8[>..] = [];
     for n in NAMES {
         var v: u8[>..] = [];
@@ -148,7 +182,7 @@ fn report(out: u8[>..]&) -> i32 {
     }
     check_tls(out);
     check_sandbox(cfg, out);
-    if cfg.home.len > 0 { check_home(cfg, out); check_keys(cfg, out); }
+    if cfg.home.len > 0 { check_home(cfg, out); check_keys(cfg, out); check_signal(cfg, out); }
     out.append(envrow);
     if bad == 0 { out.append("no problems found\n"); }
     else { out.append(str(bad)); out.append(if bad == 1 { " problem found\n" } else { " problems found\n" }); }

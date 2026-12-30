@@ -66,7 +66,7 @@ fn complete_once(cfg: const jc::Config&, system: const u8[:], tools_json: const 
     var rc: i32 = 1;
     while rc == 1 {
         var chunk: u8[>..] = [];
-        rc = sys::stream_poll(h, 50, chunk);
+        rc = sys::stream_poll(h, ui::wait_ms(50), chunk);
         if ui::poll_cancel() { stopped = true; sys::stream_close(h); if p.in_tok + p.out_tok > 0 { add_usage(cfg, p, usage); } err.append("cancelled"); return false; }
         guard rc >= 0 else { sys::stream_close(h); dbglog::line(str("  -> no answer (connection or TLS error) after ", ((::time() - t0) * 1000.0) as i64, " ms")); format(err, "provider: transport error: ", chunk); return false; }
         let status = sys::stream_status(h);
@@ -118,6 +118,7 @@ fn complete_once(cfg: const jc::Config&, system: const u8[:], tools_json: const 
     }
     flush(p, cur_id, cur_name, cur_text, blocks);
     add_usage(cfg, p, usage);
+    if !ui::flow_out() { stopped = true; err.append("cancelled"); return false; }   // the end of the text is still appearing
     history.push(jc::Msg { role: jc::ASSISTANT, blocks: copy(blocks) });
     cut = p.cut;
     return true;
@@ -820,6 +821,7 @@ fn claude_reply(raw: const u8[:], tools: const u8[:], history: jc::Msg[>..]&, us
     usage.input_tokens += input; usage.last_input_tokens = last_prompt_tokens(u); usage.output_tokens += output; usage.cost_usd += cost;
     var full: u8[>..] = []; full.append(text);   // a copy: showing text can redraw the chat window
     cstream::finish(full);   // what was not shown live
+    if !ui::flow_out() { stopped = true; err.append("cancelled"); return false; }
     history.push(jc::Msg { role: jc::ASSISTANT, blocks: copy(blocks) });
     return true;
 }

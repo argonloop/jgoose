@@ -234,6 +234,36 @@ Shell commands run by the bash tool can be sandboxed. It is on by default with `
 
 Not covered: reads (secrets in `~/.ssh` etc. are readable), MCP servers, hooks and subagent processes themselves (only bash-tool style `jc_run` commands are wrapped), the built-in write/edit tools (they run in-process), unix-socket access (e.g. a Docker socket), and data sent through allowed writable dirs. With the `unshare` fallback file writes are not restricted; for that reason an unattended run (`--yes`) blocks shell commands instead of using it, unless you set `JGOOSE_SANDBOX_UNSHARE=1`.
 
+## Signal
+
+You can send prompts to an open jgoose session from Signal on your phone, get the answers there and approve tool calls. It is off until you turn it on, and needs `signal-cli` and `qrencode` (`brew install signal-cli qrencode`).
+
+```sh
+jgoose signal link      # once, in a terminal of its own: scan the QR code under Signal > Settings > Linked devices
+```
+
+Then type `/signal on` in the chat window. `/signal off` disconnects and `/signal status` shows the state. One jgoose session can be connected at a time, and the computer must be awake with that session open.
+
+The first `/signal on` in a session creates a Signal group for it, with only you in it, and sends a first message there. The group is named after the project folder, for example `jgoose: lab/jgoose`. Write in that group:
+
+| Message | What it does |
+|---|---|
+| `fix the tests` | runs as a prompt, or waits until the current turn ends |
+| `stop` | stops the running turn and drops waiting phone prompts |
+| `status`, `help` | answered at once, also during a turn |
+| `yes 1234`, `no 1234` | answers the open approval question with that code |
+
+- Each session keeps its group: `/signal on` in a resumed session uses the same one again. After `/clear` or `/resume` the link moves to the group of the session that is now open, and messages in the old group are ignored until its session is open again.
+- If Signal refuses the group, jgoose uses **Note to Self** instead. Start each message there with `g `, for example `g fix the tests`. `/signal status` shows which chat is used.
+- Replies start with 🪿. The phone gets the final answer or the error of the turns it started, not tool output, and nothing from turns started on the computer. Replies may arrive without a notification, because they come from your own account.
+- An approval question carries the full command or edit and a code that works once. A yes from the phone allows that one call only; the options that allow more stay on the computer. A text over 5,000 bytes can only be approved on the computer. The first answer counts, wherever it comes from.
+- Slash commands, `!shell` and `#memory` lines from the phone are refused, and `@file` stays plain text.
+- Messages sent before `/signal on`, from other people or in other chats are ignored.
+
+`JGOOSE_SIGNAL_DIR` changes the key folder (default `~/.jgoose/signal`), and `JGOOSE_SIGNAL_ACCOUNT` picks the account when several are linked. If the linked account is a separate number for jgoose, set `JGOOSE_SIGNAL_OWNER` to your own number: jgoose then creates no group and takes direct messages from that number only, and they need no `g `.
+
+A linked device can read new messages of the whole Signal account. Read [docs/security.md](docs/security.md#signal-link) before you link one. `signal-cli` makes its own TLS connections, see [Post-quantum TLS](#post-quantum-tls).
+
 ## Configuration
 
 `~/.jgoose/config.json` (written by `/model`, `/effort`, `/fallback` and `/ui`):
@@ -251,7 +281,7 @@ Not covered: reads (secrets in `~/.ssh` etc. are readable), MCP servers, hooks a
 
 `max_tokens` is the reply limit a session starts with. When a reply is cut off at it, which is common with models that think first, jgoose raises the limit (up to 65,536) for the rest of the session and repeats or continues the reply.
 
-Environment variables: `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` for keys. These keys are for jgoose's own requests: commands the model runs, checks (`--until`, `/try --check`, `jgoose bench`), builds, `git`, hooks and MCP servers do not get them (an MCP server gets the variables of its own `env` block). A `!cmd` you type does. `JGOOSE_KEEP_KEYS=1` passes them on to all of them, for example to a check that calls a provider itself. Without the sandbox a command can still read what your account can read, such as a key in your shell profile. `JGOOSE_PROVIDER`, `JGOOSE_MODEL` and `JGOOSE_BASE_URL` override the config file, with any OpenAI-compatible endpoint accepted as the base URL. `JGOOSE_HOME` changes the data directory, which defaults to `~/.jgoose`. `SSL_CERT_FILE` points to a custom CA bundle. `JGOOSE_PQ_TLS` sets the post-quantum TLS policy (see below). `NO_COLOR`, set to any non-empty value, turns colors off in the chat window and in plain mode.
+Environment variables: `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` for keys. These keys are for jgoose's own requests: commands the model runs, checks (`--until`, `/try --check`, `jgoose bench`), builds, `git`, hooks and MCP servers do not get them (an MCP server gets the variables of its own `env` block). A `!cmd` you type does. `JGOOSE_KEEP_KEYS=1` passes them on to all of them, for example to a check that calls a provider itself. Without the sandbox a command can still read what your account can read, such as a key in your shell profile. `JGOOSE_PROVIDER`, `JGOOSE_MODEL` and `JGOOSE_BASE_URL` override the config file, with any OpenAI-compatible endpoint accepted as the base URL. `JGOOSE_HOME` changes the data directory, which defaults to `~/.jgoose`. `SSL_CERT_FILE` points to a custom CA bundle. `JGOOSE_PQ_TLS` sets the post-quantum TLS policy (see below). The `JGOOSE_SIGNAL_*` variables are described under [Signal](#signal). `NO_COLOR`, set to any non-empty value, turns colors off in the chat window and in plain mode.
 
 ### Local models, spend cap and model router
 
@@ -275,6 +305,8 @@ Every HTTPS connection jgoose makes (model providers, MCP over HTTP, web fetch a
 This is enforced, not just offered. jgoose offers only ML-KEM groups, so a server without them fails the handshake and the request is refused with a hint. Plain `http://` is refused except to localhost. A build whose TLS library has no ML-KEM (macOS system libcurl uses LibreSSL) refuses HTTPS instead of falling back. Anthropic, OpenAI and OpenRouter support it. Some sites, such as github.com at the time of writing, do not, which affects `webfetch` of those sites.
 
 `jgoose update` is an exception: github.com does not support ML-KEM yet, so the installer it runs downloads the release with your system's `curl` over classical TLS and checks its SHA-256. jgoose says so and asks first. Homebrew uses its own connections.
+
+The optional [Signal link](#signal) is another exception: `signal-cli` is a separate program that makes its own TLS connections. jgoose cannot enforce ML-KEM for them and does not report what they negotiate. When tested on 2026-12-30 with `signal-cli` 0.14.10 from Homebrew on macOS, they were **not post-quantum**: both the connection that links a device (`chat.signal.org`) and the one `/signal on` opens (`grpc.chat.signal.org`) used classical X25519. `signal-cli` did not offer ML-KEM on either, although both servers accepted it from another client. Other versions and platforms have not been tested. Signal's end-to-end encryption of the messages is a separate layer inside TLS and was not part of this test. `JGOOSE_PQ_TLS` does not apply to these connections. It runs only after `jgoose signal link` or `/signal on`, and both say so. jgoose's own connections are not affected.
 
 ```sh
 jgoose --tls-info                # TLS library and the active policy

@@ -138,8 +138,10 @@ fn check_signal(cfg: const jc::Config&, out: u8[>..]&) {
         return;
     }
     // The mode does not name the owner: a private folder of another user looks the same, but cannot be used.
-    if sys::can_write(d) != 1 {
-        row(out, "FAIL", "signal", str(shown, " cannot be written by you (another owner, or read-only): /signal on cannot connect"));
+    // Opening the lock file in it also needs the search bit, so the owner bits must be rwx.
+    if sys::can_write(d) != 1 || (m >= 0 && (m as i64) / 64 != 7) {
+        var o: u8[>..] = []; octal(m, o);
+        row(out, "FAIL", "signal", str(shown, " must be readable, writable and searchable by you (mode ", o, ", or another owner): /signal on cannot connect; if it is yours, run: chmod 700 ", shown));
         return;
     }
     if !cli { row(out, "warn", "signal", "signal-cli is not installed: /signal on cannot connect"); return; }

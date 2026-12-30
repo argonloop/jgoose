@@ -235,7 +235,7 @@ fn take(msg: const u8[:]) {
         if ask_code.len == 0 { send("No question is open for that code. Nothing was approved."); }
         else if code.len == 0 { send("Add the code from the question. Nothing was approved."); }
         else if code[..] != ask_code[..] { send("That code does not fit the open question. Nothing was approved."); }
-        else if ask_left > 0 { ask_held = ans; }       // counts once every part of the question is confirmed, see handle
+        else if ask_left > 0 { if ask_held != NO { ask_held = ans; } }   // counts once every part is confirmed, see handle; a no stays
         else { ask_answer = ans; ask_code.clear(); }   // tv::pick takes the answer, close_ask replies
         return;
     }

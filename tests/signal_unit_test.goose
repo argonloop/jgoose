@@ -241,6 +241,20 @@ fn test_ask() {
     sent_reply(part, false);
     check(sig::ask_answer == sig::NONE && sig::ask_held == sig::NONE && sig::ask_last == 0, "ask: a failed part drops the answer that was held", "");
 
+    // both answers come before the question is confirmed: the no wins in either order
+    let no_first = sig::ask("Run this?", "ls");
+    var code6: u8[>..] = []; code6.append(sig::ask_code);
+    sig::take(str("no ", code6)); sig::take(str("yes ", code6));
+    confirm_ask();
+    check(no_first && sig::ask_answer == sig::NO, "ask: a yes does not replace a no that is held", "");
+    sig::close_ask(false);
+    let yes_first = sig::ask("Run this?", "ls");
+    var code7: u8[>..] = []; code7.append(sig::ask_code);
+    sig::take(str("yes ", code7)); sig::take(str("no ", code7));
+    confirm_ask();
+    check(yes_first && sig::ask_answer == sig::NO, "ask: a no replaces a yes that is held", "");
+    sig::close_ask(false);
+
     // only one code was never given out: it is the next one, and after it only the laptop can approve
     i = 0; while i < 10000 { sig::used_codes[i] = 1; i++; }
     sig::used_codes[1234] = 0;

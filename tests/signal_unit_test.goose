@@ -30,12 +30,44 @@ fn direct(src: const u8[:], ts: i64, msg: const u8[:]) -> u8[>..] {
 
 fn verdict(line: const u8[:], owner: const u8[:]) -> u8[>..] {
     var out: u8[>..] = [];
-    if !sig::accept(line, OWN, owner, 1000, out) { return str("ignored"); }
+    if !sig::accept(line, OWN, owner, "", 1000, out) { return str("ignored"); }
     return str("got: ", out);
 }
 fn expect(line: const u8[:], owner: const u8[:], want: const u8[:], what: const u8[:]) {
     let v = verdict(line, owner);
     check(v == want, what, v);
+}
+
+// A message the account src sent to group gid, as a linked device sees it: a group message has no destination.
+fn group_note(src: const u8[:], gid: const u8[:], ts: i64, msg: const u8[:]) -> u8[>..] {
+    return str("{\"jsonrpc\":\"2.0\",\"method\":\"receive\",\"params\":{\"subscription\":0,\"result\":{\"envelope\":{\"source\":\"", src,
+               "\",\"syncMessage\":{\"sentMessage\":{\"destination\":null,\"timestamp\":", ts, ",\"message\":\"", msg,
+               "\",\"groupInfo\":{\"groupId\":\"", gid, "\",\"type\":\"DELIVER\"}}}}}}}");
+}
+// The same as expect, for a session whose group is G1=.
+fn expect_group(line: const u8[:], want: const u8[:], what: const u8[:]) {
+    var out: u8[>..] = [];
+    var v: u8[>..] = [];
+    if sig::accept(line, OWN, "", "G1=", 1000, out) { v.append("got: "); v.append(out); } else { v.append("ignored"); }
+    check(v == want, what, v);
+}
+
+fn test_group_filter() {
+    expect_group(group_note(ME, "G1=", 2000, "fix the tests"), "got: fix the tests", "group: no prefix needed");
+    expect_group(group_note(ME, "G1=", 2000, "g fix it"), "got: fix it", "group: a prefix does no harm");
+    expect_group(group_note(ME, "G2=", 2000, "fix it"), "ignored", "group: another group");
+    expect_group(group_note(OTHER, "G1=", 2000, "fix it"), "ignored", "group: another sender");
+    expect_group(group_note(ME, "G1=", 999, "fix it"), "ignored", "group: old message");
+    expect_group(group_note(ME, "G1=", 2000, "🪿 done"), "ignored", "group: own reply");
+    expect_group(note(ME, ME, 2000, "g hi", ""), "ignored", "group: Note to Self does not count");
+    expect_group(direct(OTHER, 2000, "fix it"), "ignored", "group: direct message from another person");
+    expect(group_note(ME, "G1=", 2000, "g hi"), "", "ignored", "Note to Self mode: a group does not count");
+
+    var p: u8[>..] = [];
+    sig::place_of("/home/me/lab/jgoose", p);
+    check(p == "lab/jgoose", "group name: last two folders", p);
+    sig::place_of("/home/averyveryverylongparent/proj", p);
+    check(p == "proj", "group name: only the last folder when two are too long", p);
 }
 
 fn test_filter() {
@@ -187,6 +219,94 @@ fn settle() {
     while i < 200 && sig::state != sig::ON && sig::state != sig::OFF { sig::poll(); ::sleep_ms(50); i++; }
 }
 
+// Number of requests the fake got that contain both texts.
+fn count_req(a: const u8[:], b: const u8[:]) -> i64 {
+    var req: u8[>..] = []; ::read_file(str(DIR, "/requests"), req);
+    var n = 0;
+    each_split(req, '\n') { if find(it, a) >= 0 && find(it, b) >= 0 { n++; } };
+    return n;
+}
+// Waits until there are n of them, at most 5 seconds.
+fn wait_req(a: const u8[:], b: const u8[:], n: i64) -> bool {
+    var i = 0;
+    while i < 100 && count_req(a, b) < n { ::sleep_ms(50); i++; }
+    return count_req(a, b) == n;
+}
+
+// The group of a session. Uses the fake signal-cli of test_link, which names new groups G1=, G2=, ...
+fn test_group() {
+    let LATE = 9999999999999;
+    let TO1: const u8[:] = "\"groupId\":\"G1=\"";
+    let TO2: const u8[:] = "\"groupId\":\"G2=\"";
+    let TO3: const u8[:] = "\"groupId\":\"G3=\"";
+    ::delete_file(str(DIR, "/requests"));
+    sys::setenv("FAKE_MODE", "group");
+    var cfg = jc::Config { provider: "", model: "", api_key: "", base_url: "", max_tokens: 0, cwd: "/home/me/lab/jgoose", home: "", session_id: "S1",
+                           auto_approve: false, mode: jc::MODE_NORMAL, verbose: false };
+    var err: u8[>..] = [];
+    check(sig::start(cfg, err), "group: start", err);
+    settle();
+    var st: u8[>..] = []; sig::status(st);
+    check(sig::state == sig::ON && sig::group == "G1=", "group: created", st);
+    check(find(st, "\"jgoose: lab/jgoose\"") >= 0, "group: status names the chat", st);
+    check(count_req("\"name\":\"jgoose: lab/jgoose\"", "\"setPermissionAddMember\":\"only-admins\"") == 1, "group: name and permission in the request", "");
+    check(wait_req("🪿 Connected to lab/jgoose", TO1, 1), "group: first message", "");
+
+    var m: u8[>..] = [];
+    sig::handle(note(ME, ME, LATE, "g elsewhere", ""));
+    sig::handle(group_note(ME, "G1=", LATE, "fix it"));
+    check(sig::next(m) && m == "fix it", "group: prompt without a prefix", m);
+    m.clear();
+    check(!sig::next(m), "group: Note to Self is left alone", m);
+    sig::from_phone = true;
+    let asked = sig::ask("Run this?", "ls");
+    sig::close_ask(false);
+    sig::from_phone = false;
+    check(asked && wait_req("Reply \\\"yes ", TO1, 1), "group: approval question without a prefix", "");
+
+    // another session gets its own group, and nothing written for the old one runs there
+    sig::handle(group_note(ME, "G1=", LATE, "old task"));
+    cfg.session_id.clear(); cfg.session_id.append("S2");
+    sig::follow(cfg);
+    settle();
+    m.clear();
+    check(sig::state == sig::ON && sig::group == "G2=", "group: a new session gets a new group", sig::group);
+    check(!sig::next(m), "group: waiting messages of the old session are dropped", m);
+    sig::handle(group_note(ME, "G1=", LATE, "too late"));
+    m.clear();
+    check(!sig::next(m), "group: the old chat is ignored", m);
+    check(wait_req("switched to another session", TO1, 1) && wait_req("Waiting messages were dropped", TO1, 1), "group: the old chat is told", "");
+    check(wait_req("🪿 Connected", TO2, 1), "group: first message in the second chat", "");
+
+    // back to the first session, then a new connection: both use the saved group
+    cfg.session_id.clear(); cfg.session_id.append("S1");
+    sig::follow(cfg);
+    check(sig::state == sig::ON && sig::group == "G1=", "group: going back uses the saved group", sig::group);
+    check(wait_req("🪿 Connected", TO1, 2), "group: first message after going back", "");
+    sig::stop();
+    err.clear();
+    check(sig::start(cfg, err), "group: start again", err);
+    settle();
+    check(sig::group == "G1=" && wait_req("🪿 Connected", TO1, 3) && count_req("updateGroup", "updateGroup") == 2, "group: a new connection makes no new group", sig::group);
+    sig::stop();
+
+    // the saved group does not take messages any more
+    sys::setenv("FAKE_MODE", "gone");
+    err.clear();
+    check(sig::start(cfg, err), "group gone: start", err);
+    var i = 0;
+    while i < 200 && sig::group != "G3=" { sig::poll(); ::sleep_ms(50); i++; }
+    check(sig::state == sig::ON && sig::group == "G3=", "group gone: a new one is made", sig::group);
+    check(wait_req("🪿 Connected", TO3, 1), "group gone: first message in the new one", "");
+    var g: u8[>..] = [];
+    check(sig::load_group("S1", g) && g == "G3=", "group gone: the new one is saved", g);
+    sig::stop();
+
+    var o: u8[>..] = [];
+    sys::run(str("ls -l ", DIR, "/keys/jgoose-groups | cut -c1-10"), "", 5000, o);
+    check(trim(o) == "-rw-------", "group: only the user can read the saved ids", o);
+}
+
 fn test_link() {
     var o: u8[>..] = [];
     sys::run(str("rm -rf ", DIR, " && mkdir -p ", DIR, "/bin ", DIR, "/keys"), "", 5000, o);
@@ -194,15 +314,25 @@ fn test_link() {
         #!/bin/sh
         echo "$*" >> "$FAKE_DIR/args"
         while read -r line; do
-            echo "$line" >> "$FAKE_DIR/requests"
+            printf '%s\n' "$line" >> "$FAKE_DIR/requests"
+            id=${line#*'"id":'}; id=${id%%,*}
             case "$line" in
                 *listAccounts*) echo '{"jsonrpc":"2.0","result":[{"number":"+15550100123","aci":"A1"}],"id":1}' ;;
                 *subscribeReceive*)
                     if [ "$FAKE_MODE" = crash ]; then exit 3; fi
-                    echo '{"jsonrpc":"2.0","result":0,"id":2}'
-                    cat "$FAKE_DIR/event1"; sleep 1; cat "$FAKE_DIR/event2" ;;
+                    echo '{"jsonrpc":"2.0","result":0,"id":2}' ;;
+                *updateGroup*)
+                    if [ "$FAKE_MODE" = senderr ]; then
+                        echo '{"jsonrpc":"2.0","error":{"code":-1,"message":"No group for +15550100123"},"id":'"$id"'}'
+                        cat "$FAKE_DIR/event1"; sleep 1; cat "$FAKE_DIR/event2"
+                    else
+                        n=$(grep -c updateGroup "$FAKE_DIR/requests")
+                        echo '{"jsonrpc":"2.0","result":{"groupId":"G'"$n"'=","timestamp":1},"id":'"$id"'}'
+                    fi ;;
+                *'"groupId":"G1="'*)
+                    if [ "$FAKE_MODE" = gone ]; then echo '{"jsonrpc":"2.0","error":{"code":-1,"message":"Not a member"},"id":'"$id"'}'; fi ;;
                 *noteToSelf*)
-                    if [ "$FAKE_MODE" = senderr ]; then echo '{"jsonrpc":"2.0","error":{"code":-1,"message":"Failed to send to +15550100123"},"id":3}'; fi ;;
+                    if [ "$FAKE_MODE" = senderr ]; then echo '{"jsonrpc":"2.0","error":{"code":-1,"message":"Failed to send to +15550100123"},"id":'"$id"'}'; fi ;;
             esac
         done
     """;
@@ -230,6 +360,8 @@ fn test_link() {
     settle();
     var st: u8[>..] = []; sig::status(st);
     check(sig::state == sig::ON, "link: connected", st);
+    check(sig::group.len == 0 && find(st, "Note to Self") >= 0 && find(st, "did not create a group (error -1)") >= 0 && find(st, "5550100123") < 0,
+          "link: Note to Self when the group is refused", st);
 
     var i = 0;
     while i < 100 && inbox_count() < 2 { sig::poll(); ::sleep_ms(50); i++; }
@@ -243,7 +375,7 @@ fn test_link() {
     var long: u8[>..] = [];
     i = 0; while i < 4000 { long.push('a'); i++; }
     check(sig::send(long), "link: send", sig::last_err);
-    i = 0; while i < 100 && sig::last_err.len == 0 { sig::poll(); ::sleep_ms(50); i++; }
+    i = 0; while i < 100 && find(sig::last_err, "not sent") < 0 { sig::poll(); ::sleep_ms(50); i++; }
     check(find(sig::last_err, "not sent (error -1)") >= 0 && find(sig::last_err, "5550100123") < 0, "link: send error without the number", sig::last_err);
     test_ask();
     sig::working = true;
@@ -251,6 +383,7 @@ fn test_link() {
     sig::working = false;
     let asked = sig::take_stop();
     check(asked, "link: stop from the phone", "");
+    check(wait_req("🪿 Stopping.", "noteToSelf", 1), "link: the last reply arrived before the link is stopped", "");
     sig::stop();
     check(sig::state == sig::OFF && sig::h == -1, "link: stopped", "");
     let fd = sys::lock_file_own(str(DIR, "/keys/jgoose.lock"));
@@ -272,6 +405,8 @@ fn test_link() {
     var args: u8[>..] = []; ::read_file(str(DIR, "/args"), args);
     check(find(args, "--receive-mode manual") >= 0 && find(args, "5550100123") < 0, "link: number not in the arguments", args);
 
+    test_group();
+
     sys::setenv("FAKE_MODE", "crash");
     err.clear();
     check(sig::start(cfg, err), "crash: start", err);
@@ -286,6 +421,7 @@ fn test_link() {
 
 fn main() {
     test_filter();
+    test_group_filter();
     test_cut();
     test_kinds();
     test_answers();

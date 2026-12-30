@@ -199,9 +199,17 @@ fn send(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, text: const
 
 var sig_seen: i32 = 0;   // the link state last shown in the chat
 
-// Reads new messages from the phone and shows when the link comes up or breaks.
-fn phone_poll() {
+// Moves the link to the group of the open session after /clear, /resume or the session picker. Only between turns.
+fn phone_follow(cfg: const jc::Config&) {
+    guard sig::state == sig::ON && sig::owner.len == 0 && sig::sid != cfg.session_id else { return; }
+    sig::follow(cfg);
+    sig_seen = -1;   // phone_poll shows the new chat, or why the link broke
+}
+
+// Reads new messages from the phone and shows when the link comes up or breaks. Only between turns.
+fn phone_poll(cfg: const jc::Config&) {
     sig::poll();
+    phone_follow(cfg);   // also here: the session can change while a group is still being created
     guard sig::state != sig_seen else { return; }
     sig_seen = sig::state;
     if sig::state == sig::ON { var s: u8[>..] = []; sig::status(s); ui::info(s); }
@@ -321,6 +329,7 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
     var last_size = 0;
     loop {
         update_status(cfg, history, usage);
+        phone_follow(cfg);   // before sig::next: messages for the old session must not run in this one
         var waiting: u8[>..] = [];
         if next_queued(waiting) {   // the composer is left alone: it may hold the next message
             hist_push(waiting);
@@ -338,7 +347,7 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&) {
             k = tv::read_key(200);
             let sz = sys::term_size();
             if sz != last_size { last_size = sz; tv::full_clear = true; tv::draw(); }
-            phone_poll();
+            phone_poll(cfg);
             if k == tv::KEY_NONE && !tv::pasting && sig::inbox.len > 0 { break; }
         }
         if k == tv::KEY_NONE { continue; }   // a message from the phone is waiting

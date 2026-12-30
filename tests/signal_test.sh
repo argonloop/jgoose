@@ -18,6 +18,7 @@ unset ANTHROPIC_API_KEY OPENROUTER_API_KEY TMUX
 export JGOOSE_PROVIDER=openai OPENAI_API_KEY=sk-test JGOOSE_BASE_URL="http://127.0.0.1:$port/v1" JGOOSE_MODEL=fake-model JGOOSE_SANDBOX=off
 
 # The fake answers the handshake, logs every request and prints the lines appended to $FAKE_DIR/events.
+# It names new groups G1=, G2=, ... when $FAKE_DIR/groups exists. Without that file jgoose falls back to Note to Self.
 mkdir "$work/bin"
 cat > "$work/bin/signal-cli" <<'EOF'
 #!/usr/bin/env python3
@@ -52,15 +53,21 @@ for line in sys.stdin:
         res = [{'number': '+15550100123', 'aci': 'A1'}]
     elif r['method'] == 'subscribeReceive':
         res = 0
+    elif r['method'] == 'updateGroup' and os.path.exists(d + '/groups'):
+        with open(d + '/requests', encoding='utf-8') as f:
+            n = sum(json.loads(x)['method'] == 'updateGroup' for x in f)
+        res = {'groupId': 'G%d=' % n, 'timestamp': 1}
     out(json.dumps({'jsonrpc': '2.0', 'result': res, 'id': r['id']}))
     if r['method'] == 'subscribeReceive':
         threading.Thread(target=events, daemon=True).start()
 EOF
-# phone.py FILE TEXT: appends a Note to Self message, as a linked device receives it.
+# phone.py FILE TEXT [GROUP]: appends a message to Note to Self or to a group, as a linked device receives it.
 cat > "$work/phone.py" <<'EOF'
 import json, sys, time
 me, now = '+15550100123', int(time.time() * 1000)
 sent = {'destination': me, 'destinationNumber': me, 'timestamp': now, 'message': sys.argv[2]}
+if len(sys.argv) > 3 and sys.argv[3]:
+    sent.update(destination=None, destinationNumber=None, groupInfo={'groupId': sys.argv[3], 'type': 'DELIVER'})
 env = {'source': me, 'sourceNumber': me, 'timestamp': now, 'syncMessage': {'sentMessage': sent}}
 with open(sys.argv[1], 'a', encoding='utf-8') as f:
     f.write(json.dumps({'jsonrpc': '2.0', 'method': 'receive', 'params': {'subscription': 0, 'result': {'envelope': env, 'account': me}}}) + '\n')
@@ -77,7 +84,11 @@ cap() { tmux -L "$sock" capture-pane -p -t "$1" | tee -a "$work/screens"; }
 wait_for() { # session text seconds
     for _ in $(seq $(($3 * 10))); do cap "$1" | grep -qF -- "$2" && return 0; sleep 0.1; done; return 1; }
 say() { tmux -L "$sock" send-keys -t "$1" -l "$2"; sleep 0.3; tmux -L "$sock" send-keys -t "$1" Enter; }
-phone() { python3 "$work/phone.py" "$work/$1/events" "$2"; }
+phone() { python3 "$work/phone.py" "$work/$1/events" "$2" "${3:-}"; }   # session text [group]
+in_group() { # session group text count: was this text sent to the group that many times, within 10 seconds?
+    for _ in $(seq 100); do
+        [ "$(grep -F -- "\"groupId\":\"$2\"" "$work/$1/requests" | grep -cF -- "$3")" = "$4" ] && return 0; sleep 0.1
+    done; return 1; }
 got() { grep -qF -- "$2" "$work/$1/requests"; }   # was this text sent to the phone?
 replied() { # session text seconds
     for _ in $(seq $(($3 * 10))); do got "$1" "$2" && return 0; sleep 0.1; done; return 1; }
@@ -173,6 +184,23 @@ end_case() {
     open_win quit; local p; p=$(cat "$work/quit/pid"); say quit "/quit"
     gone "$p"; report quit $? "quitting ends signal-cli"; }
 
-prompt_case; queue_case; stop_case; approval_case; yes_case; laptop_case; long_case; refused_case; end_case
+group_case() {
+    mkdir -p "$work/grp"; : > "$work/grp/groups"
+    open_win grp && wait_for grp 'write in the group "jgoose: grp/proj"' 5 && in_group grp G1= "🪿 Connected to grp/proj" 1
+    report grp $? "/signal on creates a group and sends a first message there"
+    phone grp "hello group" G1=
+    in_group grp G1= "🪿 pong: hello group" 1; report grp $? "a prompt in the group needs no prefix and is answered there"
+    phone grp "g wrong place"; phone grp "foreign group" G9=; phone grp "ping group" G1=
+    in_group grp G1= "🪿 pong: ping group" 1 && ! grep -qE 'wrong place|foreign group' "$work/requests.log"
+    report grp $? "Note to Self and other groups are ignored"
+    say grp "/clear"
+    in_group grp G1= "switched to another session" 1 && in_group grp G2= "🪿 Connected" 1; report grp $? "/clear moves the link to a new group"
+    phone grp "old chat" G1=; phone grp "new chat" G2=
+    in_group grp G2= "🪿 pong: new chat" 1 && ! grep -qF "old chat" "$work/requests.log"; report grp $? "after /clear only the new group counts"
+    say grp "/signal off"; wait_for grp "Signal: off" 10; say grp "/signal on"
+    in_group grp G2= "🪿 Connected" 2 && [ "$(grep -cF '"updateGroup"' "$work/grp/requests")" = 2 ]
+    report grp $? "/signal off and on uses the same group again"; }
+
+prompt_case; queue_case; stop_case; approval_case; yes_case; laptop_case; long_case; refused_case; end_case; group_case
 ! grep -q 5550100123 "$work/screens"; report ask $? "the phone number is never on screen"
 [ $fails = 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

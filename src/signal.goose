@@ -2,8 +2,9 @@
 // start() only launches the child; poll() does the handshake and collects messages, so the chat window never blocks.
 // Does not import src.ui: ui::poll_cancel calls poll().
 //
-// Two ways to talk:
-//   Note to Self (default)       the linked account writes to itself; only messages starting with "g " are for jgoose
+// Three ways to talk:
+//   a group (default)            every session has its own Signal group with only the user in it; no prefix is needed
+//   Note to Self                 when Signal refuses the group; only messages starting with "g " are for jgoose
 //   JGOOSE_SIGNAL_OWNER=+NUMBER  the linked account is jgoose's own number; only messages from OWNER count
 // JGOOSE_SIGNAL_ACCOUNT picks the account when several are linked, JGOOSE_SIGNAL_DIR the key directory.
 // Phone numbers, IDs and message texts are never put into last_err.
@@ -18,7 +19,8 @@ import src.mcp_rpc;
 let OFF:         i32 = 0;
 let ACCOUNTS:    i32 = 1;   // waiting for listAccounts
 let SUBSCRIBING: i32 = 2;   // waiting for subscribeReceive
-let ON:          i32 = 3;
+let GROUPING:    i32 = 3;   // waiting for the new group of this session
+let ON:          i32 = 4;
 
 let ID_ACCOUNTS:  i64 = 1;
 let ID_SUBSCRIBE: i64 = 2;
@@ -36,6 +38,12 @@ var inbox:    u8[>..] = [];   // messages from the phone, each followed by 0x00
 var account:  u8[>..] = [];   // number or ACI of the linked account
 var own:      u8[>..] = [];   // every id of the linked account, one per line
 var owner:    u8[>..] = [];   // set: only this number may write to jgoose, and answers go to it
+var group:    u8[>..] = [];   // id of this session's group, empty: Note to Self or owner
+var sid:      u8[>..] = [];   // the session the link belongs to
+var place:    u8[>..] = [];   // end of the working directory, shown in the group name
+var keys:     u8[>..] = [];   // the Signal key directory
+var group_req: i64    = 0;    // request id of the updateGroup that is under way
+var hello_id:  i64    = 0;    // request id of the first message to a saved group, 0 for a new one
 var last_err: u8[>..] = [];   // why the link went off, or why a message was not sent
 var since_ms: i64     = 0;    // messages sent before this are ignored
 var next_id:  i64     = 3;
@@ -103,8 +111,9 @@ fn names(text: const u8[:], prefix: const u8[:], list: const u8[:]) -> bool {
 fn begins(s: const u8[:], p: const u8[:]) -> bool { return s.len >= p.len && s[0..p.len] == p; }
 
 // The prompt in one "receive" notification. False for everything that is not addressed to jgoose by its user:
-// other senders, other chats, groups, old messages, replies of an agent, and Note to Self texts without "g ".
-fn accept(line: const u8[:], own_ids: const u8[:], owner_id: const u8[:], since: i64, out: u8[>..]&) -> bool {
+// other senders, other chats, other groups, old messages, replies of an agent, and Note to Self texts without "g ".
+// With a group_id only the user's own messages in that group count.
+fn accept(line: const u8[:], own_ids: const u8[:], owner_id: const u8[:], group_id: const u8[:], since: i64, out: u8[>..]&) -> bool {
     var params: u8[>..] = []; var res: u8[>..] = []; var env: u8[>..] = [];
     guard object_of(line, "params", params) else { return false; }
     // a manual subscription wraps the envelope in "result"
@@ -120,17 +129,22 @@ fn accept(line: const u8[:], own_ids: const u8[:], owner_id: const u8[:], since:
         guard names(env, "source", own_ids) else { return false; }
         guard object_of(env, "syncMessage", sync) else { return false; }
         guard object_of(sync, "sentMessage", body) else { return false; }
-        guard names(body, "destination", own_ids) else { return false; }
+        if group_id.len == 0 { guard names(body, "destination", own_ids) else { return false; } }
     }
-    var group: u8[>..] = [];
-    if object_of(body, "groupInfo", group) { return false; }
+    var info: u8[>..] = [];
+    let in_group = object_of(body, "groupInfo", info);
+    if group_id.len > 0 {
+        var g: u8[>..] = [];
+        guard in_group && string_of(info, "groupId", g) else { return false; }
+        if g[..] != group_id { return false; }
+    } else if in_group { return false; }
     if int_of(body, "timestamp") < since { return false; }
     var msg: u8[>..] = [];
     guard string_of(body, "message", msg) else { return false; }
     if begins(msg, "🪿") || begins(msg, "🤖") { return false; }
     var from = 0;
     if begins(msg, "g ") || begins(msg, "G ") { from = 2; }
-    else if owner_id.len == 0 { return false; }
+    else if owner_id.len == 0 && group_id.len == 0 { return false; }
     let text = trim(msg[from..msg.len]);
     guard text.len > 0 else { return false; }
     for c in text { if c != 0 { out.push(c); } }   // 0x00 separates messages in the inbox
@@ -189,7 +203,7 @@ fn ask(question: const u8[:], body: const u8[:]) -> bool {
     if v == last_code { v = (v + 1) % 10000; }   // a late answer to the question before must not fit this one
     last_code = v;
     var code: u8[>..] = []; format_int(code, v, 10, 4, '0');
-    let p = if owner.len > 0 { "" } else { "g " };
+    let p = if owner.len > 0 || group.len > 0 { "" } else { "g " };
     let first = next_id;
     if !send(str(question, "\n\n", body, "\n\nReply \"", p, "yes ", code, "\" to allow this once, or \"", p, "no ", code, "\".")) { return false; }
     ask_first = first; ask_last = next_id;
@@ -233,7 +247,7 @@ fn take(msg: const u8[:]) {
     }
     if kind == STATUS { send(if working { "Working on a turn." } else { "Ready." }); return; }
     if kind == HELP {
-        let p = if owner.len > 0 { "" } else { "g " };
+        let p = if owner.len > 0 || group.len > 0 { "" } else { "g " };
         send(str(p, "<text>: send a prompt\n", p, "stop: stop the running turn\n", p, "status: is jgoose working?\n", p, "yes <code> or ", p, "no <code>: answer an approval question\n", p, "help: this list"));
         return;
     }
@@ -280,11 +294,12 @@ fn request(id: i64, method: const u8[:], params: const u8[:]) -> bool {
     return sys::proc_write_within(h, m, WRITE_MS) == 0;
 }
 
-// Params of one message. Without an owner it goes to Note to Self.
-fn send_params(acct: const u8[:], owner_id: const u8[:], text: const u8[:], out: u8[>..]&) {
+// Params of one message. Without an owner and a group it goes to Note to Self.
+fn send_params(acct: const u8[:], owner_id: const u8[:], group_id: const u8[:], text: const u8[:], out: u8[>..]&) {
     out.push('{');
     json::format_key(out, "account"); json::format_string(out, acct); out.push(',');
     if owner_id.len > 0 { json::format_key(out, "recipient"); out.push('['); json::format_string(out, owner_id); out.push(']'); }
+    else if group_id.len > 0 { json::format_key(out, "groupId"); json::format_string(out, group_id); }
     else { json::format_key(out, "noteToSelf"); out.append("true"); }
     out.push(','); json::format_key(out, "message"); json::format_string(out, str(MARK, text));
     out.push('}');
@@ -298,12 +313,104 @@ fn send(text: const u8[:]) -> bool {
     var at = 0;
     while at < t.len {
         let n = cut(t[at..t.len], PART);
-        var p: u8[>..] = []; send_params(account, owner, t[at..at + n], p);
+        var p: u8[>..] = []; send_params(account, owner, group, t[at..at + n], p);
         let id = next_id; next_id++;
         if !request(id, "send", p) { fail("signal-cli does not take messages any more"); return false; }
         at += n;
     }
     return true;
+}
+
+// ---- the group of a session ----
+// <key directory>/jgoose-groups has one line per group: session id, tab, group id. The last line of a session counts.
+
+fn load_group(id: const u8[:], out: u8[>..]&) -> bool {
+    out.clear();
+    guard id.len > 0 else { return false; }
+    var t: u8[>..] = [];
+    ::read_file(str(keys, "/jgoose-groups"), t);
+    each_split(t, '\n') {
+        let a, b, _f = split_once(it, '\t');
+        if a == id && b.len > 0 { out.clear(); out.append(b); }
+    };
+    return out.len > 0;
+}
+
+fn save_group() {
+    guard sid.len > 0 else { return; }
+    sys::append_private(str(keys, "/jgoose-groups"), str(sid, "\t", group, "\n"));
+    var back: u8[>..] = [];
+    if !load_group(sid, back) || back[..] != group[..] {
+        last_err.clear(); last_err.append("the group could not be saved, so the next /signal on creates another one");
+    }
+}
+
+// The last two parts of the working directory, or only the last one: Signal keeps group names short.
+fn place_of(cwd: const u8[:], out: u8[>..]&) {
+    out.clear();
+    var one = 0; var two = 0; var slashes = 0;
+    var i = cwd.len;
+    while i > 0 && slashes < 2 {
+        if cwd[i - 1] == '/' {
+            slashes++;
+            if slashes == 1 { one = i; } else { two = i; }
+        }
+        i--;
+    }
+    let from = if cwd.len - two <= 24 { two } else { one };
+    let t = cwd[from..cwd.len];
+    out.append(t[0..cut(t, 24)]);
+}
+
+// The first message in the chat.
+fn greet() {
+    var m: u8[>..] = []; m.append("Connected");
+    if place.len > 0 { m.append(" to "); m.append(place); }
+    if group.len > 0 { m.append(". Write your task here. \"stop\", \"status\" and \"help\" also work."); }
+    else { m.append(". Start each message with \"g \", for example: g fix the tests"); }
+    send(m);
+}
+
+// Asks Signal for a new group with only the user in it. handle() takes the reply.
+fn create_group() {
+    group.clear(); hello_id = 0;
+    var name: u8[>..] = []; name.append("jgoose");
+    if place.len > 0 { name.append(": "); name.append(place); }
+    var p: u8[>..] = [];
+    p.push('{');
+    json::format_key(p, "account"); json::format_string(p, account); p.push(',');
+    json::format_key(p, "name"); json::format_string(p, name); p.push(',');
+    json::format_key(p, "setPermissionAddMember"); json::format_string(p, "only-admins");
+    p.push('}');
+    group_req = next_id; next_id++;
+    t0 = ::time();
+    state = GROUPING;
+    if !request(group_req, "updateGroup", p) { fail("signal-cli stopped while creating the group"); }
+}
+
+// Opens the chat of session sid: its saved group, or a new one.
+fn open_chat() {
+    var g: u8[>..] = [];
+    if !load_group(sid, g) { create_group(); return; }
+    group.clear(); group.append(g);
+    state = ON;
+    hello_id = next_id;   // when this message is refused, the group is gone and a new one is made
+    greet();
+}
+
+// Moves the link to the group of the session that is open now. Call it only while no turn is running, and before next():
+// a message written for the old session must not run in the new one.
+fn follow(cfg: const jc::Config&) {
+    guard state == ON && owner.len == 0 && sid != cfg.session_id else { return; }
+    let dropped = inbox.len > 0;
+    inbox.clear();
+    if group.len > 0 { send("The laptop switched to another session. Messages here are ignored until this one is open again."); }
+    if dropped && state == ON { send("Waiting messages were dropped."); }
+    guard state == ON else { return; }   // a failed send ends the link
+    sid.clear(); sid.append(cfg.session_id);
+    place_of(cfg.cwd, place);
+    since_ms = (::time() * 1000.0) as i64;
+    open_chat();
 }
 
 // ---- connection ----
@@ -320,6 +427,8 @@ fn stop() {
     if lock_fd >= 0 { sys::fd_close(lock_fd); lock_fd = -1; }
     state = OFF;
     buf.clear(); inbox.clear(); account.clear(); own.clear(); owner.clear();
+    group.clear(); sid.clear(); place.clear(); keys.clear();
+    group_req = 0; hello_id = 0;
     clear_ask();   // an open question can still be answered on the laptop
 }
 
@@ -341,6 +450,10 @@ fn start(cfg: const jc::Config&, err: u8[>..]&) -> bool {
     if fd < 0 { err.append("the lock file in the Signal key directory cannot be opened"); return false; }
     lock_fd = fd;
     owner.clear(); ::env("JGOOSE_SIGNAL_OWNER", owner);
+    keys.clear(); keys.append(dir);
+    sid.clear(); sid.append(cfg.session_id);
+    place_of(cfg.cwd, place);
+    group.clear(); group_req = 0; hello_id = 0;
     // No -a: the phone number then stays out of the process list.
     var cmd: u8[>..] = [];
     cmd.append("exec signal-cli --config "); mcprpc::shell_quote(cmd, dir);
@@ -383,8 +496,9 @@ fn handle(line: const u8[:]) {
     var method: u8[>..] = [];
     if string_of(line, "method", method) {
         if method[..] != "receive" || state < SUBSCRIBING { return; }   // messages can arrive before the subscribe reply
+        if owner.len == 0 && state != ON { return; }                    // the chat of this session is not known yet
         var msg: u8[>..] = [];
-        if accept(line, own, owner, since_ms, msg) { take(msg); }
+        if accept(line, own, owner, group, since_ms, msg) { take(msg); }
         return;
     }
     let id = mcprpc::msg_id(line);
@@ -405,9 +519,23 @@ fn handle(line: const u8[:]) {
     }
     if id == ID_SUBSCRIBE && state == SUBSCRIBING {
         if bad { fail(str("signal-cli could not receive messages (error ", code, ")")); return; }
-        state = ON;
+        if owner.len > 0 { state = ON; } else { open_chat(); }
         return;
     }
+    if id == group_req && state == GROUPING {
+        var res: u8[>..] = []; var g: u8[>..] = [];
+        let made = !bad && object_of(line, "result", res) && string_of(res, "groupId", g);
+        group_req = 0;
+        state = ON;
+        if made { group.clear(); group.append(g); save_group(); }
+        else {   // group stays empty: Note to Self
+            last_err.clear();
+            last_err.append(if bad { str("Signal did not create a group (error ", code, ")") } else { str("signal-cli did not name the new group") });
+        }
+        greet();
+        return;
+    }
+    if id == hello_id && hello_id > 0 && bad && state == ON { create_group(); return; }   // the saved group is gone
     if id >= ID_SEND && bad {
         last_err.clear(); last_err.append(str("a message to the phone was not sent (error ", code, ")"));
         if id >= ask_first && id < ask_last {   // a part of the question is missing on the phone
@@ -441,7 +569,12 @@ fn poll() {
 
 // One line for /signal status. Never shows a number.
 fn status(out: u8[>..]&) {
-    if state == ON { out.append(if owner.len > 0 { "Signal: connected, own number" } else { "Signal: connected, Note to Self (start messages with \"g \")" }); }
+    if state == ON && group.len > 0 {
+        out.append("Signal: connected, write in the group \"jgoose");
+        if place.len > 0 { out.append(": "); out.append(place); }
+        out.append("\"");
+    }
+    else if state == ON { out.append(if owner.len > 0 { "Signal: connected, own number" } else { "Signal: connected, Note to Self (start messages with \"g \")" }); }
     else if state == OFF { out.append("Signal: off"); }
     else { out.append("Signal: connecting"); }
     if last_err.len > 0 { out.append("; "); out.append(last_err); }

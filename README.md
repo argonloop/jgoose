@@ -244,21 +244,23 @@ jgoose signal link      # once, in a terminal of its own: scan the QR code under
 
 Then type `/signal on` in the chat window. `/signal off` disconnects and `/signal status` shows the state. One jgoose session can be connected at a time, and the computer must be awake with that session open.
 
-Write to **Note to Self** and start each message with `g `:
+The first `/signal on` in a session creates a Signal group for it, with only you in it, and sends a first message there. The group is named after the project folder, for example `jgoose: lab/jgoose`. Write in that group:
 
 | Message | What it does |
 |---|---|
-| `g fix the tests` | runs as a prompt, or waits until the current turn ends |
-| `g stop` | stops the running turn and drops waiting phone prompts |
-| `g status`, `g help` | answered at once, also during a turn |
-| `g yes 1234`, `g no 1234` | answers the open approval question with that code |
+| `fix the tests` | runs as a prompt, or waits until the current turn ends |
+| `stop` | stops the running turn and drops waiting phone prompts |
+| `status`, `help` | answered at once, also during a turn |
+| `yes 1234`, `no 1234` | answers the open approval question with that code |
 
-- Replies start with 🪿. The phone gets the final answer or the error of the turns it started, not tool output, and nothing from turns started on the computer. Note to Self replies may arrive without a notification.
+- Each session keeps its group: `/signal on` in a resumed session uses the same one again. After `/clear` or `/resume` the link moves to the group of the session that is now open, and messages in the old group are ignored until its session is open again.
+- If Signal refuses the group, jgoose uses **Note to Self** instead. Start each message there with `g `, for example `g fix the tests`. `/signal status` shows which chat is used.
+- Replies start with 🪿. The phone gets the final answer or the error of the turns it started, not tool output, and nothing from turns started on the computer. Replies may arrive without a notification, because they come from your own account.
 - An approval question carries the full command or edit and a code that works once. A yes from the phone allows that one call only; the options that allow more stay on the computer. A text over 5,000 bytes can only be approved on the computer. The first answer counts, wherever it comes from.
 - Slash commands, `!shell` and `#memory` lines from the phone are refused, and `@file` stays plain text.
-- Messages sent before `/signal on`, from other people or in groups are ignored.
+- Messages sent before `/signal on`, from other people or in other chats are ignored.
 
-`JGOOSE_SIGNAL_DIR` changes the key folder (default `~/.jgoose/signal`), and `JGOOSE_SIGNAL_ACCOUNT` picks the account when several are linked. If the linked account is a separate number for jgoose, set `JGOOSE_SIGNAL_OWNER` to your own number: jgoose then takes direct messages from that number only, and they need no `g `.
+`JGOOSE_SIGNAL_DIR` changes the key folder (default `~/.jgoose/signal`), and `JGOOSE_SIGNAL_ACCOUNT` picks the account when several are linked. If the linked account is a separate number for jgoose, set `JGOOSE_SIGNAL_OWNER` to your own number: jgoose then creates no group and takes direct messages from that number only, and they need no `g `.
 
 A linked device can read new messages of the whole Signal account. Read [docs/security.md](docs/security.md#signal-link) before you link one. `signal-cli` makes its own TLS connections, see [Post-quantum TLS](#post-quantum-tls).
 

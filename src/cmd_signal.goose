@@ -48,7 +48,10 @@ fn help(name: const u8[:], out: u8[>..]&) -> bool {
     guard name == "signal" else { return false; }
     out.append("/signal on|off|status\nConnect this session to Signal on your phone. One jgoose session can be connected at a time.\n\n");
     out.append("Link once, in another terminal: jgoose signal link\n");
-    out.append("Then write to Note to Self and start each message with \"g \", for example: g fix the tests\n");
+    out.append("/signal on then creates a Signal group for this session, with only you in it, and sends a first message there.\n");
+    out.append("Write your task in that group, for example: fix the tests. The same session uses the same group again.\n");
+    out.append("If Signal refuses the group, write to Note to Self and start each message with \"g \". /signal status shows which one is used.\n");
+    out.append("With JGOOSE_SIGNAL_OWNER set there is no group: write to jgoose's own number.\n");
     out.append("Messages sent before /signal on are ignored. Replies from jgoose start with 🪿.\n\n");
     out.append("A linked device can read new messages of the whole Signal account, and its keys are stored on this computer.\n");
     out.append(NOTICE);

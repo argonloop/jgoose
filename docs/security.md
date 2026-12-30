@@ -18,14 +18,16 @@ Caveats. The private keys live on the same disk, unencrypted, under the same acc
 
 `jgoose signal link` adds this computer to your Signal account as a linked device, and `/signal on` connects one open session to it. How to use it is in the [README](../README.md#signal).
 
-**What it can read.** A linked device receives the new messages of the whole account, not only Note to Self. While connected, `signal-cli` passes them to jgoose, which drops everything that is not addressed to it: they are not shown, saved or sent to the model. To keep your own chats off this computer, link a separate number and set `JGOOSE_SIGNAL_OWNER`.
+**What it can read.** A linked device receives the new messages of the whole account, not only those in the jgoose groups. While connected, `signal-cli` passes them to jgoose, which drops everything that is not addressed to it: they are not shown, saved or sent to the model. To keep your own chats off this computer, link a separate number and set `JGOOSE_SIGNAL_OWNER`.
 
 **Where the keys are.** In `~/.jgoose/signal` (or `JGOOSE_SIGNAL_DIR`), a folder only your account can open. `jgoose keys init` does not encrypt them. Whoever can read that folder can act as the linked device, and that includes commands the model runs: the sandbox limits writes and the network, not reads. Leave the folder out of backups and synced folders.
 
-**Who can prompt and approve.** Anyone who can write to Note to Self from your account: a person holding your unlocked phone, and every other device or program linked to the account. jgoose checks the account, not the device. The code in an approval question makes sure that an answer fits the question that is open now. It is not a password, because it can be read in Note to Self on all those devices. With `JGOOSE_SIGNAL_OWNER` the same holds for the owner's account.
+**Which chat it uses.** `/signal on` asks Signal for a group for the open session, with only you in it, where only admins can add members. If Signal refuses, jgoose uses Note to Self. The file `jgoose-groups` in the key folder stores which group belongs to which session. Anyone you add to a group can read what jgoose writes there from then on, but jgoose ignores their messages.
+
+**Who can prompt and approve.** Anyone who can write in the session's group (or in Note to Self, when that is used) from your account: a person holding your unlocked phone, and every other device or program linked to the account. jgoose checks the account, not the device. The code in an approval question makes sure that an answer fits the question that is open now. It is not a password, because it can be read in that chat on all those devices. With `JGOOSE_SIGNAL_OWNER` the same holds for the owner's account.
 
 **What a phone prompt can do.** It runs in the open session with that session's permissions. Whatever runs there without a question (`--yes`, `--allow`, accept edits, saved rules) also runs without one for the phone. Slash commands, `!shell` and `#memory` lines are refused, and `@file` attaches nothing. A yes from the phone allows one call.
 
 **What leaves this computer.** Answers, errors and the full text of approval questions, which can contain code or secrets. They go through Signal and stay in the chat on your devices until you delete them there. `signal-cli` makes its own TLS connections, for which jgoose cannot enforce post-quantum key exchange (see the [README](../README.md#post-quantum-tls)).
 
-**To undo it,** type `/signal off`, remove `jgoose` on your phone under Signal > Settings > Linked devices, then delete `~/.jgoose/signal`.
+**To undo it,** type `/signal off`, remove `jgoose` on your phone under Signal > Settings > Linked devices, then delete `~/.jgoose/signal`. The groups stay in Signal until you leave and delete them on your phone.

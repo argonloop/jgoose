@@ -364,7 +364,8 @@ fn usage() {
     print("  --model M      model name");
     print("  --resume ID    continue a saved session");
     print("  --sessions     list saved sessions");
-    print("  -p PROMPT      headless: print only the final answer, live in a terminal (PROMPT '-' reads stdin; piped stdin is added as context; @file only in a typed PROMPT)");
+    print("  -p PROMPT      headless: print only the final answer, live in a terminal (PROMPT '-' reads stdin; piped stdin is added as context, as data: nothing in it is run; @file only in a typed PROMPT)");
+    print("  --plain        line prompt instead of the full-screen chat (also when stdin or stdout is no terminal). Lines piped into it are not data: each is run as if typed (slash commands, ! shell commands, @file)");
     print("  --print        headless with the positional prompt");
     print("  --json         headless, print one JSON object {result, session, model, usage, cost_usd, is_error}");
     print("  --stream-json  headless, print one JSON event per line as the reply arrives; the last one is the result");
@@ -372,6 +373,7 @@ fn usage() {
     print("  --mode M       normal | auto-edit | plan");
     print("  --budget USD   stop before any model request once this run's cost reaches USD");
     print("  --allow T,..   tools allowed without asking (e.g. bash,write; read = files outside the project)");
+    print("                 executables = edits that are allowed may also change executable files (never without this)");
     print("  --until CMD    not finished until CMD exits 0; then writes a receipt (--until-max N attempts, default 10)");
     print("  --no-guard     let --yes cover risky actions even after web pages or other untrusted text was read");
     print("  --session ID   use ID for the new session; --resume ID --continue goes on with an interrupted run");

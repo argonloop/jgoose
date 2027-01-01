@@ -268,6 +268,8 @@ fn confirm(q: const u8[:]) -> bool {
     let t = trim(l);
     return t == "y" || t == "Y" || t == "yes";
 }
+// Said once before the plain prompt loop reads from a stdin that is not a terminal.
+let PIPED_LINES = "stdin is a pipe or file, not a terminal: every line is run as if you typed it (slash commands, ! shell commands, @file). To pass a task with piped text as data, use -p \"task\".";
 // Read one user prompt. Returns false at EOF.
 fn prompt(out: u8[>..]&) -> bool { ::write_stdout("\n"); esc(GREEN); esc(BOLD); ::write_stdout("> "); esc(RESET); ::flush_stdout(); return ::read_line(out); }
 // Ask for one line of text (OAuth code paste). TUI: modal prompt; plain: the line on stdin.

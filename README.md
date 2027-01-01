@@ -114,14 +114,15 @@ git diff | jgoose -p - --model anthropic/claude-sonnet-5.5@openrouter
 |---|---|
 | `--provider P` | `openrouter`, `anthropic`, `claude` (OAuth via CLI) or `openai` |
 | `--model M` | model id, or `id@provider` |
-| `-p PROMPT` | headless: print only the final answer (`-` reads stdin); in a terminal, text is shown as it arrives. `@file` is read only in a `PROMPT` you type, never in text from stdin |
+| `-p PROMPT` | headless: print only the final answer (`-` reads stdin); in a terminal, text is shown as it arrives. Text from stdin is data: nothing in it is run, and `@file` is read only in a `PROMPT` you type |
+| `--plain` | line prompt instead of the full-screen chat; also what you get when stdin or stdout is not a terminal |
 | `--json` | headless, JSON output |
 | `--stream-json` | headless, one JSON event per line while the reply arrives |
 | `--yes`, `-y` | run every tool without asking (see [injection guard](docs/unattended.md#injection-guard) for the exception) |
 | `--no-guard` | let `--yes` cover risky actions even after untrusted text was read |
 | `--until CMD` | not finished until `CMD` exits 0, then a receipt is written (`--until-max N` attempts, default 10) |
 | `--mode M` | `normal`, `auto-edit` or `plan` |
-| `--allow T,..` | tools allowed without asking, e.g. `bash,write`; `read` covers files outside the project, `webfetch` every site (`read:/dir` and `webfetch:https://host` cover one) |
+| `--allow T,..` | tools allowed without asking, e.g. `bash,write`; `read` covers files outside the project, `webfetch` every site (`read:/dir` and `webfetch:https://host` cover one); `executables` lets edits that are allowed also change executable files |
 | `--resume ID`, `--sessions` | continue or list saved sessions |
 
 ### Scripting
@@ -134,6 +135,11 @@ jgoose hook uninstall pre-commit                    # never touches a hook jgoos
 jgoose ssh devbox -p "check disk usage"             # copies (same OS/arch) or installs jgoose on devbox, runs it there
 jgoose ssh --forward-keys devbox                    # also gives the jgoose on devbox your API key env vars
 ```
+
+There are two ways to pipe into jgoose, and they treat the text differently:
+
+- With `-p`, piped text is data. `git diff | jgoose -p "review this"` attaches it to the task, and `git diff | jgoose -p -` makes it the task. Nothing in it is run as a command and no `@file` in it is attached.
+- Without `-p`, the pipe takes the place of the keyboard: `printf 'fix the failing test\n/cost\n' | jgoose` feeds the line prompt, and every line is run as if you had typed it. That includes slash commands (`/hooks trust` and `/mcp trust` too), `!` shell commands and `@file`. jgoose says so once on stderr when it starts. Pipe only lines you wrote yourself this way, never a diff, a log or other text you did not write.
 
 `--forward-keys` sends the keys through the ssh connection itself, never on a command line: no process list shows them, on your machine or on the host. While the session runs they are in the environment of the jgoose on the host. Just before it starts they are in a file in `~/.jgoose` there that only your account can read; the session deletes it first thing. If the session never starts, the host removes the file by itself after 5 minutes; a session that comes later than that tells you the keys expired and starts nothing. Whoever controls the host, or your account on it, can read the keys.
 
@@ -164,7 +170,8 @@ In all three, a reply sits on a softly tinted card, also while it streams, with 
 **Safety.**
 - Three modes, cycled with Shift+Tab: *normal* asks before shell commands and edits, *accept edits* allows file edits, *plan* is read-only. A change during a turn applies from the next tool call on; subagents that are already running keep their mode.
 - Reading outside the working directory (`read`, `grep`, `glob`, `ls`) and `webfetch` ask in every mode. You can allow a folder or a site for the session. A redirect to another site asks again. `--yes` skips these questions, and `-p` runs refuse unless `--allow` covers them.
-- File tools only write inside the working directory, and never to jgoose's own config, the project's hooks and MCP server files, a git directory, or the folder git takes hooks from (`core.hooksPath`, for example `.husky`), whatever name or link leads to them. Change a git hook yourself.
+- File tools only write inside the working directory, and never to jgoose's own config, the project's hooks and MCP server files, or a git directory, whatever name or link leads to them.
+- Changing a file that is executable (a script, a git hook in `.husky`, anything with an execute bit) is asked about every time: accept-edits mode, `--yes`, "allow all" and `--allow write` do not cover it, because something may run that file later. `-p` runs refuse it. `--allow executables`, or the second answer to that question, lifts this for the session and its subagents; no project file can. New files and files that are not executable are not affected.
 - `/undo` restores every file the last turn changed. A file that is no longer inside the working directory (the session was resumed in another folder, or its folder is now a symbolic link to elsewhere) is left alone and listed, and the checkpoint is kept.
 - Writes are atomic.
 - Subagents inherit your permission mode and never get more rights than you gave.

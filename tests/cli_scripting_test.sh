@@ -71,6 +71,43 @@ out=$("$bin" -p "SEQ: [[\"subagent\",{\"tasks\":[{\"description\":\"d\",\"prompt
 ! grep -q 'OUTSIDE_KEY_0014\|INPROJ_0014' "$work/requests.log"; check $? "subagent: no file named in the task is read"
 grep -q '"content": "files:\\n@notes.txt\\n@link/id\\n@[^"]*/outside/id\\nend\\n\\nYou are a subagent running non-interactively[^"]*"}' "$work/requests.log"; check $? "subagent: the task reaches the subagent unchanged" "$out"
 
+# ---- lines piped into the prompt loop ----
+# Without -p a pipe is not data: every line is run as if typed. That stays, and jgoose says so once, on stderr.
+notice='every line is run as if you typed it'
+for form in "" --plain; do
+    rm -f bang.txt; : > "$work/requests.log"
+    out=$(printf '/version\nhello loop\n!echo BANG_$((40+2)) > bang.txt\n/quit\n' | "$bin" $form 2>"$work/loop.err"); rc=$?
+    [ "$(grep -c "$notice" "$work/loop.err")" = 1 ] && [ "$(wc -l < "$work/loop.err" | tr -d ' ')" = 1 ]; check $? "jgoose $form with piped lines: one notice on stderr" "$(cat "$work/loop.err")"
+    grep -q -- '-p' "$work/loop.err" && grep -q '@file' "$work/loop.err"; check $? "jgoose $form: the notice names -p and what a line can do" "$(cat "$work/loop.err")"
+    l1=${out%%$'\n'*}
+    [ $rc = 0 ] && ! has "$out" "$notice" && has "$l1" "jgoose " && has "$l1" "| /help, /quit"; check $? "jgoose $form: exit 0, stdout starts with the banner and does not carry the notice" "$out"
+    has "$out" "> $("$bin" --version)" && [ "$(cat bang.txt 2>/dev/null)" = BANG_42 ] && has "$out" "pong: hello loop"; check $? "jgoose $form: the piped slash command, ! command and prompt still run" "$out"
+done
+err=$(printf 'only data\n' | "$bin" -p "task with data" 2>&1 >/dev/null); ! has "$err" "$notice"; check $? "-p \"task\" with piped text: no notice" "$err"
+err=$(printf 'task from stdin\n' | "$bin" -p - 2>&1 >/dev/null); ! has "$err" "$notice"; check $? "-p -: no notice" "$err"
+err=$(printf 'x\n' | "$bin" --print "positional task" 2>&1 >/dev/null); ! has "$err" "$notice"; check $? "--print: no notice" "$err"
+err=$(printf 'x\n' | "$bin" --json "json task" 2>&1 >/dev/null); ! has "$err" "$notice"; check $? "--json: no notice" "$err"
+err=$(printf 'x\n' | "$bin" --stream-json "stream task" 2>&1 >/dev/null); ! has "$err" "$notice"; check $? "--stream-json: no notice" "$err"
+err=$(printf 'x\n' | "$bin" jobs 2>&1 >/dev/null); ! has "$err" "$notice"; check $? "a subcommand: no notice" "$err"
+err=$(printf 'x\n' | "$bin" --sessions 2>&1 >/dev/null); ! has "$err" "$notice"; check $? "--sessions: no notice" "$err"
+# a terminal as stdin (a pty): the lines are typed, nothing to say
+python3 - "$bin" "$work/tty.err" <<'EOF'
+import os, pty, sys
+binary, errfile = sys.argv[1:]
+pid, fd = pty.fork()
+if pid == 0:
+    e = os.open(errfile, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.dup2(e, 2)
+    os.execv(binary, [binary, "--plain"])
+os.write(fd, b"/version\n/quit\n")
+try:
+    while os.read(fd, 4096): pass
+except OSError:
+    pass
+sys.exit(os.waitpid(pid, 0)[1])
+EOF
+rc=$?; [ $rc = 0 ] && [ -e "$work/tty.err" ] && ! grep -q "$notice" "$work/tty.err"; check $? "--plain with a terminal as stdin: no notice" "rc=$rc $(cat "$work/tty.err" 2>&1)"
+
 # ---- watch ----
 mkdir -p w; echo one > w/a.txt
 "$bin" watch 'w/*.txt' -p "file changed" --debounce 50 > watch.out 2>&1 &

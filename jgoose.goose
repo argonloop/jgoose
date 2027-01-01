@@ -146,6 +146,9 @@ fn main() {
     if mn.len > 0 { ui::info(mn); }
     var jn: u8[>..] = []; jobs::notice(cfg, jn);
     if jn.len > 0 { ui::info(jn); }
+    // A pipe into this loop is a script, not data: a line can be a slash command (/hooks trust too), a ! shell command
+    // or name an @file. That is wanted, scripts and the tests drive jgoose this way, so it is said once and not refused.
+    if sys::isatty(0) == 0 { ui::error(ui::PIPED_LINES); }
     loop {
         var line: u8[>..] = [];
         guard ui::prompt(line) else { break; }

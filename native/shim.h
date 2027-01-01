@@ -1333,8 +1333,10 @@ static int jc_at_fsync(int fd) {
 }
 /* Replaces root/rel with data in one step, as stdlib `write_file_atomic` does for a path: a new file beside it
    ("<name>.<16 hex digits>.tmp", created only if nothing has that name), given the mode of the file it replaces,
-   flushed to the disk and renamed over it; removed again on a failure. */
-static int32_t jc_at_write(sl_u8 root, sl_u8 rel, sl_u8 data, int32_t mkdirs) {
+   flushed to the disk and renamed over it; removed again on a failure.
+   programs 0: a file that is executable is not replaced (-5). The new file gets its mode from the same look at the
+   old one that decides this, so with programs 0 what is written is never executable, whatever happens meanwhile. */
+static int32_t jc_at_write_guarded(sl_u8 root, sl_u8 rel, sl_u8 data, int32_t mkdirs, int32_t programs) {
     char *p = jc_cstr(rel), *leaf = NULL;
     int why, d = jc_at_dir(root, rel, p, mkdirs, &leaf, &why);
     if (d < 0) { free(p); return why == 0 ? -2 : why; }
@@ -1342,6 +1344,7 @@ static int32_t jc_at_write(sl_u8 root, sl_u8 rel, sl_u8 data, int32_t mkdirs) {
     int had = fstatat(d, leaf, &st, AT_SYMLINK_NOFOLLOW) == 0, res = -2;
     char t[NAME_MAX + 1];
     if (had && S_ISLNK(st.st_mode)) res = -1;
+    else if (had && !programs && S_ISREG(st.st_mode) && (st.st_mode & 0111)) res = -5;
     else for (int tries = 0; tries < 8; tries++) {
         uint64_t tag = gs_os_random_u64();
         int k = snprintf(t, sizeof t, "%s.%016llx.tmp", leaf, (unsigned long long)tag);
@@ -1369,6 +1372,7 @@ static int32_t jc_at_write(sl_u8 root, sl_u8 rel, sl_u8 data, int32_t mkdirs) {
     free(p);
     return res;
 }
+static int32_t jc_at_write(sl_u8 root, sl_u8 rel, sl_u8 data, int32_t mkdirs) { return jc_at_write_guarded(root, rel, data, mkdirs, 1); }
 /* Removes the file root/rel (not a folder). */
 static int32_t jc_at_unlink(sl_u8 root, sl_u8 rel) {
     char *p = jc_cstr(rel), *leaf = NULL;

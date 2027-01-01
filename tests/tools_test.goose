@@ -83,6 +83,9 @@ fn main() {
     print(if esc_ok { "PASS " } else { "FAIL " }, "no files escaped cwd");
     // F11 atomic write keeps mode
     sys::run(str("printf 'echo hi\n' > ", dir, "/x.sh && chmod 755 ", dir, "/x.sh"), "", 5000, rm);
+    // x.sh is executable: the tool changes it only with the yes of the gate for this call (tests/tools_program_test.goose)
+    var prog: u8[>..] = [];
+    tools::program(cfg, "edit", """{"file_path":"x.sh","old_string":"hi","new_string":"yo"}""", false, prog); tools::approve_program(); tools::admit();
     run(cfg, "edit", """{"file_path":"x.sh","old_string":"hi","new_string":"yo"}""", true, "replaced 1");
     var mo: u8[>..] = []; sys::run(str("ls -l ", dir, "/x.sh; ls ", dir), "", 5000, mo);
     let mode_ok = starts_with(mo, "-rwxr-xr-x") && find(mo, ".tmp") < 0;

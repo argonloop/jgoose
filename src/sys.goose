@@ -103,3 +103,5 @@ extern fn fd_open(dfd: i32, rel: const u8[:]) -> i32 = "jc_fd_open";         // 
 extern fn fd_kind(fd: i32) -> i32 = "jc_fd_kind";                            // 2 a folder, 1 anything else
 extern fn fd_read(fd: i32, max: i64, out: u8[>..]&) -> i64 = "jc_fd_read";   // appends at most max bytes (all if max < 0); bytes appended, -1 on an error
 extern fn fd_list(dfd: i32, out: u8[>..]&) -> i32 = "jc_fd_list";            // one line per entry, sorted by name: d folder | l link | L link to a folder | f other, then the name; 1 done, 0 failed
+// at_write for a tool: with programs 0 a file that is executable is not replaced (-5), and what is written is never executable.
+extern fn at_write_guarded(root: const u8[:], rel: const u8[:], data: const u8[:], mkdirs: i32, programs: i32) -> i32 = "jc_at_write_guarded";

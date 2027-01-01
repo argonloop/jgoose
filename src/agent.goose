@@ -67,6 +67,9 @@ fn mutating(name: const u8[:]) -> bool {
 }
 fn is_edit(name: const u8[:]) -> bool { return tools::is_edit(name); }
 
+// The grant that lets what approves an edit also approve the edit of an executable file. Given like the others:
+// --allow, or an answer in the session.
+let EXECUTABLES = "executables";
 let GATE_RUN:    i32 = 0;   // go ahead
 let GATE_REFUSE: i32 = 1;   // refused (plan mode): error result, turn continues
 let GATE_DENY:   i32 = 2;   // user said no: error result, turn ends
@@ -80,10 +83,19 @@ fn gate(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>
         return GATE_REFUSE;
     }
     let held = inj::suspends(cfg, name);   // untrusted content was read: --yes and "don't ask again" do not count
-    if !held && (cfg.auto_approve || is_allowed(name)) { return GATE_RUN; }
+    // An edit of a file that is executable changes a program that something may run (a git hook, a script). Nothing
+    // that was said in advance covers that, only --allow executables: a person is asked, every time.
+    var prog: u8[>..] = [];
+    let exe = tools::program(cfg, name, input, is_allowed(EXECUTABLES), prog);
+    if !exe && !held && (cfg.auto_approve || is_allowed(name)) { return GATE_RUN; }
     var cmd: u8[>..] = []; if name == "bash" { command_of(input, cmd); }
     if !held && rules::has(cfg, cmd) { return GATE_RUN; }
-    if mode == jc::MODE_AUTO_EDIT && is_edit(name) { return GATE_RUN; }
+    if !exe && mode == jc::MODE_AUTO_EDIT && is_edit(name) { return GATE_RUN; }
+    if cfg.headless && exe {
+        var shown: u8[>..] = []; printable(prog, shown);
+        out.append(str("refused: '", name, "' would change ", shown, ", which is executable: a program that something may run, such as a script or a git hook. That needs a person's approval each time, whatever else is allowed, and this run is non-interactive. To allow it for a run, add --allow ", EXECUTABLES, "."));
+        return GATE_REFUSE;
+    }
     if cfg.headless && held {
         out.append(str("refused: this session has read untrusted content (", inj::source, "), so '", name, "' needs a person's approval and this run is non-interactive. "));
         out.append(if name == "bash" || name == "subagent" { "With --sandbox it would run contained. --no-guard turns this check off." } else { "--no-guard turns this check off." });
@@ -97,9 +109,13 @@ fn gate(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>
     var body: u8[>..] = []; approval_text(name, input, s, body);
     show_full(name, body);
     if held { ui::info(str("guard: this session has read untrusted content (", inj::source, "). Check that this is something you asked for.")); }
+    var shown: u8[>..] = []; printable(prog, shown);
+    if exe { ui::info(str(shown, " is executable: a program that something may run, such as a script or a git hook. Changing one is asked about each time.")); }
     let earned = !held && cmd.len > 0 && rules::streak(cfg, cmd) >= rules::EARNED;
     var opts: u8[>..] = []; opts.append("Yes, once\n");
-    if held { opts.append("Yes, and trust this session again\n"); } else { opts.append(str("Yes, and allow ALL ", name, if name == "bash" { " commands" } else { " calls" }, " this session\n")); }
+    if held { opts.append("Yes, and trust this session again\n"); }
+    else if exe { opts.append("Yes, and allow changing executable files this session\n"); }
+    else { opts.append(str("Yes, and allow ALL ", name, if name == "bash" { " commands" } else { " calls" }, " this session\n")); }
     if earned { opts.append("Yes, always allow exactly this command in this project\n"); }
     opts.append("No, stop and tell jgoose what to change");
     // The chat window names the folder a command runs in. It is part of the title, so a command cannot fake it.
@@ -111,11 +127,12 @@ fn gate(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>
         // The box shows w - 8 columns of its title: a long path loses its middle, never the folder itself.
         if clean.len > 0 { title.append(" in "); tv::trunc_path(title, clean, max(sys::term_size() % 65536 - 8 - 21, 12)); }
         title.push('?');
-    } else { title.append(str("Allow ", name, "?")); }
+    } else { title.append(str("Allow ", name, if exe { " of an executable file?" } else { "?" })); }
     // The phone gets everything in full: the title above can shorten the folder, and the body of a subagent call is a summary.
     var pq: u8[>..] = []; var pb: u8[>..] = [];
     if name == "bash" { var dir: u8[>..] = []; printable(cfg.cwd[..], dir); pq.append(str("Run this command in ", dir, "?")); }
-    else { pq.append(str("Allow ", name, "?")); }
+    else { pq.append(str("Allow ", name, if exe { " of an executable file?" } else { "?" })); }
+    if exe { pq.append(str("\n", shown, " is executable: a program that something may run, such as a script or a git hook.")); }
     if held {
         var from: u8[>..] = []; printable(inj::source, from);
         pq.append(str("\nWarning: this session has read untrusted content (", from, "). Check that this is something you asked for."));
@@ -125,7 +142,8 @@ fn gate(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>
     let last: i64 = if earned { 3 } else { 2 };
     if c >= 0 && c < last {
         rules::note(cfg, cmd, true);
-        if c == 1 { if held { inj::trusted = true; inj::harden(cfg); } else { allow(name); } }
+        if exe { tools::approve_program(); }
+        if c == 1 { if held { inj::trusted = true; inj::harden(cfg); } else { allow(if exe { EXECUTABLES } else { name }); } }
         if c == 2 { rules::add(cfg, cmd); ui::info("saved. /rules lists and removes saved commands"); }
         return GATE_RUN;
     }

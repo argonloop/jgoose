@@ -78,8 +78,45 @@ fn resolve(cfg: const jc::Config&, p: const u8[:], out: u8[>..]&) { tpath::resol
 var judged:  u8[>..] = [];   // reach(): the physical path of the file call at the gate
 var granted: u8[>..] = [];   // admit(): that path, for the one call that runs next
 var outside: u8[>..] = [];   // the physical path outside the project that the last call opened; empty: it stayed inside
-// The gate let the call through that reach() was last asked about. Call right before exec.
-fn admit() { granted.clear(); granted.append(judged); judged.clear(); }
+// The gate let the call through that reach() or program() was last asked about. Call right before exec.
+fn admit() {
+    granted.clear(); granted.append(judged); judged.clear();
+    prog_granted.clear(); prog_granted.append(prog_judged); prog_judged.clear();
+}
+
+// ---- changing a file that is a program ----
+// A file with an execute bit is run by something: a git hook, a build script, a command on the PATH. Where git or
+// anything else will look for one cannot be worked out from the project, so the rule is about the file: an approval
+// given in advance (accept-edits mode, --yes, an allowed tool) never covers changing one. The gate looks (program),
+// asks a person or refuses, and hands its yes to the tool the way admit() hands over a path. The tool trusts no
+// earlier look: the write itself finds out whether the file it replaces is executable (sys::at_write_guarded), and
+// goes ahead only with that yes. A call that no gate judged replaces no executable file.
+let ANY_PROGRAM = "*";
+var prog_seen:    u8[>..] = [];   // program(): the physical path of the executable file the call at the gate would change
+var prog_judged:  u8[>..] = [];   // what the gate approved for that call: a path, ANY_PROGRAM, or nothing
+var prog_granted: u8[>..] = [];   // admit(): the same, for the one call that runs next
+// The gate's look at a write, edit or multiedit. may: the user allowed changing executable files (--allow
+// executables). True if the call needs a person's yes: it would change a file that is executable, whose path goes
+// to target, and may is false.
+fn program(cfg: const jc::Config&, name: const u8[:], input: const u8[:], may: bool, target: u8[>..]&) -> bool {
+    prog_seen.clear(); prog_judged.clear();
+    guard is_edit(name) else { return false; }
+    if may { prog_judged.append(ANY_PROGRAM); return false; }
+    var doc: json::Node[>..] = []; var dec: u8[>..] = [];
+    let root, _e = json::parse(if input.len == 0 { "{}" } else { input[..] }, doc, dec);
+    let fp, ok = json::as_string(json::member(root, "file_path"));
+    guard ok else { return false; }   // the tool rejects it
+    var path: u8[>..] = []; resolve(cfg, fp, path);
+    var wd:   u8[>..] = []; var rel: u8[>..] = []; var err: u8[>..] = [];
+    guard tpath::check_write_at(cfg, path, wd, rel, err) else { return false; }   // the tool refuses it
+    let at = str(wd, "/", rel);
+    let mode = sys::file_mode(at);
+    guard mode >= 0 && (mode & 73) != 0 && !::is_dir(at) else { return false; }   // 73: any of the execute bits (0111)
+    prog_seen.append(at); target.append(at);
+    return true;
+}
+// A person said yes to the call program() was last asked about.
+fn approve_program() { prog_judged.clear(); prog_judged.append(prog_seen); }
 
 // What a read-only call reaches beyond the project, for the permission gate.
 let REACH_NONE: i32 = 0;   // nothing: no question
@@ -255,8 +292,13 @@ fn squeeze_end(out: u8[>..]&, start: i64, dropped0: i64) {
 // (atomic: temp file in the same folder + rename, keeps the mode, creates missing folders), then reports
 // "<verb><n><unit><path><warn>" and a diff with 3 lines of context.
 fn save_report(path: const u8[:], root: const u8[:], rel: const u8[:], old: const u8[:], new: const u8[:], verb: const u8[:], n: i64, unit: const u8[:], warn: const u8[:], out: u8[>..]&) -> bool {
-    let w = sys::at_write(root, rel, new, 1);
+    let programs = prog_granted == ANY_PROGRAM || prog_granted == str(root, "/", rel);
+    let w = sys::at_write_guarded(root, rel, new, 1, if programs { 1 } else { 0 });
     if w == tpath::AT_LINK { tpath::link_met(path, out); return false; }
+    if w == tpath::AT_PROGRAM {
+        out.append(str("refused: '", path, "' is executable (a program that something may run) and this call was not approved to change it; nothing was written"));
+        return false;
+    }
     if w != tpath::AT_OK { out.append("cannot write file: "); out.append(path); return false; }
     out.append(verb); format(out, n); out.append(unit); out.append(path); out.append(warn);
     var d: u8[>..] = []; diff::unified(old, new, 3, d);
@@ -861,7 +903,7 @@ fn todo_lines(out: u8[>..]&) {
 fn exec(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>..]&) -> bool {
     outside.clear();
     let ok = run_tool(cfg, name, input, out);
-    granted.clear();   // what the gate approved was this one call
+    granted.clear(); prog_granted.clear();   // what the gate approved was this one call
     return ok;
 }
 fn run_tool(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>..]&) -> bool {

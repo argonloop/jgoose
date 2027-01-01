@@ -11,6 +11,7 @@ import src.meta;
 import src.mcp_rpc;
 import src.ui;
 import src.branch_try;
+import src.gitinfo;
 import src.inj;
 import src.sandbox;
 
@@ -144,6 +145,7 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
                         if !res.ok || res.is_error { r.ok = false; }
                         if j == np { r.finished = res.ok; ::write_file(str(keep, "/", tag, "-", n, ".txt"), res.text); }
                     }
+                    gitinfo::forget();   // the run may have changed the config
                     var fl: u8[>..] = []; if wary && !inj::off { brtry::own_filter(r.gd, w, fl); }
                     if fl.len > 0 { ::write_stderr(str("run ", n, " read untrusted content, and git would run a program of this repository on its files (", fl, ")\n")); }
                     o.clear(); var saved = r.gd.len > 0 && fl.len == 0 && brtry::git_in(r.gd, w, "add -A", o) == 0;

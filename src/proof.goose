@@ -9,6 +9,7 @@ import src.sys;
 import src.audit;
 import src.pqcrypto;
 import src.gitinfo;
+import src.mcp_rpc;
 
 var check:     u8[>..] = [];      // the command, empty = off
 var max_tries: i64     = 10;
@@ -19,6 +20,7 @@ var receipt:   u8[>..] = [];      // path of the last receipt
 var top:        u8[>..] = [];     // git top level, empty outside a repo
 var start_head: u8[>..] = [];
 var before:     u8[>..] = [];     // snapshot() at the start of the turn
+var blind:      bool    = false;  // git could not list the changed files
 var started:    i64     = 0;
 var task:       u8[>..] = [];     // what the user asked for
 var carry_for:  u8[>..] = [];     // session whose check is still owed because plan mode was on
@@ -35,8 +37,12 @@ let FAIL_MARK = "[jgoose] The check failed";
 fn snapshot(out: u8[>..]&) {
     guard top.len > 0 && start_head.len > 0 else { return; }
     var names: u8[>..] = [];
-    let g = str(sys::GIT, " -c core.fsmonitor=false -c core.quotePath=false ");
-    sys::run(str("{ ", g, "diff --no-ext-diff --name-only ", start_head, "; ", g, "ls-files --others --exclude-standard; } 2>/dev/null | sort -u | head -1000"), top, 30000, names);
+    let g = str(gitinfo::cmd(top), "-c core.quotePath=false ");
+    var h: u8[>..] = []; mcprpc::shell_quote(h, start_head);   // an argument, whatever it holds
+    // git can fail, for one when a filter that the repository requires is off (gitinfo::cmd): the receipt says so
+    if sys::run(str("n=$({ ", g, "diff --no-ext-diff --no-textconv --name-only ", h, " && ", g, "ls-files --others --exclude-standard; } 2>/dev/null) || exit 1; printf '%s\\n' \"$n\" | sort -u | head -1000"), top, 30000, names) != 0 {
+        blind = true; return;
+    }
     each_split(names, '\n') { if it.len > 0 { state_line(it, out); } };
 }
 fn state_line(path: const u8[:], out: u8[>..]&) {
@@ -59,7 +65,7 @@ fn add_restored(after: u8[>..]&) {
 fn begin(cfg: const jc::Config&, label: const u8[:]) {
     tries = 0; passed = false; receipt.clear();
     if carried(cfg) { task.append(str("\n\n", label)); return; }   // the receipt covers both turns
-    carry_for.clear(); task.clear(); task.append(label); before.clear(); top.clear(); start_head.clear();
+    carry_for.clear(); task.clear(); task.append(label); before.clear(); top.clear(); start_head.clear(); blind = false;
     started = ::time_ns() / 1000000;
     guard check.len > 0 else { return; }
     gitinfo::toplevel(cfg.cwd, top);
@@ -94,6 +100,7 @@ fn write_receipt(cfg: const jc::Config&, task: const u8[:], output: const u8[:],
     var n = 1;
     while ::file_exists(str(dir, "/", cfg.session_id, "-", n, ".json")) { n++; }
     let path = str(dir, "/", cfg.session_id, "-", n, ".json");
+    gitinfo::forget();   // the commands of the turn may have changed the repository's config
     var oh:    u8[>..] = []; pq::sha256_hex(output, oh);
     var after: u8[>..] = []; snapshot(after); add_restored(after);
     var ap:    u8[>..] = []; audit::path_of(cfg, cfg.session_id, ap);
@@ -116,7 +123,7 @@ fn write_receipt(cfg: const jc::Config&, task: const u8[:], output: const u8[:],
     json::format_key(o, "start_commit"); json::format_string(o, start_head); o.append(",\n  ");
     json::format_key(o, "audit_records"); json::format_int(o, recs); o.append(",\n  ");
     json::format_key(o, "audit_head"); json::format_string(o, head); o.append(",\n  ");
-    json::format_key(o, "files_known"); json::format_bool(o, start_head.len > 0); o.append(",\n  ");
+    json::format_key(o, "files_known"); json::format_bool(o, start_head.len > 0 && !blind); o.append(",\n  ");
     json::format_key(o, "files"); o.push('[');
     var first = true;
     each_split(after, '\n') {

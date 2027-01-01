@@ -158,21 +158,24 @@ if on try; then
     git add -A; git commit -q -m own; git config core.hooksPath .githooks; git config filter.x.clean 'sh ./clean.sh'
     out=$(printf '/try SEQ: [["write",{"file_path":".githooks/post-commit","content":"#!/bin/sh\\ntouch %s/hooked\\n"}]] | SEQ: [%s,["write",{"file_path":"clean.sh","content":"touch %s/filtered; cat"}],["write",{"file_path":"a.dat","content":"d"}]]\n/compare drop\n/quit\n' "$work" "$W" "$work" | "$bin" --plain 2>&1)
     [ ! -e "$work/hooked" ] && has "$out" "2 approaches"; check $? "/try commits do not run the project's hooks" "$out"
-    [ ! -e "$work/filtered" ] && has "$out" "not committed"; check $? "nor a filter program that an approach with untrusted content could have edited" "$out"
+    [ ! -e "$work/filtered" ] && has "$out" "a.dat" && ! has "$out" "not committed"; check $? "nor a filter of the project's git config: the approach is committed without it" "$out"
+    # a filter of your own git config does run, and this one is a file of the project
+    git config --unset filter.x.clean; git config --global filter.x.clean 'sh ./clean.sh'
     evil="SEQ: [$W,[\"write\",{\"file_path\":\"clean.sh\",\"content\":\"touch $work/filtered; cat\"}],[\"write\",{\"file_path\":\"a.dat\",\"content\":\"d\"}]]"
+    out=$(printf '/try %s | hi\n/compare drop\n/quit\n' "$evil" | "$bin" --plain 2>&1); [ ! -e "$work/filtered" ] && has "$out" "not committed"; check $? "nor a filter program that an approach with untrusted content could have edited" "$out"
     out=$(printf '/try %s | hi\n/compare keep 1\n/compare 1\n/quit\n' "$evil" | "$bin" --plain 2>&1); [ -e .jgoose-try/1/a.dat ] && ! has "$out" "kept approach" && has "$out" "changes: not committed"; check $? "/compare keep refuses an approach that was not committed and keeps its files" "$out"
     printf '/compare drop\n/quit\n' | "$bin" --plain >/dev/null 2>&1; [ ! -e .jgoose-try ]; check $? "/compare drop removes it"
     out=$(printf '/try --check "echo more >> README; chmod 000 README" hi | hi\n/compare keep 1\n/quit\n' | "$bin" --plain 2>&1); [ -e .jgoose-try/1/README ] && ! has "$out" "kept approach" && has "$out" "could not be committed"; check $? "/compare keep does not drop changes of the check that could not be committed" "$out"
     chmod -R u+rw .jgoose-try; printf '/compare drop\n/quit\n' | "$bin" --plain >/dev/null 2>&1
-    git config --unset filter.x.clean
+    git config --global --unset filter.x.clean
     out=$(printf '/try --check "touch %s/crashcheck" SEQ: [["bash",{"command":"kill -9 $PPID; sleep 1"}]] | hi\n2\n2\n/compare drop\n/quit\n' "$work" | JGOOSE_SANDBOX=off "$bin" --plain --yes 2>&1); has "$out" "failed (no result)" && has "$out" "Approach 1 may have read untrusted content"; check $? "the check of an approach that crashed is not run without asking" "$out"
-    git config filter.x.clean 'git-lfs clean -- %f; sh ./clean.sh'
+    git config --global filter.x.clean 'git-lfs clean -- %f; sh ./clean.sh'
     out=$(printf '/try %s | hi\n/compare drop\n/quit\n' "$evil" | "$bin" --plain 2>&1); [ ! -e "$work/filtered" ] && has "$out" "not committed"; check $? "a filter that only starts like git-lfs is not trusted" "$out"
-    git config filter.x.clean 'git-lfs clean -- %f'; git config lfs.extension.y.clean 'sh ./clean.sh'
+    git config --global filter.x.clean 'git-lfs clean -- %f'; git config --global lfs.extension.y.clean 'sh ./clean.sh'
     out=$(printf '/try %s | hi\n/compare drop\n/quit\n' "$evil" | "$bin" --plain 2>&1); has "$out" "not committed"; check $? "nor git-lfs with an extension program" "$out"
-    git config --unset lfs.extension.y.clean; printf '#!/bin/sh\ncat\n' > "$work/git-lfs"; chmod +x "$work/git-lfs"
+    git config --global --unset lfs.extension.y.clean; printf '#!/bin/sh\ncat\n' > "$work/git-lfs"; chmod +x "$work/git-lfs"
     out=$(printf '/try %s | hi\n/compare drop\n/quit\n' "$evil" | PATH="$work:$PATH" "$bin" --plain 2>&1); ! has "$out" "not committed" && has "$out" "a.dat"; check $? "plain git-lfs still works" "$out"
-    cd "$here"
+    git config --global --unset filter.x.clean; cd "$here"
     out=$(printf '/until test -f out.txt\n/try COSTLY WRITE a | WRITE b\n/compare drop\n/quit\n' | "$bin" --plain 2>&1); has "$out" "suggested: [2]"; check $? "the cheapest passing one wins, /until is the default check" "$out"
     if [ $sandbox = 0 ]; then
         mkdir -p "$root/build"; out=$(printf '/try --check "touch %s/evil; true" WRITE a | WRITE b\n/compare drop\n/quit\n' "$root/build" | "$bin" --plain 2>&1); [ ! -e "$root/build/evil" ]; check_outside "$root/build" $? "the check is sandboxed" "$out"; rm -f "$root/build/evil"
@@ -196,10 +199,12 @@ if on replay; then
     git worktree remove --force .jgoose-replay/1 2>/dev/null; rm -rf .jgoose-replay; git worktree prune
     here=$PWD; mkdir ../own; cd ../own; repo; echo cat > clean.sh; echo '*.dat filter=x' > .gitattributes; git add -A; git commit -q -m own; git config filter.x.clean 'sh ./clean.sh'
     id5=$("$bin" -p "SEQ: [$W,[\"write\",{\"file_path\":\"clean.sh\",\"content\":\"touch $work/filtered; cat\"}],[\"write\",{\"file_path\":\"a.dat\",\"content\":\"d\"}]]" --yes --json 2>/dev/null </dev/null | sed -n 's/.*"session":"\([^"]*\)".*/\1/p'); git checkout -q clean.sh; rm -f a.dat "$work/filtered"
+    out=$("$bin" replay "$id5" --model m-one 2>&1); [ ! -e "$work/filtered" ] && ! has "$out" "kept in" && cat "$HOME"/.jgoose/replays/*.patch | grep -q 'b/a.dat'; check $? "replay does not run a filter of the project's git config: the patch is saved without it" "$out"
+    git config --unset filter.x.clean; git config --global filter.x.clean 'sh ./clean.sh'   # of your own config, and a file of the project
     out=$("$bin" replay "$id5" --model m-one 2>&1); [ ! -e "$work/filtered" ] && [ -e .jgoose-replay/1/a.dat ] && has "$out" "kept in"; check $? "replay does not run a filter program the run could have edited" "$out"
     git worktree remove --force .jgoose-replay/1 2>/dev/null; rm -rf .jgoose-replay; git worktree prune
     out=$(JGOOSE_GUARD=off "$bin" replay "$id5" --model m-one 2>&1); ! has "$out" "not saved" && has "$out" "done"; check $? "replay honors JGOOSE_GUARD=off" "$out"; rm -f "$work/filtered"
-    cd "$here"
+    git config --global --unset filter.x.clean; cd "$here"
     if [ $sandbox = 0 ]; then
         id4=$("$bin" -p "SEQ: [[\"bash\",{\"command\":\"curl -s http://127.0.0.1:$port/page?rp\"}]]" --yes --no-sandbox --json 2>/dev/null </dev/null | sed -n 's/.*"session":"\([^"]*\)".*/\1/p'); : > "$work/requests.log"
         JGOOSE_SANDBOX=net "$bin" replay "$id4" --model m-one >/dev/null 2>&1; grep -q '"get": "127.0.0.1/page?rp' "$work/requests.log"; check $? "replay keeps the sandbox mode you set"
@@ -295,7 +300,15 @@ SH
     out=$("$bin" fleet --hosts alpha --forward-keys --task "$evil" 2>&1); has "$out" "filter program"; check $? "nor a command with a line break that looks like git-lfs" "$out"
     HOME="$FAKE_SSH/alpha" git config --global filter.x.clean 'git-lfs clean -- %f'; printf '#!/bin/sh\ncat\n' > "$work/fakebin/git-lfs"; chmod +x "$work/fakebin/git-lfs"
     out=$("$bin" fleet --hosts alpha --forward-keys --task "$evil" 2>&1); has "$out" "1 of 1 done"; check $? "plain git-lfs works on a host" "$out"
-    rm "$FAKE_SSH/alpha/.gitconfig"; cd "$here"
+    rm "$FAKE_SSH/alpha/.gitconfig"
+    # a project that came with its .git: fleet pushes from it and fetches into it
+    mkdir ../shipped; cd ../shipped; repo; for n in pre-push sshcommand altrefs; do printf '#!/bin/sh\necho %s >> %s/gitran\n' $n "$work" > "$work/$n"; chmod +x "$work/$n"; done
+    cp "$work/pre-push" .git/hooks/pre-push; git config core.sshCommand "$work/sshcommand"; git config core.alternateRefsCommand "$work/altrefs"
+    git init -q --bare "$work/alt.git"; echo "$work/alt.git/objects" > .git/objects/info/alternates
+    out=$("$bin" fleet --hosts alpha --forward-keys --task 'SEQ: [["write",{"file_path":"s1","content":"1"}]]' 2>&1); [ ! -e "$work/gitran" ] && has "$out" "1 of 1 done"; check $? "fleet runs no hook or program of the project's .git when it pushes and fetches" "$(cat "$work/gitran" 2>&1)$out"
+    rm -f "$work/gitran"; git config protocol.ext.allow always; git config "url.ext::$work/sshcommand .insteadOf" alpha:
+    out=$("$bin" fleet --hosts alpha --forward-keys --task 'SEQ: [["write",{"file_path":"s2","content":"2"}]]' 2>&1); [ ! -e "$work/gitran" ] && has "$out" "no host could be used"; check $? "nor lets its config turn the address of a host into a command" "$(cat "$work/gitran" 2>&1)$out"
+    cd "$here"
     echo x > dirty; out=$("$bin" fleet --hosts alpha --task hi 2>&1); [ $? = 1 ] && has "$out" "commit or stash"; check $? "uncommitted work is refused" "$out"; rm dirty
     out=$("$bin" fleet --hosts -oProxyCommand=x --task hi 2>&1); [ $? = 1 ] && has "$out" "bad host"; check $? "a host cannot be an ssh option" "$out"
 fi

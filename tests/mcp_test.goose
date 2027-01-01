@@ -48,6 +48,11 @@ fn main() {
     check("trust starts the servers", mcp::trust_project(cfg, tr), tr);
     un0.clear(); mcp::untrusted_notice(cfg, un0);
     check("no notice once trusted", un0.len == 0, un0);
+    // a data directory that is the project's .jgoose does not make its mcp.json the user's own
+    var cin = jc::Config { provider: [], model: [], api_key: [], base_url: [], max_tokens: 1000, cwd: [], home: [], session_id: [], auto_approve: true, mode: 0, verbose: false };
+    cin.cwd.append(dir); cin.home.append(jd);
+    var pfl: u8[>..] = []; mcp::project_files(cin, pfl);
+    check("a data directory in the project keeps its mcp.json a project file", pfl == str(dir, "/.mcp.json\n", jd, "/mcp.json\n"), pfl);
     var sch: u8[>..] = []; mcp::schema_json(sch);
     check("schema echo", find(sch, ",{\"name\":\"mcp__fx__echo\",\"description\":\"Echo text back\",\"input_schema\":{\"type\": \"object\"") == 0, sch);
     check("schema add (page 2)", find(sch, "\"name\":\"mcp__fx__add\"") > 0, sch);

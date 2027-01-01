@@ -50,12 +50,12 @@ fn load_file(path: const u8[:]) {
 
 // The project's own config files. They come with a cloned repo and name commands to run, so like project hooks they
 // are used only after the user trusted their exact content for this directory (/mcp trust).
+// Whether .jgoose/mcp.json is the project's or the user's own <home>/mcp.json is hooks::overlap's answer.
 fn project_files(cfg: const jc::Config&, out: u8[>..]&) {
     out.append(str(cfg.cwd, "/.mcp.json\n"));
-    let p = str(cfg.cwd, "/.jgoose/mcp.json");
-    if p != str(cfg.home, "/mcp.json") { out.append(p); out.push('\n'); }   // cwd is the home directory: the user's own file
+    if hooks::overlap(cfg, "mcp.json") != hooks::OWN { out.append(str(cfg.cwd, "/.jgoose/mcp.json\n")); }
 }
-// What is trusted: the tag keeps MCP trust and hook trust apart in the shared store.
+// What is trusted: the tag keeps MCP trust and hook trust apart in the shared store (hooks::trust_key is the other one).
 fn trust_key(text: const u8[:]) -> u8[>..] { return str("mcp.json\n", text); }
 
 // Appends a notice naming the project config files that are skipped because they are not trusted.
@@ -73,7 +73,7 @@ fn untrusted_notice(cfg: const jc::Config&, out: u8[>..]&) {
 // /mcp trust: trusts the project config files as they are now and starts their servers.
 fn trust_project(cfg: const jc::Config&, out: u8[>..]&) -> bool {
     var fl: u8[>..] = []; project_files(cfg, fl);
-    var n = 0; var failed = false;
+    var n = 0; var failed = false; var refused = false;
     let first = servers.len;
     each_split(fl, '\n') { path =>
         guard path.len > 0;
@@ -81,13 +81,17 @@ fn trust_project(cfg: const jc::Config&, out: u8[>..]&) -> bool {
         guard ::read_file(path, text);
         n++;
         guard !hooks::text_trusted(cfg, trust_key(text));
-        if !hooks::trust_text(cfg, trust_key(text)) { failed = true; }
+        var why: u8[>..] = [];
+        // only a file that servers can be read from: what the user approves is then what would start
+        if !hooks::is_config(text, why) { refused = true; out.append(str("not trusted: ", path, " is not an MCP configuration: ", why, "\n")); }
+        else if !hooks::trust_text(cfg, trust_key(text)) { failed = true; }
         else { load_text(path, text); out.append(str("trusted ", path, "\n")); }
     };
     if failed { out.append("cannot write trust store"); return false; }
     if n == 0 { out.append(str("no project MCP config in ", cfg.cwd, " (.mcp.json or .jgoose/mcp.json)")); return false; }
     if out.len == 0 { out.append("already trusted\n"); }
     if started { for i in first..servers.len { connect(cfg, i); } }
+    if refused { return false; }
     status(out);
     return true;
 }
@@ -386,8 +390,8 @@ fn add_tools(si: i64, result: const u8[:]) {
 fn start(cfg: const jc::Config&) {
     if started { return; }
     started = true;
-    var p1: u8[>..] = []; p1.append(cfg.home); p1.append("/mcp.json");
-    load_file(p1);
+    // <home>/mcp.json is the user's own, unless the data directory is the project's .jgoose: then it is in the list below
+    if hooks::overlap(cfg, "mcp.json") != hooks::PROJECT { load_file(str(cfg.home, "/mcp.json")); }
     var fl: u8[>..] = []; project_files(cfg, fl);
     each_split(fl, '\n') { path =>
         guard path.len > 0;

@@ -61,6 +61,13 @@ if command -v tmux >/dev/null; then
     tmux -L "upd$$" send-keys n Enter
     for _ in $(seq 50); do s=$(tmux -L "upd$$" capture-pane -p); has "$s" "rc=" && break; sleep 0.1; done
     has "$s" "with the latest release?" && has "$s" "Nothing was changed" && has "$s" "rc=1" && same; check $? "answering n changes nothing" "$s"
+    # Ctrl+C reaches the installer and jgoose alike: the installer ends by it, jgoose stays to say so
+    printf '#!/bin/sh\necho installer-started\nsleep 30\n' > "$work/web/slow.sh"
+    tmux -L "upd$$" new-session -d -s slow -x 200 -y 30 "trap : INT; JGOOSE_INSTALL_URL='$site/slow.sh' '$mine' update --yes; echo rc=\$?; sleep 30"
+    for _ in $(seq 50); do s=$(tmux -L "upd$$" capture-pane -p -t slow); has "$s" "installer-started" && break; sleep 0.1; done
+    tmux -L "upd$$" send-keys -t slow C-c
+    for _ in $(seq 50); do s=$(tmux -L "upd$$" capture-pane -p -t slow); has "$s" "rc=" && break; sleep 0.1; done
+    has "$s" "installer failed" && has "$s" "rc=1" && same; check $? "Ctrl+C during the installer stops the installer, and jgoose reports the failure" "$s"
 fi
 
 # ---- a bad download leaves the old copy ----

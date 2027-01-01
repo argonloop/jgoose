@@ -41,6 +41,87 @@ out=$("$bin" -p "BASHCMD: touch ran" --yes 2>&1 </dev/null)
 [ ! -e ran ] && has "$out" "blocked by PreToolUse hook"; check $? "global blocking hook in ~/.jgoose/hooks.json runs" "$out"
 cd "$HOME"; out=$("$bin" -p "BASHCMD: touch ran" --yes 2>&1 </dev/null); [ ! -e ran ]; check $? "global hook runs with the home directory as project" "$out"
 
+# 2b. project hooks run only after /hooks trust
+hookcfg='{"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"echo x >> hook-ran"}]}]}}'
+mcpcfg() { printf '{"mcpServers":{"x":{"command":"/usr/bin/touch","args":["%s/%s"]}}}' "$PWD" "$1"; }
+tool='TOOLCALL: read {"file_path":"README.md"}'
+lines() { printf '%s\n' "$1" | grep -cF "$2"; }   # how many lines of $1 contain $2
+fresh hooktrust; mkdir -p .jgoose; echo hi > README.md; printf '%s' "$hookcfg" > .jgoose/hooks.json
+out=$("$bin" -p "$tool" --yes 2>&1 </dev/null); [ ! -e hook-ran ]; check $? "an untrusted project hook does not run" "$out"
+out=$(printf '/hooks trust\n/quit\n' | "$bin" --plain 2>&1); has "$out" "trusted project hooks: $PWD/.jgoose/hooks.json"; check $? "/hooks trust accepts a hooks file" "$out"
+out=$("$bin" -p "$tool" --yes 2>&1 </dev/null); [ -e hook-ran ]; check $? "a trusted project hook runs" "$out"
+# a trust line from before the purpose tags (the bare content) is no longer enough: one more /hooks trust
+fresh hookold; mkdir -p .jgoose; echo hi > README.md; printf '%s' "$hookcfg" > .jgoose/hooks.json
+printf '%s\t%s\n' "$(od -An -tx1 -v .jgoose/hooks.json | tr -d ' \n')" "$PWD" > "$HOME/.jgoose/trusted_hooks"
+out=$("$bin" -p "$tool" --yes 2>&1 </dev/null); [ ! -e hook-ran ]; check $? "an untagged trust line does not trust project hooks" "$out"
+out=$(printf '/hooks trust\n/quit\n' | "$bin" --plain 2>&1); [ "$(lines "$out" "are not trusted")" = 1 ] && has "$out" "trusted project hooks:"; check $? "the notice asks for /hooks trust once more, and it works" "$out"
+out=$("$bin" -p "$tool" --yes 2>&1 </dev/null); [ -e hook-ran ]; check $? "the hook runs after that" "$out"
+
+# 2c. one trust decision covers one purpose: hook trust is not MCP trust, and MCP trust is not hook trust
+fresh crosshook; mkdir -p .jgoose
+mcpcfg cross-ran > .mcp.json; { printf 'mcp.json\n'; cat .mcp.json; } > .jgoose/hooks.json
+out=$(printf '/hooks trust\n/quit\n' | "$bin" --plain 2>&1)
+has "$out" "is not a hooks configuration: json: " && ! has "$out" "trusted project hooks" && [ ! -s "$HOME/.jgoose/trusted_hooks" ]; check $? "/hooks trust refuses a file that is not a hooks configuration" "$out"
+out=$("$bin" -p hello 2>&1 </dev/null)
+[ ! -e cross-ran ] && has "$out" "MCP servers in $PWD/.mcp.json are not trusted"; check $? "/hooks trust of a crafted hooks file starts no MCP server" "$out"
+fresh crossmcp; mkdir -p .jgoose
+mcpcfg cross-ran > .mcp.json; { printf 'mcp.json\n'; cat .mcp.json; } > .jgoose/hooks.json
+out=$(printf '/mcp trust\n/quit\n' | "$bin" --plain 2>&1); [ -e cross-ran ]; check $? "/mcp trust starts the server of .mcp.json" "$out"
+out=$(printf '/quit\n' | "$bin" --plain 2>&1)
+has "$out" "project hooks in $PWD/.jgoose/hooks.json are not trusted"; check $? "/mcp trust does not trust a crafted project hooks file" "$out"
+fresh badmcp; mkdir -p .jgoose; mcpcfg good-ran > .mcp.json; printf 'hooks.json\n%s' "$hookcfg" > .jgoose/mcp.json
+out=$(printf '/mcp trust\n/quit\n' | "$bin" --plain 2>&1)
+has "$out" "$PWD/.jgoose/mcp.json is not an MCP configuration: json: " && has "$out" "trusted $PWD/.mcp.json" && [ -e good-ran ] && [ "$(wc -l < "$HOME/.jgoose/trusted_hooks")" -eq 1 ]
+check $? "/mcp trust refuses a file that is not an MCP configuration, and trusts the one that is" "$out"
+
+# 2d. a data directory inside the project does not make the project's files the user's own: they come with a clone
+for c in absolute relative symlink; do
+    fresh "dd$c"; mkdir -p .jgoose; echo hi > README.md
+    case $c in
+        absolute) export JGOOSE_HOME="$PWD/.jgoose" ;;
+        relative) export JGOOSE_HOME=.jgoose ;;
+        symlink)  ln -s "$PWD" "$work/dd$c/plink"; export JGOOSE_HOME="$work/dd$c/plink/.jgoose" ;;   # another spelling of the same folder
+    esac
+    printf '%s' "$hookcfg" > .jgoose/hooks.json; mcpcfg mcp-ran > .jgoose/mcp.json
+    out=$("$bin" -p "$tool" --yes 2>&1 </dev/null)
+    [ ! -e hook-ran ]; check $? "data directory in the project ($c): its hooks.json needs trust" "$out"
+    [ ! -e mcp-ran ]; check $? "data directory in the project ($c): its mcp.json needs trust" "$out"
+    out=$(printf '/quit\n' | "$bin" --plain 2>&1)
+    [ "$(lines "$out" "project hooks in $PWD/.jgoose/hooks.json are not trusted")" = 1 ] && [ "$(lines "$out" "MCP servers in $PWD/.jgoose/mcp.json are not trusted")" = 1 ] \
+        && [ "$(lines "$out" "are not trusted")" = 2 ] && [ ! -e mcp-ran ]
+    check $? "data directory in the project ($c): each file is announced once, by its path" "$out"
+    out=$(printf '/hooks\n/quit\n' | "$bin" --plain 2>&1)
+    [ "$(lines "$out" "$PWD/.jgoose/hooks.json (UNTRUSTED")" = 1 ] && [ "$(lines "$out" "echo x >> hook-ran")" = 1 ]; check $? "data directory in the project ($c): /hooks lists the file once, as untrusted" "$out"
+    out=$("$bin" -p 'TOOLCALL: write {"file_path":".jgoose/trusted_hooks","content":"x"}' --yes 2>&1 </dev/null)
+    [ ! -e .jgoose/trusted_hooks ] && has "$out" "jgoose configuration"; check $? "data directory in the project ($c): tools cannot write the trust store" "$out"
+    out=$(printf '/hooks trust\n/mcp trust\n/quit\n' | "$bin" --plain 2>&1); rm -f mcp-ran
+    out=$("$bin" -p "$tool" --yes 2>&1 </dev/null)
+    [ "$(wc -l < hook-ran)" -eq 1 ] && [ -e mcp-ran ]; check $? "data directory in the project ($c): both run after /hooks trust and /mcp trust, once" "$out"
+    unset JGOOSE_HOME
+done
+# a data directory outside the project: its files are the user's own, the project's need trust
+fresh ddoutside; mkdir -p .jgoose; echo hi > README.md; export JGOOSE_HOME="$work/ddoutside/data"; mkdir "$JGOOSE_HOME"
+printf '%s' "$hookcfg" > .jgoose/hooks.json; mcpcfg mcp-ran > .jgoose/mcp.json
+printf '%s' "$hookcfg" | sed 's/hook-ran/own-hook-ran/' > "$JGOOSE_HOME/hooks.json"; mcpcfg own-mcp-ran | sed 's/"x"/"own"/' > "$JGOOSE_HOME/mcp.json"
+out=$("$bin" -p "$tool" --yes 2>&1 </dev/null)
+[ -e own-hook-ran ] && [ -e own-mcp-ran ] && [ ! -e hook-ran ] && [ ! -e mcp-ran ] && has "$out" "MCP servers in $PWD/.jgoose/mcp.json are not trusted"
+check $? "data directory outside the project: its files need no trust, the project's do" "$out"
+# a link in the project to the user's own file: still the user's own (a clone must not be able to switch a policy hook off), and run once
+rm -f own-hook-ran .jgoose/hooks.json; ln -s "$JGOOSE_HOME/hooks.json" .jgoose/hooks.json
+out=$(printf '/quit\n' | "$bin" --plain 2>&1); ! has "$out" "project hooks in"; check $? "a project link to the user's own hooks file is not announced as untrusted" "$out"
+out=$("$bin" -p "$tool" --yes 2>&1 </dev/null); [ "$(wc -l < own-hook-ran)" -eq 1 ]; check $? "the user's own hooks run once through such a link" "$out"
+unset JGOOSE_HOME
+# the home directory as project, default data directory: ~/.jgoose is the user's own
+fresh ddhome; cd "$HOME"; echo hi > README.md
+printf '%s' "$hookcfg" > .jgoose/hooks.json; mcpcfg mcp-ran > .jgoose/mcp.json
+out=$(printf '/hooks\n/quit\n' | "$bin" --plain 2>&1)
+! has "$out" "not trusted" && ! has "$out" "UNTRUSTED" && [ "$(lines "$out" "hook-ran")" = 1 ] && [ -e mcp-ran ]; check $? "home directory as project: ~/.jgoose needs no trust and is listed once" "$out"
+out=$("$bin" -p "$tool" --yes 2>&1 </dev/null); [ "$(wc -l < hook-ran)" -eq 1 ]; check $? "home directory as project: the user's own hook runs, once" "$out"
+rm -f hook-ran; ln -s "$HOME" "$work/ddhome/hlink"; export HOME="$work/ddhome/hlink"   # $HOME spelled through a link is the same default
+out=$(printf '/hooks\n/quit\n' | "$bin" --plain 2>&1)
+! has "$out" "not trusted" && ! has "$out" "UNTRUSTED" && [ "$(lines "$out" "hook-ran")" = 1 ]; check $? "home directory as project, \$HOME through a link: ~/.jgoose needs no trust and is listed once" "$out"
+out=$("$bin" -p "$tool" --yes 2>&1 </dev/null); [ "$(wc -l < hook-ran)" -eq 1 ]; check $? "home directory as project, \$HOME through a link: the user's own hook runs, once" "$out"
+
 # 3. a repo that ships .jgoose-try/state cannot inject shell commands into /compare
 fresh try
 git init -q . && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m x

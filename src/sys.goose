@@ -76,8 +76,21 @@ extern fn self_exe(out: u8[>..]&) = "jc_self_exe";                            //
 extern fn realpath_raw(path: const u8[:], out: u8[>..]&) -> i32 = "jc_realpath";
 // Canonical absolute path with symlinks resolved; false if path does not exist.
 fn realpath(path: const u8[:], out: u8[>..]&) -> bool { return realpath_raw(path, out) != 0; }
-extern fn system(cmd: const u8[:]) -> i32 = "jc_system";   // /bin/sh -c cmd, stdio inherited; exit code or 128+signal
+extern fn system(cmd: const u8[:]) -> i32 = "jc_system";   // /bin/sh -c cmd, stdio inherited, no provider API keys; exit code or 128+signal
+// system() with the provider API keys: only for another jgoose, started with "exec" (see run_keys).
+fn system_keys(cmd: const u8[:]) -> i32 {
+    env_keys(1);
+    let code = system(cmd);
+    env_keys(0);
+    return code;
+}
 extern fn local_date(out: u8[>..]&) = "jc_local_date";      // "YYYY-MM-DD HH:MM TZ" without spawning date
 extern fn uname_sm(out: u8[>..]&) = "jc_uname_sm";          // "Sysname Machine" without spawning uname
 extern fn read_prefix(path: const u8[:], max: i64, out: u8[>..]&) -> i64 = "jc_read_prefix";  // first max bytes of a file; -1 if unopenable
 extern fn write_swap(path: const u8[:], data: const u8[:]) -> i32 = "jc_write_swap";   // temp file + rename, no fsync; 1 ok, 0 failed
+// Files below a folder, reached without following a symbolic link: rel is walked down from root one component
+// at a time, so a folder swapped for a link after a path check is not followed. For the file tools and /undo.
+// Results: 1 done, 0 no such file, -1 a symbolic link is on the way, -2 any other failure.
+extern fn at_read(root: const u8[:], rel: const u8[:], out: u8[>..]&) -> i32 = "jc_at_read";                       // appends the whole file; on a failure, nothing
+extern fn at_write(root: const u8[:], rel: const u8[:], data: const u8[:], mkdirs: i32) -> i32 = "jc_at_write";   // like write_file_atomic; mkdirs 1 creates missing folders
+extern fn at_unlink(root: const u8[:], rel: const u8[:]) -> i32 = "jc_at_unlink";

@@ -11,6 +11,7 @@ import src.sys;
 import src.ui;
 import src.sandbox;
 import src.proof;
+import src.gitinfo;
 import src.inj;
 import src.mcp_rpc;
 
@@ -26,29 +27,31 @@ fn parse_approaches(arg: const u8[:], out: const u8[:][>..]&) -> u8[>..] {
 // Single-quoted shell word.
 fn sq(s: const u8[:], out: u8[>..]&) { mcprpc::shell_quote(out, s); }
 
+// Every git here goes through gitinfo::cmd, which runs no program that the repository names.
 fn git(cwd: const u8[:], args: const u8[:], out: u8[>..]&) -> i32 {
-    return sys::run(str(sys::GIT, " ", args), cwd, 120000, out);
+    return sys::run(str(gitinfo::cmd(cwd), args), cwd, 120000, out);
 }
 
 // git for a worktree whose files nobody looked at: names its git dir instead of trusting the .git file in there.
 fn git_in(gd: const u8[:], wt: const u8[:], args: const u8[:], out: u8[>..]&) -> i32 {
-    var c: u8[>..] = []; c.append(sys::GIT);
-    c.append(" -c core.fsmonitor=false -c core.hooksPath=/dev/null -c diff.ignoreSubmodules=dirty --git-dir="); sq(gd, c); c.append(" --work-tree="); sq(wt, c); c.push(' '); c.append(args);
-    return sys::run(c, wt, 120000, out);
+    return sys::run(str(gitinfo::cmd_in(gd, wt), args), wt, 120000, out);
 }
-// Git runs the repository's filter programs when it adds files, and one like "sh ./clean.sh" is a project file that the run
-// could have edited. name = the first such filter. Only the exact commands that git-lfs installs are known to be safe, and
-// only without extensions, which are programs git-lfs runs itself. Empty: safe to add and commit.
-let LFS = ["git-lfs clean -- %f", "git-lfs filter-process", "git-lfs filter-process --skip"];
+// Git runs filter programs when it adds files. The ones of the repository's own config are off (gitinfo::cmd), but one of
+// the user's config like "sh ./clean.sh" is still a project file that the run could have edited. name = the first filter
+// that is left. Only the exact commands that git-lfs installs are known to be safe, and only without extensions, which
+// are programs git-lfs runs itself. Empty: safe to add and commit.
 fn own_filter(gd: const u8[:], wt: const u8[:], name: u8[>..]&) {
     var o: u8[>..] = [];
     git_in(gd, wt, "config -z --get-regexp '^(filter[.].*[.](clean|process)|lfs[.]extension[.].*)$'", o);
-    each_split(o, 0) {
-        let key, val, _v = split_once(it, '\n');
-        guard key.len > 0 && name.len == 0;
-        var known = false;
-        if !starts_with(key, "lfs.") { for l in LFS { if val == l { known = true; } } }
-        if !known { name.append(key); }
+    var i = 0;
+    each_split(o, 0) { e =>
+        i++;
+        let key, val, _v = split_once(e, '\n');
+        // every value is listed, and the last one counts: an empty one from gitinfo::cmd means the filter is off
+        var j = 0; var last = true;
+        each_split(o, 0) { j++; let k, _w, _f = split_once(it, '\n'); if j > i && k == key { last = false; } };
+        guard key.len > 0 && last && name.len == 0;
+        if starts_with(key, "lfs.") || (val.len > 0 && !gitinfo::plain_lfs(val)) { name.append(key); }
     };
 }
 let AS_JGOOSE = "-c user.name=jgoose -c user.email=jgoose@localhost -c commit.gpgsign=false ";
@@ -63,7 +66,7 @@ fn toplevel(cwd: const u8[:], top: u8[>..]&) -> bool {
 
 fn dirty(top: const u8[:], what: u8[>..]&) -> bool {
     var o: u8[>..] = [];
-    if git(top, "status --porcelain", o) != 0 { what.append("git status failed"); return true; }
+    if git(top, "status --porcelain", o) != 0 { what.append(str("git status failed: ", trim(o))); gitinfo::why(top, what); return true; }
     if trim(o).len > 0 { what.append(trim(o)); return true; }
     return false;
 }
@@ -89,13 +92,8 @@ struct State { base: u8[..64], n: i64 }
 
 fn state_path(top: const u8[:]) -> u8[>..] { return str(top, "/", DIR, "/state"); }
 
-// A full commit id. The state file sits in the work tree, so a cloned repo can ship one, and base goes into a
-// shell command: nothing but hex may pass.
-fn is_commit(s: const u8[:]) -> bool {
-    guard s.len == 40 || s.len == 64 else { return false; }
-    for c in s { guard (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') else { return false; } }
-    return true;
-}
+// The state file sits in the work tree, so a cloned repo can ship one, and base goes into a shell command.
+fn is_commit(s: const u8[:]) -> bool { return gitinfo::is_commit(s); }
 
 fn read_state(top: const u8[:], st: State&) -> bool {
     var t: u8[>..] = [];
@@ -195,6 +193,7 @@ fn run_checks(cfg: const jc::Config&, d: const u8[:], gds: const GitDir[:], chec
         ui::info(str("checking approach ", i, ": ", check));
         var o: u8[>..] = [];
         let code = sys::run(check, wt, proof::CHECK_MS, o);
+        gitinfo::forget();   // the check may have changed the config
         if sys::run_cancelled() != 0 { go = false; continue; }
         // What the check changed in tracked files belongs to the version that passed. New files do not: everything was
         // committed before, so they are the check's own output and the next run makes them again. The sandbox keeps the check away
@@ -231,7 +230,7 @@ fn summary(top: const u8[:], st: const State&, out: u8[>..]&) {
         out.append(str("[", i, "] ")); ui::oneline(out, ap, 70); out.append(str("\n    status: ", status, "  cost: $"));
         format_flt(out, r.cost, 4);
         var stat: u8[>..] = [];
-        git(top, str("diff --stat ", st.base, " jgoose-try/", i), stat);
+        git(top, str("diff --no-ext-diff --no-textconv --stat ", st.base, " jgoose-try/", i), stat);
         let lines = split(trim(stat), '\n');
         out.append("\n    changes: ");
         if refused(top, i) { out.append(str("not committed, see ", DIR, "/", i)); }
@@ -287,6 +286,7 @@ fn run_try(cfg: const jc::Config&, history: const jc::Msg[:], arg0: const u8[:])
         i++;
         var o: u8[>..] = [];
         if git(top, str("worktree add -q -b jgoose-try/", i, " ", DIR, "/", i, " ", base), o) != 0 {
+            gitinfo::why(top, o);
             ui::error(str("git worktree add failed: ", trim(o))); handles.push(-1); gds.push(GitDir { p: [] }); continue;
         }
         o.clear(); git(str(d, "/", i), "rev-parse --absolute-git-dir", o);
@@ -320,6 +320,7 @@ fn run_try(cfg: const jc::Config&, history: const jc::Msg[:], arg0: const u8[:])
         }
     }
     // commit each approach on its branch so /compare and keep work on plain git refs
+    gitinfo::forget();   // the runs may have changed the config
     let old = sandbox::mode; var sw: u8[>..] = [];
     sandbox::apply(cfg, sandbox::OFF, sw);
     var k = 0;
@@ -335,9 +336,10 @@ fn run_try(cfg: const jc::Config&, history: const jc::Msg[:], arg0: const u8[:])
             gd.p.clear(); continue;
         }
         var saved = git_in(gd.p, wt, "add -A", o) == 0;
-        if saved && git_in(gd.p, wt, "diff --cached --quiet --no-ext-diff", o) != 0 { saved = git_in(gd.p, wt, str(AS_JGOOSE, "commit -q --no-verify -m 'jgoose try ", k, "'"), o) == 0; }
+        if saved && git_in(gd.p, wt, "diff --cached --quiet --no-ext-diff --no-textconv", o) != 0 { saved = git_in(gd.p, wt, str(AS_JGOOSE, "commit -q --no-verify -m 'jgoose try ", k, "'"), o) == 0; }
         if !saved {
             ::write_file(str(wt, ".refused"), "");
+            gitinfo::why(top, o);
             ui::error(str("approach ", k, " could not be committed, its files are in ", DIR, "/", k, " until /compare drop:\n", trim(o)));
             gd.p.clear();
         }
@@ -385,7 +387,7 @@ fn run_compare(cfg: const jc::Config&, arg: const u8[:]) {
     if keep && ::file_exists(str(top, "/", DIR, "/", n, ".unsaved")) { ui::error(str("the check changed files of approach ", n, " and they could not be committed. They are in ", DIR, "/", n, ": copy what you want from there, then /compare drop")); return; }
     if !keep {
         var o: u8[>..] = [];
-        git(top, str("diff ", st.base, " jgoose-try/", n), o);
+        git(top, str("diff --no-ext-diff --no-textconv ", st.base, " jgoose-try/", n), o);
         if o.len == 0 { ui::info(str("approach ", n, ": no changes")); return; }
         if o.len > 60000 { o.resize(60000); o.append("\n... (diff truncated)"); }
         ui::info(o); return;
@@ -394,8 +396,9 @@ fn run_compare(cfg: const jc::Config&, arg: const u8[:]) {
     guard !dirty(top, why) else { ui::error(str("refusing to merge: the worktree has uncommitted changes:\n", why)); return; }
     var o: u8[>..] = [];
     if id.len == 0 { id.append(str("jgoose-try/", n)); }
-    if git(top, str("merge --no-edit -m 'Merge approach ", n, " of jgoose try' ", id), o) != 0 {
+    if git(top, str("merge --no-edit --no-verify -m 'Merge approach ", n, " of jgoose try' ", id), o) != 0 {
         var x: u8[>..] = []; git(top, "merge --abort", x);
+        gitinfo::why(top, o);
         ui::error(str("merge failed (aborted, nothing changed, try worktrees kept):\n", trim(o))); return;
     }
     cleanup(top, st.n);

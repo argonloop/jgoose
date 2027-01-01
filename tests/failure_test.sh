@@ -7,6 +7,7 @@ root=$(pwd); bin="${JGOOSE_BIN:-$root/jgoose}"
 work=$(cd "$(mktemp -d)" && pwd -P)
 source "$root/tests/fixtures/start_fake_provider.sh"
 trap 'cd /; stop_fake_provider; chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"' EXIT
+export FAKE_FILES="$work/web"; mkdir -p "$FAKE_FILES"   # served as /files/<name>: the installer for `jgoose update`
 start_fake_provider "$work/requests.log" || exit 1
 unset ANTHROPIC_API_KEY OPENROUTER_API_KEY JGOOSE_HOME
 export HOME="$work/home" JGOOSE_PROVIDER=openai OPENAI_API_KEY=sk-test JGOOSE_BASE_URL="http://127.0.0.1:$port/v1" JGOOSE_MODEL=fake-model
@@ -138,14 +139,38 @@ scan() { # name: the command in $scan has written what it found to $seen
 rm -f "$seen"; scan="BASHCMD: sh '$work/scan.sh' > '$seen.tmp'; mv '$seen.tmp' '$seen'"
 out=$(OPENAI_API_KEY=sk-scan "$bin" -p "$scan" --yes --no-sandbox --json 2>&1 </dev/null); scan "a direct run"
 out=$(OPENAI_API_KEY=sk-scan "$bin" -p "SEQ: [[\"subagent\",{\"tasks\":[{\"description\":\"a\",\"prompt\":\"$scan\"}]}]]" --yes --no-sandbox --json 2>&1 </dev/null); scan "a subagent"
+: > "$work/requests.log"
 out=$(OPENAI_API_KEY=sk-scan "$bin" bg -p "$scan" --yes --no-sandbox 2>&1 </dev/null); scan "a background run"
+grep -q '"auth": "Bearer sk-scan"' "$work/requests.log"; check $? "the jgoose of a background run still gets the key" "$(tail -c 300 "$work/requests.log")"
 printf '%s' "$scan" > "$work/tasks/t1/prompt.txt"; echo true > "$work/tasks/t1/check.sh"
 out=$(OPENAI_API_KEY=sk-scan JGOOSE_SANDBOX=off "$bin" bench run --tasks "$work/tasks" --repeat 1 --out "$work/bench2.jsonl" 2>&1 </dev/null); scan "a benchmark run"
-# git runs filter programs that a model can set up in the repository: jgoose's own git commands carry no key either
+# nor do the programs of `jgoose update`: the installer it downloads, and Homebrew. Each writes the names of the keys
+# it was started with, then scans the other processes.
+mkdir -p "$work/inst" "$work/Cellar/jgoose/1.0/bin" "$work/stubs"; cp "$bin" "$work/inst/jgoose"; cp "$bin" "$work/Cellar/jgoose/1.0/bin/jgoose"
+cat > "$FAKE_FILES/envnames.sh" <<EOF
+#!/bin/sh
+{ echo "keys=[\$(env | cut -d= -f1 | grep -E '^(ANTHROPIC_API_KEY|OPENAI_API_KEY|OPENROUTER_API_KEY|ANTHROPIC_AUTH_TOKEN)\$' | sort | tr '\n' ' ')]"; sh '$work/scan.sh'; } > '$seen.tmp'; mv '$seen.tmp' '$seen'
+exit 7
+EOF
+cp "$FAKE_FILES/envnames.sh" "$work/stubs/brew"; chmod +x "$work/stubs/brew"
+allkeys() { OPENAI_API_KEY=sk-scan ANTHROPIC_API_KEY=sk-scan-a OPENROUTER_API_KEY=sk-scan-r ANTHROPIC_AUTH_TOKEN=sk-scan-t "$@"; }
+updated() { # name: the installer or brew has written what it saw to $seen
+    [ "$(cat "$seen" 2>/dev/null)" = "$(printf 'keys=[]\nscanned')" ]; check $? "$1" "rc=$rc $(cat "$seen" 2>&1) $out"; rm -f "$seen"; }
+rm -f "$seen"; out=$(JGOOSE_INSTALL_URL="http://127.0.0.1:$port/files/envnames.sh" allkeys "$work/inst/jgoose" update --yes 2>&1 </dev/null); rc=$?
+updated "the installer of jgoose update does not get the provider API keys"
+[ $rc = 1 ] && has "$out" "installer failed"; check $? "and its failure is still reported" "rc=$rc $out"
+out=$(PATH="$work/stubs:$PATH" allkeys "$work/Cellar/jgoose/1.0/bin/jgoose" update 2>&1 </dev/null); rc=$?
+updated "nor does Homebrew"
+[ $rc = 7 ]; check $? "and jgoose update ends with the exit code of brew" "rc=$rc $out"
+out=$(JGOOSE_KEEP_KEYS=1 JGOOSE_INSTALL_URL="http://127.0.0.1:$port/files/envnames.sh" allkeys "$work/inst/jgoose" update --yes 2>&1 </dev/null)
+has "$(cat "$seen" 2>/dev/null)" "keys=[ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN OPENAI_API_KEY OPENROUTER_API_KEY ]"; check $? "JGOOSE_KEEP_KEYS=1 passes them on to the installer" "$(cat "$seen" 2>&1) $out"; rm -f "$seen"
+# git runs the filter programs of the user's own git config (the repository's own are not run at all, see
+# git_programs_test.sh): jgoose's own git commands carry no key either
 ( cd "$work/tryrepo" && echo a > f.txt && git add f.txt && git -c user.name=t -c user.email=t@t commit -q -m f && echo '*.txt filter=x' > .gitattributes &&
-  git config filter.x.clean "sh -c 'echo \"key=[\$OPENAI_API_KEY]\" >> \"$seen\"; cat'" )
+  git config --global filter.x.clean "sh -c 'echo \"key=[\$OPENAI_API_KEY]\" >> \"$seen\"; cat'" )
 out=$(cd "$work/tryrepo" && "$bin" -p "BASHCMD: echo b > f.txt" --yes --no-sandbox --json --until true 2>&1 </dev/null)
-[ "$(sort -u "$seen" 2>/dev/null)" = "key=[]" ]; check $? "a git filter of the repository does not get the provider API key" "$(cat "$seen" 2>&1) $out"; rm -f "$seen"
+[ "$(sort -u "$seen" 2>/dev/null)" = "key=[]" ]; check $? "a git filter of the user's git config does not get the provider API key" "$(cat "$seen" 2>&1) $out"; rm -f "$seen"
+git config --global --unset filter.x.clean
 # a command the user types is the user's own
 out=$(printf '!echo "key=[$OPENAI_API_KEY]"\n/quit\n' | "$bin" --plain 2>&1); has "$out" "key=[sk-test]"; check $? "a !command the user types keeps the key" "$out"
 

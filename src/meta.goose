@@ -77,7 +77,7 @@ fn begin(cfg: const jc::Config&, model: const u8[:], until: const u8[:], spent: 
             var root: u8[>..] = []; var gd: u8[>..] = []; var cm: u8[>..] = [];
             if gitinfo::repo_of(cfg.cwd, root, gd, cm) {
                 var o: u8[>..] = [];
-                if sys::run(str(sys::GIT, " -c core.fsmonitor=false status --porcelain 2>/dev/null"), cfg.cwd, 5000, o) == 0 {
+                if sys::run(str(gitinfo::cmd(cfg.cwd), "status --porcelain 2>/dev/null"), cfg.cwd, 5000, o) == 0 {
                     cur.dirty = trim(o).len > 0;
                 }
             }
@@ -90,6 +90,7 @@ fn begin(cfg: const jc::Config&, model: const u8[:], until: const u8[:], spent: 
 }
 
 fn update(cfg: const jc::Config&, spent: f64) {
+    gitinfo::forget();   // the commands of the turn may have changed the repository's config
     cur.cost = base_cost + spent;
     cur.secs = base_secs + (::time() - t0);
     save(cfg);

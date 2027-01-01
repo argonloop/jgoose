@@ -708,7 +708,7 @@ fn start(cfg0: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> i32 {
     each_split(list, '\n') { if it.len > 0 && allow.len + it.len < 480 { if allow.len > 0 { allow.push(','); } allow.append(str("webfetch:", it)); } };
     if allow.len > 0 { c.append(str(" --allow ", q(allow))); }
     c.append(str(" < ", q(pf)));
-    let code = sys::system(c);
+    let code = sys::system_keys(c);   // another jgoose
     drop(w);
     out.append(str(if code == 0 { "done by the agent" } else { "the agent failed too" }, ", not by the job. If this keeps happening, the input format changed: compile a newer session\n"));
     return code;

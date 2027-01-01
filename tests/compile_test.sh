@@ -78,6 +78,7 @@ out=$("$bin" compile run idea-file topic=Elk source=talk.txt --no-fallback 2>/de
 : > "$log"; out=$("$bin" compile run idea-file topic=WRITE source=talk.txt 2>/dev/null </dev/null); rc=$?
 [ "$rc" = 0 ] && has "$out" "the agent does it instead" && has "$out" "done by the agent" && [ "$(cat out.txt 2>/dev/null)" = "hello from tool" ]; check $? "then the agent does the work" "$out"
 has "$(cat "$log")" "Take talk.txt and make a file about WRITE"; check $? "from the session's prompt with the new inputs" "$(cut -c1-600 "$log")"
+grep 'make a file about WRITE' "$log" | grep -q '"auth": "Bearer sk-test"'; check $? "the agent of the fallback gets the provider API key" "$(cut -c1-200 "$log")"
 "$bin" compile remove idea-file >/dev/null; has "$("$bin" compile list 2>&1)" "no compiled jobs"; check $? "remove"
 
 # ---- a page, a model request and an HTML template ----

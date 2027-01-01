@@ -6,6 +6,102 @@ namespace gitinfo;
 import std;
 import os;
 import src.sys;
+import src.mcp_rpc;
+
+// ---- running git ----
+// The .git of a project that arrived as an archive or a copied folder was written by someone else, and .git/config and
+// .git/hooks name programs that git runs by itself. So every git that jgoose runs in a project starts with cmd():
+// no fsmonitor, no hooks, no look into submodules (each has a config of its own), and an empty command in place of every
+// program that the repository's own config names. Git runs nothing for an empty command: a filter is skipped (and the
+// command fails when the filter is `required`), a merge driver leaves a conflict, signing fails. The user's global and
+// system config count as before. A diff also needs --no-ext-diff --no-textconv, a merge and a push --no-verify.
+// Where the programs cannot be listed for sure (REFUSED below), git gets an option it rejects, and runs nothing at all.
+let SAFE = " -c core.fsmonitor=false -c core.hooksPath=/dev/null -c diff.ignoreSubmodules=dirty";
+// The keys that name a program for something jgoose asks git to do, and the ones that say where else to look.
+let PROGRAMS = "'^(filter[.].*[.](clean|smudge|process)|merge[.].*[.]driver|diff[.](external|.*[.](textconv|command))|gpg[.](program|.*[.](program|defaultkeycommand))|core[.]alternaterefscommand|lfs[.](extension|customtransfer)[.].*|extensions[.]worktreeconfig|includeif[.].*[.]path)$'";
+let REFUSED = " -c '='";
+// The filter commands `git lfs install` writes. They run the user's git-lfs, so a repository's config may keep them,
+// unless it also names a program for git-lfs to run (lfs.extension.*, lfs.customtransfer.*).
+let LFS = ["git-lfs clean -- %f", "git-lfs smudge -- %f", "git-lfs smudge --skip -- %f", "git-lfs filter-process", "git-lfs filter-process --skip"];
+fn plain_lfs(cmd: const u8[:]) -> bool {
+    for l in LFS { if cmd == l { return true; } }
+    return false;
+}
+
+var known: u8[>..] = [];   // "<where>\0<options>\0" for every place asked about since forget()
+// Call after something ran that jgoose did not watch (the commands of a turn, a child run, a check): it may have
+// changed the repository's config, so the next git command reads it again.
+fn forget() { known.clear(); }
+
+// The -c options that empty the programs in the config of the repository that `git <sel>` finds from cwd.
+fn overrides(sel: const u8[:], cwd: const u8[:], out: u8[>..]&) {
+    let at = str(cwd, "\n", sel);
+    var n = 0; var mine = false; var found = false;
+    each_split(known, 0) {
+        n++;
+        if n % 2 == 1 { mine = !found && it == at; }
+        else if mine { out.append(it); found = true; mine = false; }
+    };
+    guard !found else { return; }
+    // Reading the config runs nothing. --local is the repository's config with the files it includes; a worktree's own
+    // config is one more file, read when the repository turns that on.
+    let list = str(" --includes -z --get-regexp ", PROGRAMS, " 2>/dev/null");
+    var o: u8[>..] = [];
+    sys::run(str(sys::GIT, sel, " config --local", list), cwd, 10000, o);
+    if find(o, "extensions.worktreeconfig") >= 0 { sys::run(str(sys::GIT, sel, " config --worktree", list), cwd, 10000, o); }
+    var ext = false;
+    each_split(o, 0) { if starts_with(it, "lfs.") { ext = true; } };
+    var a: u8[>..] = [];
+    each_split(o, 0) {
+        let key, val, _f = split_once(it, '\n');
+        guard key.len > 0 && !starts_with(key, "lfs.") && !starts_with(key, "extensions.");
+        guard ext || !starts_with(key, "filter.") || !plain_lfs(val);
+        // A conditional include can hold for the worktree or branch a command ends up in and not for this one, so what
+        // it brings is not in this list. And -c cuts at the first '=', so it cannot name a key that has one.
+        var q: u8[>..] = [];
+        if starts_with(key, "includeif.") || find(key, "=") >= 0 { q.append(REFUSED); }
+        else { q.append(" -c "); mcprpc::shell_quote(q, str(key, "=")); }
+        if find(a, q) < 0 { a.append(q); }
+    };
+    if ext { a.append(" -c filter.lfs.clean= -c filter.lfs.smudge= -c filter.lfs.process="); }   // wherever it is installed
+    known.append(at); known.push(0); known.append(a); known.push(0);
+    out.append(a);
+}
+
+// For the message of a git command that failed in cwd: says so when cmd() took a program away from it.
+fn why(cwd: const u8[:], out: u8[>..]&) {
+    var a: u8[>..] = []; overrides("", cwd, a);
+    if find(a, REFUSED) >= 0 { out.append("\n(jgoose runs no git command in this repository: its own git config has a conditional include (includeIf) or a program under a name with '=' in it, so the programs it names cannot be switched off.)"); }
+    else if a.len > 0 { out.append("\n(jgoose does not run the programs that this repository's own git config names, such as filters, merge drivers and signing programs. To use them, set them in your global git config.)"); }
+}
+
+// "env ... git -c ... " for the repository of cwd; the subcommand follows.
+fn cmd(cwd: const u8[:]) -> u8[>..] {
+    var c: u8[>..] = []; c.append(sys::GIT); c.append(SAFE); overrides("", cwd, c); c.push(' ');
+    return c;
+}
+// The same for a worktree whose files nobody looked at: names its git dir instead of trusting the .git file in there.
+fn cmd_in(gd: const u8[:], wt: const u8[:]) -> u8[>..] {
+    var sel: u8[>..] = [];
+    sel.append(" --git-dir="); mcprpc::shell_quote(sel, gd); sel.append(" --work-tree="); mcprpc::shell_quote(sel, wt);
+    var c: u8[>..] = []; c.append(sys::GIT); c.append(SAFE); overrides(sel, wt, c); c.append(sel); c.push(' ');
+    return c;
+}
+
+// A full commit id. The refs and the /try state file come with the project and the id goes into shell commands:
+// nothing but hex may pass.
+fn is_commit(s: const u8[:]) -> bool {
+    guard s.len == 40 || s.len == 64 else { return false; }
+    for c in s { guard ascii::hex_value(c) >= 0 else { return false; } }
+    return true;
+}
+// A ref that stays below the git dir: "refs/..." with no empty, "." or ".." part.
+fn plain_ref(ref: const u8[:]) -> bool {
+    guard starts_with(ref, "refs/") else { return false; }
+    var ok = true;
+    each_split(ref, '/') { if it.len == 0 || it == "." || it == ".." { ok = false; } };
+    return ok;
+}
 
 // Absolute, symlinks resolved where the path exists.
 fn real_abs(path: const u8[:], out: u8[>..]&) {
@@ -119,24 +215,19 @@ fn head_of(cwd: const u8[:], out: u8[>..]&) {
     guard repo_of(cwd, root, gd, cm) else { return; }
     var head: u8[>..] = [];
     if !read_trim(str(gd, "/HEAD"), head) { return; }
-    var ref: u8[>..] = [];
-    if starts_with(head, "ref: ") { ref.append(trim(head[5..])); }
-    else {
-        guard head.len == 40 || head.len == 64 else { return; }
-        for c in head { if ascii::hex_value(c) < 0 { return; } }
-        out.append(head);
-        return;
-    }
+    guard starts_with(head, "ref: ") else { if is_commit(head) { out.append(head); } return; }
+    let ref = trim(head[5..]);
+    guard plain_ref(ref) else { return; }   // HEAD must not name a file of the project
     // loose ref
-    var rp: u8[>..] = []; rp.append(cm); rp.push('/'); rp.append(ref);
-    guard !read_trim(rp, out) else { return; }
+    var id: u8[>..] = [];
+    if read_trim(str(cm, "/", ref), id) { if is_commit(id) { out.append(id); } return; }
     // packed-refs: "<hash> <ref>" per line, "# pack-refs" header lines skipped
     var pr: u8[>..] = [];
     guard ::read_file(str(cm, "/packed-refs"), pr) else { return; }
     each_split(pr, '\n') { line =>
         if line.len > 41 && line[0] != '#' && line[0] != '^' {
             let sp = find(line, " ");
-            if sp > 0 && line[sp + 1..] == ref {
+            if sp > 0 && line[sp + 1..] == ref && is_commit(line[..sp]) {
                 out.clear(); out.append(line[..sp]);
             }
         }

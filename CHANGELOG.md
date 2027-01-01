@@ -4,6 +4,30 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+- Your own `~/.jgoose/commands/<name>.md` now wins over a project command of the same name. `/help` and the command menu mark the commands a project brings with `(project)`.
+- `/undo` in a session resumed from another folder no longer restores files of the first project: they are listed and the checkpoint is kept.
+- `write` and `edit` on a symbolic link to a file inside the project now change that file and keep the link. Before, the link was replaced by a regular file.
+- A filter the repository marks `required`, a merge driver or a signing program set in the project's own `.git/config` makes jgoose's git command fail with an explanation instead of running. Set it in your global git config to use it. jgoose runs no git command in a repository whose own config has `includeIf`, and says so.
+- `/git` and the clean-worktree checks of `/try`, `/compare keep`, `/shed` and `jgoose fleet` no longer report uncommitted changes inside submodules.
+- `/try` and `jgoose replay` commit a run that read untrusted content when the only filter is in the repository's own config, because it is not run. They still refuse when a filter of your own config is not plain git-lfs.
+- `/hooks trust` and `/mcp trust` refuse a file that is not a JSON configuration and say why.
+- A relative `JGOOSE_HOME` counts from the directory jgoose starts in.
+- A receipt says `files_known: false` when git could not list the changed files.
+
+### Security
+- The git commands jgoose runs itself (`/git`, `/try`, `/compare`, `/shed`, `--until`, `jgoose replay`, `jgoose fleet`, `jgoose bench collect`, `jgoose improve`, the status check at session start) no longer run programs named by the project's own `.git`: hooks, `core.fsmonitor`, filters, merge and diff drivers, signing programs. A project that arrives with its `.git` folder, as an archive or a copied folder, can no longer start a program when you open it. Your global git config works as before.
+- `--until` no longer runs text from `.git/HEAD`, a ref file or `packed-refs` as a shell command.
+- `jgoose fleet` no longer lets the repository's config turn a host address into a command (`ext::`), and pushes with `--no-verify`.
+- `write`, `edit` and `multiedit` write the file that was checked. A folder swapped for a symbolic link between the check and the write is no longer followed: the call is refused.
+- `edit` and `multiedit` no longer read a file they may not write. A target outside the working directory gets the same refusal whatever it contains. Before, the answer told whether `old_string` occurred in it.
+- `/undo` checks every path again before it restores or deletes a file. A file that is no longer inside the working directory, or whose folder became a symbolic link to elsewhere, is left alone and listed.
+- A data directory placed inside the project (`JGOOSE_HOME=$PWD/.jgoose`, `.jgoose` or another spelling of that folder) no longer makes the project's `hooks.json` and `mcp.json` count as your own: they need `/hooks trust` and `/mcp trust`. With a relative `JGOOSE_HOME`, file tools can no longer write the trust store, `config.json` or sessions.
+- `/hooks trust` and `/mcp trust` are recorded separately, so trusting a hooks file can no longer trust an MCP configuration. Project hooks trusted with an older version need `/hooks trust` once more.
+- `jgoose update` no longer passes your provider API keys to the installer or to Homebrew. The same holds for the `ssh` that `jgoose ssh` starts, `jgoose signal link`, the Claude sign-in and the program checks of `jgoose doctor`. `JGOOSE_KEEP_KEYS=1` passes them on as before.
+- A project `AGENTS.md`, `CLAUDE.md`, `JGOOSE.md` or custom command file that is a symbolic link to a file outside the project is no longer read. jgoose says once that it skipped it.
+- `@path` mentions in text piped into `jgoose -p` no longer attach files. Only the task you type is scanned for `@file`.
+
 ## [0.10.0] - 2026-12-30
 
 ### Added

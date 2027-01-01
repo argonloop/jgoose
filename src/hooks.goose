@@ -17,25 +17,66 @@ import src.tui_view;
 var timeout_ms: i64     = 60000; // a variable for the tests
 var warn:       u8[>..] = [];    // hooks that failed in the last pre_tool/post_tool; the caller shows and clears it
 
+// ---- whose file: the user's own <home>/<name> needs no trust, the project's <cwd>/.jgoose/<name> does ----
+// Decided on resolved paths, never on the strings: with JGOOSE_HOME=.jgoose or <cwd>/.jgoose both name one file.
+
+// The physical absolute spelling of p, as far as it exists (tpath::canon). A relative p counts from the working directory.
+fn real(cfg: const jc::Config&, p: const u8[:], out: u8[>..]&) {
+    var abs: u8[>..] = [];
+    if p.len == 0 || p[0] != '/' { abs.append(cfg.cwd); abs.push('/'); }
+    abs.append(p);
+    var n: u8[>..] = []; tpath::norm(abs, n);
+    if !tpath::canon(n, out) { out.append(n); }   // a dangling link: nothing to read there, the lexical path will do
+}
+
+let APART:   i64 = 0; // two files
+let OWN:     i64 = 1; // one file, the user's own: listed once, no trust
+let PROJECT: i64 = 2; // one file, the project's: listed once, needs trust
+
+// How <home>/<name> and <cwd>/.jgoose/<name> relate (also for mcp.json). One file is the user's own when the project
+// is the home directory (the default data directory, ~/.jgoose), and when the data directory lies outside the project
+// and a link in the project leads to it: a clone must not be able to put the user's own hooks behind a trust question.
+// A data directory that JGOOSE_HOME puts into the project holds what came with the clone.
+fn overlap(cfg: const jc::Config&, name: const u8[:]) -> i64 {
+    var own: u8[>..] = []; real(cfg, str(cfg.home, "/", name), own);
+    var prj: u8[>..] = []; real(cfg, str(cfg.cwd, "/.jgoose/", name), prj);
+    guard own == prj else { return APART; }
+    var home: u8[>..] = []; real(cfg, cfg.home, home);
+    var cwd:  u8[>..] = []; real(cfg, cfg.cwd, cwd);
+    guard tpath::under(home, cwd) else { return OWN; }
+    var h:    u8[>..] = []; ::env("HOME", h);
+    var dflt: u8[>..] = []; real(cfg, str(h, "/.jgoose"), dflt);
+    return if home == dflt { OWN } else { PROJECT };
+}
+
+// F(path, project) for every hooks file, each file once. project: it needs trust.
+fn each_file<F>(cfg: const jc::Config&) {
+    let o = overlap(cfg, "hooks.json");
+    if o != PROJECT { F(str(cfg.home, "/hooks.json"), false); }
+    if o != OWN { F(str(cfg.cwd, "/.jgoose/hooks.json"), true); }
+}
+
 fn files(cfg: const jc::Config&, out: u8[>..]&) {
-    out.append(str(cfg.home, "/hooks.json\n"));
-    var pf: u8[>..] = []; project_file(cfg, pf);
-    if is_project(cfg, pf) { out.append(pf); out.push('\n'); }
+    each_file(cfg) { path, project => out.append(path); out.push('\n'); };
 }
 
-// True for the project's hooks file, which needs trust. The user's own <home>/hooks.json never does, also when the
-// project directory is the home directory and both are the same file. (The default home ends in "/.jgoose" too, so
-// the path's ending alone cannot tell them apart.)
+// True for the project's hooks file, which needs trust. The user's own <home>/hooks.json never does.
 fn is_project(cfg: const jc::Config&, path: const u8[:]) -> bool {
-    var pf: u8[>..] = []; project_file(cfg, pf);
-    return path == pf && path != str(cfg.home, "/hooks.json");
+    var p:  u8[>..] = []; real(cfg, path, p);
+    var pf: u8[>..] = []; real(cfg, str(cfg.cwd, "/.jgoose/hooks.json"), pf);
+    return p == pf && overlap(cfg, "hooks.json") != OWN;
 }
 
-// ---- project hook trust: <home>/trusted_hooks lines "<content as hex>\t<normalized cwd>" ----
+// ---- project hook trust: <home>/trusted_hooks lines "<purpose tag + content as hex>\t<normalized cwd>" ----
 // The whole content is stored, not a hash: the stdlib hash is made for hash tables and a file with a chosen hash is
 // easy to build, and SHA-256 is missing in builds with an older OpenSSL.
+// The store is shared with MCP trust, so each purpose tags what it records (trust_key here, mcp::trust_key there) and
+// neither tag starts with the other: no hooks file can match the line of an MCP config, and no MCP config that of a
+// hooks file. A line from before the hook tag holds the bare content and matches nothing now: /hooks trust once more.
 
 fn project_file(cfg: const jc::Config&, out: u8[>..]&) { out.append(str(cfg.cwd, "/.jgoose/hooks.json")); }
+
+fn trust_key(text: const u8[:]) -> u8[>..] { return str("hooks.json\n", text); }
 
 fn trust_line(cfg: const jc::Config&, text: const u8[:], out: u8[>..]&) {
     let digits = "0123456789abcdef";
@@ -48,10 +89,10 @@ fn project_trusted(cfg: const jc::Config&) -> bool {
     var pf:   u8[>..] = []; project_file(cfg, pf);
     var text: u8[>..] = [];
     guard ::read_file(pf, text) else { return false; }
-    return text_trusted(cfg, text);
+    return text_trusted(cfg, trust_key(text));
 }
 
-// True if exactly this text was trusted for this directory.
+// True if exactly this text (a trust_key) was trusted for this directory.
 fn text_trusted(cfg: const jc::Config&, text: const u8[:]) -> bool {
     var want:  u8[>..] = []; trust_line(cfg, text, want);
     var store: u8[>..] = []; ::read_file(str(cfg.home, "/trusted_hooks"), store);
@@ -68,17 +109,31 @@ fn untrusted_notice(cfg: const jc::Config&, out: u8[>..]&) {
 }
 
 // Trusts the current content of ./.jgoose/hooks.json for this directory (for `/hooks trust`). Appends a message.
+// Only a file that hooks can be read from is trusted: what the user approves is then what would run.
 fn trust_project(cfg: const jc::Config&, out: u8[>..]&) -> bool {
     var pf:   u8[>..] = []; project_file(cfg, pf);
     var text: u8[>..] = [];
     if !::read_file(pf, text) { out.append(str("no project hooks file at ", pf)); return false; }
-    if project_trusted(cfg) { out.append(str("already trusted: ", pf)); return true; }
-    if !trust_text(cfg, text) { out.append("cannot write trust store"); return false; }
+    if text_trusted(cfg, trust_key(text)) { out.append(str("already trusted: ", pf)); return true; }
+    var why: u8[>..] = [];
+    if !is_config(text, why) { out.append(str("not trusted: ", pf, " is not a hooks configuration: ", why)); return false; }
+    if !trust_text(cfg, trust_key(text)) { out.append("cannot write trust store"); return false; }
     out.append(str("trusted project hooks: ", pf));
     return true;
 }
 
-// Records this exact text as trusted for this directory.
+// True if text is a JSON object, the form of hooks.json and mcp.json. Otherwise appends what is wrong.
+fn is_config(text: const u8[:], why: u8[>..]&) -> bool {
+    var doc: json::Node[>..] = []; var dec: u8[>..] = [];
+    let root, err = json::parse(text, doc, dec);
+    guard root else { why.append(err); return false; }
+    match root.val {
+        Obj => { return true; },
+        _ => { why.append("json: not an object"); return false; },
+    }
+}
+
+// Records this exact text (a trust_key) as trusted for this directory.
 fn trust_text(cfg: const jc::Config&, text: const u8[:]) -> bool {
     var line: u8[>..] = []; trust_line(cfg, text, line); line.push('\n');
     ::make_dir(cfg.home);
@@ -101,12 +156,10 @@ fn each_command<F>(cfg: const jc::Config&, event: const u8[:], tool: const u8[:]
 
 // The same with F(command, required): required is the hook's "required": true.
 fn each_hook<F>(cfg: const jc::Config&, event: const u8[:], tool: const u8[:]) {
-    var fl: u8[>..] = []; files(cfg, fl);
-    each_split(fl, '\n') { path =>
-        guard path.len > 0;
+    each_file(cfg) { path, project =>
         var text: u8[>..] = [];
         guard ::read_file(path, text);
-        guard !is_project(cfg, path) || text_trusted(cfg, text);
+        guard !project || text_trusted(cfg, trust_key(text));
         var doc: json::Node[>..] = []; var dec: u8[>..] = [];
         let root, _err = json::parse(text, doc, dec);
         guard root;
@@ -219,16 +272,14 @@ fn post_tool(cfg: const jc::Config&, tool: const u8[:], input: const u8[:], outp
 // Human-readable list of configured hooks for /hooks.
 fn status(cfg: const jc::Config&, out: u8[>..]&) {
     let start = out.len;
-    var fl: u8[>..] = []; files(cfg, fl);
-    each_split(fl, '\n') { path =>
-        guard path.len > 0;
+    each_file(cfg) { path, project =>
         var text: u8[>..] = [];
         guard ::read_file(path, text);
         var doc: json::Node[>..] = []; var dec: u8[>..] = [];
         let root, err = json::parse(text, doc, dec);
         if !root { out.append(str(path, ": invalid JSON: ", err, "\n")); }
         guard root;
-        let untrusted = is_project(cfg, path) && !text_trusted(cfg, text);
+        let untrusted = project && !text_trusted(cfg, trust_key(text));
         out.append(str(path, if untrusted { " (UNTRUSTED, not run; /hooks trust to enable):\n" } else { ":\n" }));
         let hk = json::member(root, "hooks");
         guard hk;

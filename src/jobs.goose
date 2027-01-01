@@ -71,7 +71,7 @@ fn runner(cfg: const jc::Config&, id: const u8[:]) -> i32 {
         cmd.append(str(" ", args, " < "));
         if saved { cmd.append("/dev/null"); } else { mcprpc::shell_quote(cmd, str(d, "/prompt")); }
         cmd.append(" > "); mcprpc::shell_quote(cmd, str(d, "/result.json"));
-        let code = sys::system(cmd);
+        let code = sys::system_keys(cmd);   // another jgoose
         var r = brtry::Result { .. };
         brtry::read_result(str(d, "/result.json"), r);
         if r.ok { ::write_file_atomic(str(d, "/state"), if r.is_error { "failed\n" } else { "done\n" }); return 0; }

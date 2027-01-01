@@ -14,6 +14,7 @@ import src.look;
 import src.inj;
 import src.proof;
 import src.pqcrypto;
+import src.tools_path;
 
 // allow: comma-separated tools pre-approved for the session (--allow, used by subagents to inherit grants).
 struct Args { resume: u8[..64], allow: u8[..512] = "", list_sessions: bool, help: bool, version: bool, tls_info: bool = false, plain: bool, print: bool = false, json: bool = false, stream: bool = false, stdin_read: bool = false, session: u8[..64] = "", go_on: bool = false, prompt: u8[>..] }
@@ -25,8 +26,16 @@ var context_window: i64 = 0;
 fn new_config() -> jc::Config { return jc::Config { provider: [], model: [], api_key: [], base_url: [], max_tokens: 8192, cwd: [], home: [], session_id: [], auto_approve: false, mode: 0, verbose: false }; }
 
 // The jgoose home directory, into an empty out: JGOOSE_HOME, else $HOME/.jgoose.
+// Always absolute and normalized: a relative value counts from the working directory. Whoever protects the home
+// normalizes it (tpath::check_write), and ".jgoose" would come out of that as "/.jgoose", a folder nobody uses.
+// Links are left as they are spelled, so paths shown to the user stay the ones they set; who compares resolves.
 fn home_dir(out: u8[>..]&) {
-    if !::env("JGOOSE_HOME", out) || out.len == 0 { out.clear(); var h: u8[>..] = []; ::env("HOME", h); out.append(h); out.append("/.jgoose"); }
+    var raw: u8[>..] = [];
+    if !::env("JGOOSE_HOME", raw) || raw.len == 0 { raw.clear(); ::env("HOME", raw); raw.append("/.jgoose"); }
+    var abs: u8[>..] = [];
+    if raw[0] != '/' { sys::getcwd(abs); abs.push('/'); }
+    abs.append(raw);
+    tpath::norm(abs, out);
 }
 
 // Only the jgoose home directory, for subcommands that need no provider.

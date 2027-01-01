@@ -4,10 +4,15 @@ import std;
 import os;
 import src.types;
 import src.ui;
+import src.agent_memory;
 
-// Search order: project dirs first, then global; the first file found for a name wins.
+let USER:    i32 = 1;   // where a command comes from: the user's own directory
+let PROJECT: i32 = 2;   // or a directory of the project
+
+// Search order: the user's own directory first, then the project's; the first file found for a name wins. So a
+// repository cannot replace a command the user saved under the same name. Only the first entry is the user's.
 fn dirs(cfg: const jc::Config&, out: u8[>..]&) {
-    out.append(str(cfg.cwd, "/.jgoose/commands\n", cfg.cwd, "/.claude/commands\n", cfg.home, "/commands\n"));
+    out.append(str(cfg.home, "/commands\n", cfg.cwd, "/.jgoose/commands\n", cfg.cwd, "/.claude/commands\n"));
 }
 
 // Splits an optional "---\n...\n---" frontmatter off text. desc gets "description:"; body gets the rest.
@@ -44,36 +49,59 @@ fn valid(n: const u8[:]) -> bool {
     return true;
 }
 
-// Appends "name\tdescription\n" for every custom command (first definition wins).
+// Appends "name\torigin\tdescription\n" for every custom command (first definition wins); origin is "user" or "project".
+// A project file that leaves the project through a symlink is not read (amem::skip; the caller reports it).
 fn list(cfg: const jc::Config&, out: u8[>..]&) {
     var seen: u8[>..] = []; seen.push('\n');
     var ds:   u8[>..] = []; dirs(cfg, ds);
-    each_split(ds, '\n') { guard it.len > 0; let d = it;
+    var rc:   u8[>..] = []; amem::real(cfg.cwd, rc);
+    var from = 0;
+    each_split(ds, '\n') { guard it.len > 0; let d = it; from++;
+        let mine = from == USER;
         var names: u8[>..] = [];
         guard ::list_dir(d, names);
         each_split(names, '\n') {
             guard it.len > 3 && ends_with(it, ".md");
             let n = it[..it.len - 3];
             guard valid(n) && find(seen, str("\n", n, "\n")) < 0;
-            seen.append(n); seen.push('\n');
-            var text: u8[>..] = []; ::read_file(str(d, "/", it), text);
-            var desc: u8[>..] = []; var body: u8[>..] = []; parse(text, desc, body);
-            out.append(str(n, "\t", desc, "\n"));
+            let path = str(d, "/", it);
+            if !mine && ::file_exists(path) && !amem::within(rc, path) { amem::skip(path); }
+            else {
+                seen.append(n); seen.push('\n');
+                var text: u8[>..] = []; ::read_file(path, text);
+                var desc: u8[>..] = []; var body: u8[>..] = []; parse(text, desc, body);
+                out.append(str(n, if mine { "\tuser\t" } else { "\tproject\t" }, desc, "\n"));
+            }
         };
     };
 }
 
+// Looks up a custom command; fills body and desc. Returns USER or PROJECT for where it was found, 0 if none.
+fn find_from(cfg: const jc::Config&, name: const u8[:], desc: u8[>..]&, body: u8[>..]&) -> i32 {
+    guard valid(name) else { return 0; }
+    var ds:   u8[>..] = []; dirs(cfg, ds);
+    var from: i32     = 0;
+    var at:   i32     = 0;
+    each_split(ds, '\n') {
+        guard from == 0 && it.len > 0;
+        at++;
+        let path = str(it, "/", name, ".md");
+        var inside = true;
+        if at != USER && ::file_exists(path) {
+            var rc: u8[>..] = []; amem::real(cfg.cwd, rc);
+            inside = amem::within(rc, path);
+            if !inside { amem::skip(path); }
+        }
+        var text: u8[>..] = [];
+        if inside && ::read_file(path, text) { parse(text, desc, body); from = if at == USER { USER } else { PROJECT }; }
+    };
+    amem::report();
+    return from;
+}
+
 // Looks up a custom command; fills body and desc. False if none.
 fn find_cmd(cfg: const jc::Config&, name: const u8[:], desc: u8[>..]&, body: u8[>..]&) -> bool {
-    guard valid(name) else { return false; }
-    var ds: u8[>..] = []; dirs(cfg, ds);
-    var found = false;
-    each_split(ds, '\n') {
-        guard !found && it.len > 0;
-        var text: u8[>..] = [];
-        if ::read_file(str(it, "/", name, ".md"), text) { parse(text, desc, body); found = true; }
-    };
-    return found;
+    return find_from(cfg, name, desc, body) != 0;
 }
 
 // Replaces $ARGUMENTS with args and $N (N = 1.., all digits) with the Nth whitespace-separated word of args.

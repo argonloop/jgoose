@@ -97,8 +97,26 @@ fn in_git_dir(p: const u8[:]) -> bool {
     return hit;
 }
 
+// Results of sys::at_read, at_write and at_unlink.
+let AT_OK:     i32 = 1;
+let AT_ABSENT: i32 = 0;    // no such file
+let AT_LINK:   i32 = -1;   // a symbolic link is on the way now: the tree changed after the check
+
+// The refusal for AT_LINK.
+fn link_met(path: const u8[:], err: u8[>..]&) {
+    err.append(str("refused: '", path, "' now goes through a symbolic link that was not there when the path was checked; it was left as it is"));
+}
+
 // Checks that tool writes to `path` (absolute, normalized) are allowed. On refusal appends reason to err.
 fn check_write(cfg: const jc::Config&, path: const u8[:], err: u8[>..]&) -> bool {
+    var root: u8[>..] = []; var rel: u8[>..] = [];
+    return check_write_at(cfg, path, root, rel, err);
+}
+
+// check_write that also hands out what it checked: the physical working directory `root` and the physical path
+// `rel` of the target below it. The target is then read and written with sys::at_*(root, rel), never by `path`
+// again: a second look at `path` may resolve to somewhere else than the check saw.
+fn check_write_at(cfg: const jc::Config&, path: const u8[:], root: u8[>..]&, rel: u8[>..]&, err: u8[>..]&) -> bool {
     var cp: u8[>..] = [];
     if !canon(path, cp) { err.append(str("refused: cannot resolve '", path, "' (dangling or broken symlink?)")); return false; }
     var cw0: u8[>..] = []; norm(cfg.cwd, cw0);
@@ -132,5 +150,7 @@ fn check_write(cfg: const jc::Config&, path: const u8[:], err: u8[>..]&) -> bool
         err.append(str("refused: '", path, "' is jgoose configuration (hooks/trust/config) and cannot be written by tools"));
         return false;
     }
+    root.append(cw);
+    rel.append(cp[if cw == "/" { 1 } else { cw.len + 1 }..]);
     return true;
 }

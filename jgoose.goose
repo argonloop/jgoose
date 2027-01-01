@@ -70,14 +70,15 @@ fn main() {
         var mn: u8[>..] = []; mcp::untrusted_notice(cfg, mn);
         if mn.len > 0 { ui::error(mn); }
         guard args.prompt.len > 0 else { ui::error("no prompt (use -p \"task\" or -p - to read stdin)"); mcp::stop(); exit(2); }
+        var ctx: u8[>..] = [];   // piped stdin: kept apart from the typed task, which alone is scanned for @file
         if args.print && !args.stdin_read && !args.go_on {
             var piped: u8[>..] = [];
             let tr = clipipe::read(piped, 1000);
-            clipipe::attach(args.prompt, piped, tr);
+            clipipe::attach(ctx, piped, tr);
             if tr { ui::error("stdin truncated to 200 KB"); }
         }
         var notes: u8[>..] = [];
-        history.push(att::build(cfg, args.prompt, notes));
+        history.push(att::build_with(cfg, args.prompt, ctx, notes));
         if notes.len > 0 { ui::error(trim_end(notes)); }
         let n0 = history.len;
         ui::live_event("start", "session", cfg.session_id, "model", cfg.model, -1);

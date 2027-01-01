@@ -5,6 +5,7 @@ namespace undo;
 import std;
 import os;
 import src.types;
+import src.sys;
 import src.tools_path;
 
 // Label of the current user turn; its checkpoint dir is created lazily on the first snapshot.
@@ -39,15 +40,25 @@ fn snapshot(cfg: const jc::Config&, path: const u8[:]) { var w: u8[>..] = []; sn
 
 // Like snapshot; on failure appends a warning (leading newline) to warn and returns false.
 // Paths are keyed by their normalized absolute form. An existing but unreadable file is not recorded.
+// Neither is a file the tools may not write: /undo would not restore it.
 fn snapshot_ok(cfg: const jc::Config&, path0: const u8[:], warn: u8[>..]&) -> bool {
     guard cfg.home.len > 0 else { return true; }   // no state dir configured: tracking disabled
+    var path: u8[>..] = []; tpath::norm(path0, path);
+    var wd:   u8[>..] = []; var rel: u8[>..] = []; var why: u8[>..] = [];
+    if !tpath::check_write_at(cfg, path, wd, rel, why) { warn.append(str("\n[undo: ", why, "; change not tracked]")); return false; }
+    var data: u8[>..] = [];
+    return record(cfg, path, sys::at_read(wd, rel, data), data, warn);
+}
+
+// snapshot_ok for a tool that has read the file already: `was` is what sys::at_read said of it, `data` its content.
+fn record(cfg: const jc::Config&, path0: const u8[:], was: i32, data: const u8[:], warn: u8[>..]&) -> bool {
+    guard cfg.home.len > 0 else { return true; }
     var path: u8[>..] = []; tpath::norm(path0, path);
     if find(path, "\n") >= 0 || find(path, "\t") >= 0 {
         warn.append("\n[undo: path contains a tab/newline; change not tracked]"); return false;
     }
-    var data: u8[>..] = [];
-    let present = ::file_exists(path);
-    if present && !::read_file(path, data) {
+    let present = was == tpath::AT_OK;
+    if !present && was != tpath::AT_ABSENT {
         warn.append(str("\n[undo: cannot read ", path, " before change; it will not be restorable by /undo]"));
         return false;
     }
@@ -107,14 +118,22 @@ fn undo(cfg: const jc::Config&, out: u8[>..]&) -> bool {
                 guard it.len > 0;
                 let i, rest, _h = split_once(it, '\t');
                 let k, p, _h2 = split_once(rest, '\t');
-                if k == "E" {
+                // The path gets the check of a write again and is reached the way a write reaches it: the tree may
+                // have changed since the checkpoint, and a session resumed elsewhere is in another project.
+                var wd: u8[>..] = []; var rel: u8[>..] = []; var why: u8[>..] = [];
+                if !tpath::check_write_at(cfg, p, wd, rel, why) {}
+                else if k == "E" {
                     var data: u8[>..] = [];
                     if !::read_file(str(d, "/f", i), data) { out.append(str("  SKIPPED ", p, " (backup missing)\n")); }
-                    else if ::write_file_atomic(p, data) { out.append(str("  restored ", p, "\n")); } else { failed++; out.append(str("  FAILED to restore ", p, "\n")); }
-                } else {
-                    ::delete_file(p);
-                    out.append(str("  deleted ", p, " (did not exist before)\n"));
-                }
+                    else {
+                        let w = sys::at_write(wd, rel, data, 0);
+                        if w == tpath::AT_OK { out.append(str("  restored ", p, "\n")); }
+                        else if w == tpath::AT_LINK { tpath::link_met(p, why); }
+                        else { failed++; out.append(str("  FAILED to restore ", p, "\n")); }
+                    }
+                } else if sys::at_unlink(wd, rel) == tpath::AT_LINK { tpath::link_met(p, why); }
+                else { out.append(str("  deleted ", p, " (did not exist before)\n")); }
+                if why.len > 0 { failed++; out.append(str("  ", why, "\n")); }
             };
             out.append("note: changes made by bash commands are not tracked and were not undone");
             // A failed restore keeps the checkpoint: it holds the only copy of the original content.

@@ -58,16 +58,19 @@ fn main() {
     ::make_dir(str(cwd, "/.jgoose")); ::make_dir(str(cwd, "/.jgoose/commands"));
     ::make_dir(str(home, "/commands"));
     ::write_file(str(cwd, "/.jgoose/commands/greet.md"), "---\ndescription: project greet\n---\nProject greet $ARGUMENTS");
-    ::write_file(str(home, "/commands/greet.md"), "---\ndescription: global greet\n---\nGlobal greet");
+    ::write_file(str(home, "/commands/greet.md"), "---\ndescription: global greet\n---\nGlobal greet $ARGUMENTS");
+    ::write_file(str(cwd, "/.jgoose/commands/ponly.md"), "---\ndescription: project only\n---\nProject only $ARGUMENTS");
     ::write_file(str(home, "/commands/gonly.md"), "Global only $1");
     ::write_file(str(home, "/commands/help.md"), "should never win");
-    check(commands::dispatch(cfg, h, u, "/greet Bob", p) == commands::SEND && p == "Project greet Bob", "project command overrides global");
+    check(commands::dispatch(cfg, h, u, "/greet Bob", p) == commands::SEND && p == "Global greet Bob", "the user's command wins over a project command of the same name");
+    p.clear();
+    check(commands::dispatch(cfg, h, u, "/ponly Bob", p) == commands::SEND && p == "Project only Bob", "project command");
     p.clear();
     check(commands::dispatch(cfg, h, u, "/gonly x y", p) == commands::SEND && p == "Global only x", "global command");
     p.clear();
     check(commands::dispatch(cfg, h, u, "/help", p) == commands::NONE && p.len == 0, "built-in wins over custom");
     var cl: u8[>..] = []; commands::list_custom(cfg, cl);
-    check(find(cl, "/greet\tproject greet (custom)") >= 0 && find(cl, "/gonly\tGlobal only $1 (custom)") >= 0, "autocomplete list");
+    check(find(cl, "/greet\tglobal greet (custom)") >= 0 && find(cl, "/gonly\tGlobal only $1 (custom)") >= 0 && find(cl, "/ponly\tproject only (project)") >= 0, str("autocomplete list: ", cl));
     check(find(cl, "/help\t") < 0, "built-in not listed as custom");
 
     // ---- /export ----

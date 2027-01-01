@@ -74,8 +74,12 @@ fn paste_clipboard(cfg: const jc::Config&) -> u8[>..] {
 
 // Builds the user message for `text`: one TEXT block (text plus <file> blocks for @text-files),
 // then an IMAGE block per @image path and per "[Image #N]" tag. Problems go to `notes`.
-fn build(cfg: const jc::Config&, text: const u8[:], notes: u8[>..]&) -> jc::Msg {
-    var body: u8[>..]        = []; body.append(text);
+fn build(cfg: const jc::Config&, text: const u8[:], notes: u8[>..]&) -> jc::Msg { return build_with(cfg, text, "", notes); }
+
+// build() with `ctx` sent right after the typed text. ctx is data the user did not write (piped stdin): it is never
+// scanned, so an @path in it attaches nothing.
+fn build_with(cfg: const jc::Config&, text: const u8[:], ctx: const u8[:], notes: u8[>..]&) -> jc::Msg {
+    var body: u8[>..]        = []; body.append(text); body.append(ctx);
     var imgs: jc::Block[>..] = [];
     var seen: u8[>..]        = [];
     var i = 0;

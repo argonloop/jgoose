@@ -1022,6 +1022,7 @@ static void jc_close_from(int lo) {
     for (int i = lo; i < max; i++) close(i);
 }
 /* Starts `/bin/sh -c cmd` in its own session, so it outlives this process and its terminal.
+   It keeps the provider API keys: the one caller starts the jgoose of a background job with it.
    Returns its pid, or -1 when the shell could not be started. */
 static int32_t jc_spawn_detached(sl_u8 cmd, sl_u8 cwd, sl_u8 log) {
     char *c = jc_cstr(cmd), *d = jc_cstr(cwd), *l = jc_cstr(log);
@@ -1229,6 +1230,156 @@ static void jc_self_exe(gs_rref out) {
 }
 #endif
 
-/* Run `/bin/sh -c cmd` with stdio inherited (interactive children, cli lane). Exit code, 128+signal, 127 on failure. */
-static int32_t jc_system(sl_u8 cmd) { char *c = jc_cstr(cmd); int st = system(c); free(c); if (st < 0) return 127; if (WIFSIGNALED(st)) return 128 + WTERMSIG(st); return WEXITSTATUS(st); }
+/* Run `/bin/sh -c cmd` with stdio inherited (interactive children, cli lane). Exit code, 128+signal, 127 on failure.
+   system(3) would hand the provider API keys to an installer or to brew, so this is system(3) with the environment
+   of jc_child_env. The signals are the same: Ctrl+C reaches the whole foreground group, and only the child ends by it. */
+static int32_t jc_system(sl_u8 cmd) {
+    int nokeys; char **envp = jc_child_env(&nokeys);
+    if (nokeys) return 127;
+    char *c = jc_cstr(cmd);
+    struct sigaction ign, oint, oquit;
+    sigset_t chld, omask;
+    memset(&ign, 0, sizeof ign); ign.sa_handler = SIG_IGN; sigemptyset(&ign.sa_mask);
+    sigaction(SIGINT, &ign, &oint); sigaction(SIGQUIT, &ign, &oquit);
+    sigemptyset(&chld); sigaddset(&chld, SIGCHLD); sigprocmask(SIG_BLOCK, &chld, &omask);
+    int st = -1;
+    pid_t pid = fork();
+    if (pid == 0) {
+        sigaction(SIGINT, &oint, NULL); sigaction(SIGQUIT, &oquit, NULL); sigprocmask(SIG_SETMASK, &omask, NULL);
+        execle("/bin/sh", "sh", "-c", c, (char *)NULL, envp);
+        _exit(127);
+    }
+    if (pid > 0) { pid_t r; do r = waitpid(pid, &st, 0); while (r < 0 && errno == EINTR); if (r < 0) st = -1; }
+    sigaction(SIGINT, &oint, NULL); sigaction(SIGQUIT, &oquit, NULL); sigprocmask(SIG_SETMASK, &omask, NULL);
+    free(c); jc_child_env_free(envp);
+    if (st < 0) return 127;
+    if (WIFSIGNALED(st)) return 128 + WTERMSIG(st);
+    return WEXITSTATUS(st);
+}
+
+/* ---- Files below a directory, reached without following a symbolic link ----
+   write, edit, multiedit and /undo check the physical path of their target first. A path handed to open() or
+   rename() afterwards is resolved a second time, and a folder swapped for a link in between takes the write out
+   of the project. So `rel` is walked down from `root` one component at a time with O_NOFOLLOW and the file is
+   reached through the fd of its folder: what was checked is what is touched.
+   Results: 1 done, 0 no such file, -1 a symbolic link is on the way (the tree changed after the check), -2 any
+   other failure. */
+#define JC_AT_DIR (O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+/* Why `name` in dfd could not be opened (err: the errno of that). */
+static int jc_at_why(int dfd, const char *name, int err) {
+    struct stat st;
+    if (fstatat(dfd, name, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISLNK(st.st_mode)) return -1;
+    return err == ENOENT ? 0 : -2;
+}
+/* Opens the folder of rel's last component and points *leaf at that component (rel is cut up in place).
+   mk: folders that are missing are created. Returns the fd, or -1 with the result in *why. */
+static int jc_at_dir(sl_u8 root, sl_u8 rel0, char *rel, int mk, char **leaf, int *why) {
+    *why = -2;
+    if (rel0.len <= 0 || memchr(rel0.data, 0, (size_t)rel0.len)) return -1;   /* stdlib refuses such a path too */
+    char *r = jc_cstr(root);
+    int d = open(r, JC_AT_DIR);
+    free(r);
+    for (char *s = rel; d >= 0;) {
+        char *e = strchr(s, '/');
+        if (e) *e = 0;
+        if (!*s || !strcmp(s, ".") || !strcmp(s, "..")) break;   /* would not stay below root */
+        if (!e) { *leaf = s; return d; }
+        int n = openat(d, s, JC_AT_DIR);
+        if (n < 0 && errno == ENOENT && mk && (mkdirat(d, s, 0777) == 0 || errno == EEXIST)) n = openat(d, s, JC_AT_DIR);
+        if (n < 0) *why = jc_at_why(d, s, errno);
+        close(d);
+        d = n;
+        s = e + 1;
+    }
+    if (d >= 0) close(d);
+    return -1;
+}
+/* Appends the whole file root/rel to out; on a failure, nothing. */
+static int32_t jc_at_read(sl_u8 root, sl_u8 rel, gs_rref out) {
+    char *p = jc_cstr(rel), *leaf = NULL;
+    int why, d = jc_at_dir(root, rel, p, 0, &leaf, &why);
+    if (d < 0) { free(p); return why; }
+    int fd = openat(d, leaf, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) why = jc_at_why(d, leaf, errno);
+    close(d);
+    free(p);
+    if (fd < 0) return why;
+    struct stat st;
+    size_t cap = fstat(fd, &st) == 0 && st.st_size > 0 ? (size_t)st.st_size + 1 : 65536, len = 0;
+    char *buf = (char *)malloc(cap);
+    int ok = buf != NULL;
+    while (ok) {
+        if (len == cap) {
+            char *b = (char *)realloc(buf, cap *= 2);
+            if (!b) { ok = 0; break; }
+            buf = b;
+        }
+        ssize_t n = read(fd, buf + len, cap - len);
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) ok = 0;
+        if (n <= 0) break;
+        len += (size_t)n;
+    }
+    close(fd);
+    if (ok) gs_bld_append(out, buf, len);
+    free(buf);
+    return ok ? 1 : -2;
+}
+static int jc_at_fsync(int fd) {
+#ifdef F_FULLFSYNC
+    if (fcntl(fd, F_FULLFSYNC) == 0) return 1;
+#endif
+    return fsync(fd) == 0;
+}
+/* Replaces root/rel with data in one step, as stdlib `write_file_atomic` does for a path: a new file beside it
+   ("<name>.<16 hex digits>.tmp", created only if nothing has that name), given the mode of the file it replaces,
+   flushed to the disk and renamed over it; removed again on a failure. */
+static int32_t jc_at_write(sl_u8 root, sl_u8 rel, sl_u8 data, int32_t mkdirs) {
+    char *p = jc_cstr(rel), *leaf = NULL;
+    int why, d = jc_at_dir(root, rel, p, mkdirs, &leaf, &why);
+    if (d < 0) { free(p); return why == 0 ? -2 : why; }
+    struct stat st;
+    int had = fstatat(d, leaf, &st, AT_SYMLINK_NOFOLLOW) == 0, res = -2;
+    char t[NAME_MAX + 1];
+    if (had && S_ISLNK(st.st_mode)) res = -1;
+    else for (int tries = 0; tries < 8; tries++) {
+        uint64_t tag = gs_os_random_u64();
+        int k = snprintf(t, sizeof t, "%s.%016llx.tmp", leaf, (unsigned long long)tag);
+        if (k <= 0 || k >= (int)sizeof t) break;
+        int fd = openat(d, t, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0666);
+        if (fd < 0 && errno == EEXIST) continue;
+        if (fd < 0) break;
+        int ok = !had || fchmod(fd, st.st_mode & 0777) == 0;
+        const char *b = (const char *)data.data;
+        int64_t left = data.len;
+        while (ok && left > 0) {
+            ssize_t w = write(fd, b, left > (1 << 30) ? (size_t)1 << 30 : (size_t)left);
+            if (w < 0 && errno == EINTR) continue;
+            ok = w > 0;
+            if (ok) { b += w; left -= w; }
+        }
+        ok = ok && jc_at_fsync(fd);
+        if (close(fd) != 0) ok = 0;
+        ok = ok && renameat(d, t, d, leaf) == 0;
+        if (ok) { jc_at_fsync(d); res = 1; }   /* the rename is on the disk once its folder is; best effort */
+        else unlinkat(d, t, 0);
+        break;
+    }
+    close(d);
+    free(p);
+    return res;
+}
+/* Removes the file root/rel (not a folder). */
+static int32_t jc_at_unlink(sl_u8 root, sl_u8 rel) {
+    char *p = jc_cstr(rel), *leaf = NULL;
+    int why, d = jc_at_dir(root, rel, p, 0, &leaf, &why);
+    if (d < 0) { free(p); return why; }
+    struct stat st;
+    if (fstatat(d, leaf, &st, AT_SYMLINK_NOFOLLOW) != 0) why = errno == ENOENT ? 0 : -2;
+    else if (S_ISLNK(st.st_mode)) why = -1;
+    else why = unlinkat(d, leaf, 0) == 0 ? 1 : -2;
+    close(d);
+    free(p);
+    return why;
+}
 #endif

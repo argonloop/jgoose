@@ -285,8 +285,9 @@ fn show_help(cfg: const jc::Config&, out: u8[>..]&) {
         }
     }
     var cl: u8[>..] = []; list_custom(cfg, cl);
+    amem::report();   // command files left out of the list
     if cl.len > 0 {
-        out.append("\nCustom commands (.jgoose/commands, .claude/commands, ~/.jgoose/commands)\n");
+        out.append("\nCustom commands (~/.jgoose/commands, then the project's .jgoose/commands and .claude/commands)\n");
         each_split(cl, '\n') { guard it.len > 0; let n, d, _h = split_once(it, '\t');
             out.append(str("  ", n)); var w = 15 - n.len; while w > 0 { out.push(32); w--; } out.append(d); out.push('\n'); };
     }
@@ -558,7 +559,8 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
         if arg.len > 0 {
             let a = if arg[0] == '/' { arg[1..arg.len] } else { arg };
             var cd: u8[>..] = []; var cb: u8[>..] = [];
-            if !is_builtin(a) && cmdx::find_cmd(cfg, a, cd, cb) { ui::info(str("/", a, " (custom)\n", cd, "\n\n", cb)); return NONE; }
+            let from = if is_builtin(a) { 0 } else { cmdx::find_from(cfg, a, cd, cb) };
+            if from != 0 { ui::info(str("/", a, if from == cmdx::PROJECT { " (project)\n" } else { " (custom)\n" }, cd, "\n\n", cb)); return NONE; }
             guard long_help(alias_of(a), out) else { ui::error(str("unknown command: /", a)); return NONE; }
         } else { show_help(cfg, out); }
         ui::info(out); return NONE;
@@ -708,8 +710,8 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
     if cmd == "git" {
         guard arg.len == 0 || arg == "status" else { ui::error("usage: /git [status]"); return NONE; }
         var out: u8[>..] = [];
-        let code = sys::run("git status --short --branch", cfg.cwd, 10000, out);
-        if code != 0 { ui::error(str("git failed (exit ", code, "): ", trim(out))); } else { ui::info(trim_end(out)); }
+        let code = sys::run(str(gitinfo::cmd(cfg.cwd), "status --short --branch"), cfg.cwd, 10000, out);
+        if code != 0 { gitinfo::why(cfg.cwd, out); ui::error(str("git failed (exit ", code, "): ", trim(out))); } else { ui::info(trim_end(out)); }
         return NONE;
     }
     if cmd == "init" { cmdp::init(prompt); return SEND; }
@@ -879,8 +881,10 @@ fn list(out: u8[>..]&) {
 fn is_builtin(name: const u8[:]) -> bool { for n in NAMES { if n == name { return true; } } return name == "q" || name == "?" || alias_of(name) != name; }
 
 // Appends "/name\tdescription\n" for every custom command whose name is not a built-in, for TUI autocomplete.
+// The description ends in " (custom)" for the user's own command and " (project)" for one the project brings.
 fn list_custom(cfg: const jc::Config&, out: u8[>..]&) {
     var cl: u8[>..] = []; cmdx::list(cfg, cl);
-    each_split(cl, '\n') { guard it.len > 0; let n, d, _h = split_once(it, '\t'); guard !is_builtin(n);
-        out.append(str("/", n, "\t", d, " (custom)\n")); };
+    each_split(cl, '\n') { guard it.len > 0; let n, rest, _h = split_once(it, '\t'); guard !is_builtin(n);
+        let origin, d, _g = split_once(rest, '\t');
+        out.append(str("/", n, "\t", d, if origin == "project" { " (project)\n" } else { " (custom)\n" })); };
 }

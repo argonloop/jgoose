@@ -11,10 +11,15 @@ import src.session;
 import src.mcp_rpc;
 import src.ui;
 import src.branch_try;
+import src.gitinfo;
 import src.inj;
 import src.cli_cmds;
 
 let MAX_TASKS: i64 = 32;
+// git reaches a host as host:path, which is ssh. The repository's config could turn that address into "ext::<command>"
+// (url.<base>.insteadOf with protocol.ext.allow), so that transport is off, and ssh is the one named here.
+let SSH = "GIT_SSH_COMMAND='ssh -o BatchMode=yes' ";
+let NO_EXT = "-c protocol.ext.allow=never ";
 struct Task { text: u8[..32768], host: i64, h: i32, state: i32, t0: f64, secs: f64, cost: f64, ok: bool, note: u8[..400] }
 struct Host { name: u8[..256], busy: bool, up: bool, keep: bool, dir: u8[..96] }
 
@@ -110,7 +115,7 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
         if sys::run(str("ssh -o BatchMode=yes ", qh, " 'mkdir -p ", h.dir, " && git init -q ", h.dir, "/repo'"), top, 60000, o) != 0 { ::write_stderr(str(h.name, ": ", trim(o), "\n")); continue; }
         var url: u8[>..] = []; mcprpc::shell_quote(url, str(h.name, ":", h.dir, "/repo"));
         o.clear();
-        if sys::run(str("GIT_SSH_COMMAND='ssh -o BatchMode=yes' ", sys::GIT, " push -q ", url, " ", base, ":refs/heads/jgoose-base"), top, 600000, o) != 0 { ::write_stderr(str(h.name, ": ", trim(o), "\n")); continue; }
+        if sys::run(str(SSH, gitinfo::cmd(top), NO_EXT, "push -q --no-verify ", url, " ", base, ":refs/heads/jgoose-base"), top, 600000, o) != 0 { ::write_stderr(str(h.name, ": ", trim(o), "\n")); continue; }
         h.up = true; up++;
     }
     guard up > 0 else { out.append("no host could be used\n"); return false; }
@@ -197,8 +202,8 @@ fn finish(cfg: const jc::Config&, t: Task&, n: i64, host: const u8[:], rdir: con
     let br = str("jgoose-fleet/", run, "/", n);
     var url: u8[>..] = []; mcprpc::shell_quote(url, str(host, ":", rdir, "/repo"));
     var o:   u8[>..] = [];
-    if sys::run(str("GIT_SSH_COMMAND='ssh -o BatchMode=yes' ", sys::GIT, " fetch -q --no-tags ", url, " task-", n, ":refs/heads/", br), top, 600000, o) != 0 { note(t, str("cannot fetch the result: ", trim(o))); return false; }
-    o.clear(); brtry::git(top, str("diff --shortstat ", base, " ", br), o);
+    if sys::run(str(SSH, gitinfo::cmd(top), NO_EXT, "fetch -q --no-tags ", url, " task-", n, ":refs/heads/", br), top, 600000, o) != 0 { note(t, str("cannot fetch the result: ", trim(o))); return false; }
+    o.clear(); brtry::git(top, str("diff --no-ext-diff --no-textconv --shortstat ", base, " ", br), o);
     t.ok = !r.is_error;
     var why: u8[>..] = []; if r.is_error { why.append(str(" (the run reported an error: ", trim(r.text), ")")); }
     note(t, str(br, ": ", if trim(o).len > 0 { trim(o) } else { "no changes" }, why));

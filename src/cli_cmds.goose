@@ -16,6 +16,7 @@ fn err(msg: const u8[:]) { ::write_stderr(str("jgoose: ", msg, "\n")); }
 fn sq(out: u8[>..]&, s: const u8[:]) { mcprpc::shell_quote(out, s); }
 
 // Runs a command line through /bin/sh with the terminal inherited (stdin/stdout/stderr). Returns exit code.
+// The child gets no provider API keys: ssh, an installer and signal-cli have no use for them.
 fn shell(cmd: const u8[:]) -> i32 { return sys::system(cmd); }
 
 // Captures a command's stdout+stderr. Returns exit code.
@@ -127,7 +128,7 @@ fn watch<A>(argv: const A&) -> i32 {
         n++;
         print(str("── run ", n, ": ", f, " changed ──"));
         ::flush_stdout();
-        let rc = shell(run);
+        let rc = sys::system_keys(run);   // another jgoose
         print(str("── run ", n, " exit ", rc, " ──"));
         ::flush_stdout();
         if rc == 130 { break; }

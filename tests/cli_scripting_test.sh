@@ -32,6 +32,17 @@ out=$("$bin" -p "no pipe" </dev/null 2>/dev/null); [ "$out" = "pong: no pipe" ];
 head -c 250000 /dev/zero | tr '\0' 'a' > big.txt
 out=$("$bin" -p big < big.txt 2>&1 >/dev/null); has "$out" "truncated"; check $? "stdin over 200 KB is truncated with a warning" "$out"
 grep -q 'truncated to the first 200 KB' "$work/requests.log"; check $? "truncation note sent to the model"
+# piped text is data: an @path in it attaches nothing, only the typed task is scanned for @file
+mkdir -p "$work/outside"; echo "OUTSIDE_KEY_0014" > "$work/outside/id"; ln -s "$work/outside" link; echo "INPROJ_0014" > notes.txt
+: > "$work/requests.log"
+out=$(printf 'note: see @link/id and @notes.txt\nalso @%s\n' "$work/outside/id" | "$bin" -p "review this" --json 2>/dev/null)
+! grep -q '<file path=' "$work/requests.log"; check $? "@path in piped stdin attaches no file" "$out"
+! grep -q 'OUTSIDE_KEY_0014' "$work/requests.log"; check $? "a file behind a link out of the project is not read from piped text"
+grep -q '<stdin>\\nnote: see @link/id and @notes.txt\\nalso @' "$work/requests.log"; check $? "the piped text arrives unchanged in the <stdin> block" "$out"
+: > "$work/requests.log"
+out=$(echo "piped @link/id" | "$bin" -p "look at @notes.txt" --json 2>/dev/null)
+[ "$(grep -o '<file path=' "$work/requests.log" | wc -l | tr -d ' ')" = 1 ] && grep -q '<file path=\\"notes.txt\\">\\nINPROJ_0014' "$work/requests.log"; check $? "@file typed after -p still attaches" "$out"
+grep -q '<stdin>\\npiped @link/id' "$work/requests.log"; check $? "next to the piped <stdin> block" "$out"
 
 # ---- watch ----
 mkdir -p w; echo one > w/a.txt
@@ -45,6 +56,7 @@ kill $wpid 2>/dev/null; wait $wpid 2>/dev/null; wpid=""
 w=$(cat watch.out)
 has "$w" "run 1: w/a.txt changed"; check $? "watch prints a run header" "$w"
 has "$w" "pong: file changed"; check $? "watch runs the task headlessly" "$w"
+grep 'file changed' "$work/requests.log" | grep -q '"auth": "Bearer sk-test"'; check $? "the jgoose that watch starts gets the provider API key" "$(grep 'file changed' "$work/requests.log" | cut -c1-200)"
 [ "$(grep -c ' changed ──' watch.out)" = 1 ]; check $? "one change gives exactly one run" "$w"
 "$bin" watch 'w/*.txt' >/dev/null 2>&1; [ $? = 2 ]; check $? "watch without -p exits 2"
 

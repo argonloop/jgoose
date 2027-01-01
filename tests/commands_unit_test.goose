@@ -3,6 +3,7 @@
 import std;
 import os;
 import src.types;
+import src.sys;
 import src.config;
 import src.oauth;
 import src.session;
@@ -84,6 +85,12 @@ fn main() {
         check(c.provider == "openai" && c.model == "gpt-x" && c.mode == jc::MODE_PLAN && c.auto_approve, "load_from model@provider/mode/yes");
         check(a.print && c.headless && a.prompt == "hello world" && a.allow == "bash,write", str("load_from prompt: ", a.prompt));
         var ex: u8[>..] = []; ::env("JGOOSE_HOME", ex); check(ex.len == 0 || c.home == ex, "load_from home = JGOOSE_HOME");
+        // a relative JGOOSE_HOME counts from the working directory, so that the home has one absolute spelling
+        var wd: u8[>..] = []; sys::getcwd(wd);
+        sys::setenv("JGOOSE_HOME", "tests/../no-such-home/x/");
+        var rh: u8[>..] = []; config::home_dir(rh);
+        check(rh == str(wd, "/no-such-home/x"), str("home_dir: a relative JGOOSE_HOME is made absolute: ", rh));
+        sys::setenv("JGOOSE_HOME", ex);
     }
     { var c = config::new_config(); var a = config::new_args(); var e: u8[>..] = [];
         let av1 = ["jgoose", "--model"];
@@ -254,20 +261,21 @@ fn main() {
     {
         ::make_dir(str(home, "/.jgoose")); ::make_dir(str(home, "/.jgoose/commands")); ::make_dir(str(home, "/commands"));
         ::write_file(str(home, "/.jgoose/commands/greet.md"), "---\ndescription: \"Say hi\"\n---\nHello $1, args=$ARGUMENTS!\n");
-        ::write_file(str(home, "/commands/greet.md"), "global loses");
+        ::write_file(str(home, "/.jgoose/commands/gl.md"), "project loses");
         ::write_file(str(home, "/commands/gl.md"), "\n\n  Global body line\nmore");
         ::write_file(str(home, "/commands/help.md"), "shadow builtin");
         ::write_file(str(home, "/commands/bad name.md"), "x");
         check(run(cfg, h, u, "/greet Bob x", p) == commands::SEND && p == "Hello Bob, args=Bob x!", str("custom SEND: ", p));
         check(run(cfg, h, u, "/help greet", p) == commands::NONE, "/help custom");
         var l: u8[>..] = []; cmdx::list(cfg, l);
-        check(l == "greet\tSay hi\ngl\tGlobal body line\nhelp\tshadow builtin\n", str("cmdx::list: ", l));
+        check(l == "gl\tuser\tGlobal body line\nhelp\tuser\tshadow builtin\ngreet\tproject\tSay hi\n", str("cmdx::list: ", l));
         var lc: u8[>..] = []; commands::list_custom(cfg, lc);
-        check(lc == "/greet\tSay hi (custom)\n/gl\tGlobal body line (custom)\n", str("list_custom: ", lc));
+        check(lc == "/gl\tGlobal body line (custom)\n/greet\tSay hi (project)\n", str("list_custom: ", lc));
         var d: u8[>..] = []; var b: u8[>..] = [];
-        check(cmdx::find_cmd(cfg, "gl", d, b) && b == "Global body line\nmore", "find_cmd global");
+        check(cmdx::find_cmd(cfg, "gl", d, b) && b == "Global body line\nmore", "find_cmd: the user's own wins over the project's");
+        d.clear(); b.clear(); check(cmdx::find_from(cfg, "gl", d, b) == cmdx::USER && cmdx::find_from(cfg, "greet", d, b) == cmdx::PROJECT, "find_from origin");
         d.clear(); b.clear(); check(!cmdx::find_cmd(cfg, "../x", d, b) && !cmdx::find_cmd(cfg, "missing", d, b), "find_cmd invalid/missing");
-        var ds: u8[>..] = []; cmdx::dirs(cfg, ds); check(ds == str(home, "/.jgoose/commands\n", home, "/.claude/commands\n", home, "/commands\n"), "dirs");
+        var ds: u8[>..] = []; cmdx::dirs(cfg, ds); check(ds == str(home, "/commands\n", home, "/.jgoose/commands\n", home, "/.claude/commands\n"), "dirs");
     }
     // cmdx::parse / valid / substitute / fence / export_md
     {

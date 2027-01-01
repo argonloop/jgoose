@@ -18,6 +18,7 @@ import src.meta;
 import src.mcp_rpc;
 import src.ui;
 import src.branch_try;
+import src.gitinfo;
 import src.sandbox;
 import src.inj;
 import src.replay;
@@ -368,7 +369,8 @@ fn run_all(cfg: const jc::Config&, o: const Opts&, report: u8[>..]&, results: u8
                 sc.clear();
                 if ::is_dir(str(td, "/repo")) { sys::run(str("cp -R ", q(str(td, "/repo/.")), " ", q(w)), "", 60000, sc); }
                 sc.clear();
-                sys::run(str(sys::GIT, " init -q && ", sys::GIT, " add -A && ", sys::GIT, " -c user.name=bench -c user.email=bench@localhost -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -qm start --allow-empty"), w, 60000, sc);
+                let g = gitinfo::cmd(w);
+                sys::run(str(g, "init -q && ", g, "add -A && ", g, "-c user.name=bench -c user.email=bench@localhost -c commit.gpgsign=false commit -qm start --allow-empty"), w, 60000, sc);
                 if sys::run_cancelled() != 0 { stopped = true; break; }
                 var c: u8[>..] = [];
                 c.append(TIED);
@@ -647,7 +649,7 @@ fn make(cfg: const jc::Config&, id: const u8[:], name: const u8[:], tasks_arg: c
         var sc: u8[>..] = [];
         // the commit can be gone (amended, then pruned). Asked first, because the pipe below reports tar's status, not git's
         if hex && brtry::git(top, str("cat-file -e ", q(str(m.head, "^{commit}"))), sc) == 0 &&
-           sys::run(str(sys::GIT, " archive --format=tar ", m.head, " | tar -x -C ", q(str(dest, "/repo"))), top, 120000, sc) == 0 {
+           sys::run(str(gitinfo::cmd(top), "archive --format=tar ", m.head, " | tar -x -C ", q(str(dest, "/repo"))), top, 120000, sc) == 0 {
             from.append(str(top, " at ", m.head[..12]));
         }
     }
@@ -739,9 +741,10 @@ fn improve(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> i32 {
         out.append(str("the session that proposed the change ", if ch.ok { "read untrusted content" } else { "left no result" }, ", so the change was not built or run; dropped\n"));
         undo(top, d, pd); return 1;
     }
+    gitinfo::forget();   // the session may have changed the config
     sc.clear(); brtry::git(wt, "add -A", sc);
     var files: u8[>..] = [];
-    brtry::git(wt, str("diff --cached --name-only --no-renames -z ", base_c), files);
+    brtry::git(wt, str("diff --cached --no-ext-diff --no-textconv --name-only --no-renames -z ", base_c), files);
     if trim(files).len == 0 { out.append("the agent proposed no change\n"); undo(top, d, pd); return 1; }
     var bad: u8[>..] = [];
     each_split(files, 0) { if starts_with(it, "tests/") || starts_with(it, "bench/") || starts_with(it, ".github/") { if bad.len > 0 { bad.append(", "); } bad.append(it); } };

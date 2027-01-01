@@ -107,20 +107,15 @@ fn reach(cfg: const jc::Config&, name: const u8[:], input: const u8[:], target: 
     return REACH_PATH;
 }
 
-// Confinement check + undo snapshot before a tool modifies path. False (reason in out) if refused.
-fn prepare_write(cfg: const jc::Config&, path: const u8[:], out: u8[>..]&, warn: u8[>..]&) -> bool {
-    if !tpath::check_write(cfg, path, out) { return false; }
-    undo::snapshot_ok(cfg, path, warn);
+// First step of edit and multiedit: the confinement check a write gets, then the file's content. A file the tools
+// may not write is not read either, so the answer never tells what is in it. False (reason in out) if refused or
+// unreadable. root/rel name the checked file for the sys::at_* calls (see tpath::check_write_at).
+fn read_target(cfg: const jc::Config&, path: const u8[:], root: u8[>..]&, rel: u8[>..]&, data: u8[>..]&, out: u8[>..]&) -> bool {
+    if !tpath::check_write_at(cfg, path, root, rel, out) { return false; }
+    let r = sys::at_read(root, rel, data);
+    if r == tpath::AT_LINK { tpath::link_met(path, out); return false; }
+    if r != tpath::AT_OK { out.append("cannot read file: "); out.append(path); return false; }
     return true;
-}
-
-// Atomic replace (temp file in same dir + rename, keeps mode).
-fn save(path: const u8[:], data: const u8[:]) -> bool { return ::write_file_atomic(path, data); }
-
-fn make_parents(path: const u8[:]) {
-    for i in 1..path.len {
-        if path[i] == '/' { ::make_dir(path[..i]); }
-    }
 }
 
 // Largest cut <= end that does not split a UTF-8 sequence.
@@ -210,10 +205,13 @@ fn squeeze_end(out: u8[>..]&, start: i64, dropped0: i64) {
     out.append(tail);
 }
 
-// Last step of write, edit and multiedit: replaces path's content `old` with `new`, then reports
+// Last step of write, edit and multiedit: replaces the content `old` of the checked file root/rel with `new`
+// (atomic: temp file in the same folder + rename, keeps the mode, creates missing folders), then reports
 // "<verb><n><unit><path><warn>" and a diff with 3 lines of context.
-fn save_report(path: const u8[:], old: const u8[:], new: const u8[:], verb: const u8[:], n: i64, unit: const u8[:], warn: const u8[:], out: u8[>..]&) -> bool {
-    if !save(path, new) { out.append("cannot write file: "); out.append(path); return false; }
+fn save_report(path: const u8[:], root: const u8[:], rel: const u8[:], old: const u8[:], new: const u8[:], verb: const u8[:], n: i64, unit: const u8[:], warn: const u8[:], out: u8[>..]&) -> bool {
+    let w = sys::at_write(root, rel, new, 1);
+    if w == tpath::AT_LINK { tpath::link_met(path, out); return false; }
+    if w != tpath::AT_OK { out.append("cannot write file: "); out.append(path); return false; }
     out.append(verb); format(out, n); out.append(unit); out.append(path); out.append(warn);
     var d: u8[>..] = []; diff::unified(old, new, 3, d);
     if d.len > 0 { out.push('\n'); out.append(d); truncate(out, 0); }
@@ -388,12 +386,14 @@ fn t_write(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
     let content, ok2 = json::as_string(json::member(root, "content"));
     if !ok || !ok2 { out.append("missing 'file_path' or 'content'"); return false; }
     var path: u8[>..] = []; resolve(cfg, fp, path);
-    var warn: u8[>..] = [];
-    if !prepare_write(cfg, path, out, warn) { return false; }
-    make_parents(path);
+    var wd:   u8[>..] = []; var rel: u8[>..] = [];
+    if !tpath::check_write_at(cfg, path, wd, rel, out) { return false; }
     var old: u8[>..] = [];
-    let existed = ::read_file(path, old);
-    return save_report(path, old, content, if existed { "wrote " } else { "created " }, content.len, " bytes to ", warn, out);
+    let was = sys::at_read(wd, rel, old);
+    if was == tpath::AT_LINK { tpath::link_met(path, out); return false; }
+    var warn: u8[>..] = [];
+    undo::record(cfg, path, was, old, warn);
+    return save_report(path, wd, rel, old, content, if was == tpath::AT_OK { "wrote " } else { "created " }, content.len, " bytes to ", warn, out);
 }
 
 fn t_edit(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
@@ -403,15 +403,16 @@ fn t_edit(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
     if !ok || !ok2 || !ok3 { out.append("missing 'file_path', 'old_string' or 'new_string'"); return false; }
     let all, _h = json::as_bool(json::member(root, "replace_all"));
     var path: u8[>..] = []; resolve(cfg, fp, path);
+    var wd:   u8[>..] = []; var rel: u8[>..] = [];
     var data: u8[>..] = [];
-    if !::read_file(path, data) { out.append("cannot read file: "); out.append(path); return false; }
+    if !read_target(cfg, path, wd, rel, data, out) { return false; }
     var res: u8[>..] = []; res.append(data);
     var err: u8[>..] = [];
     let n = apply_edit(res, olds, news, all, err);
     if n == 0 { out.append(err); out.append(" in "); out.append(path); return false; }
     var warn: u8[>..] = [];
-    if !prepare_write(cfg, path, out, warn) { return false; }
-    return save_report(path, data, res, "replaced ", n, " occurrence(s) in ", warn, out);
+    undo::record(cfg, path, tpath::AT_OK, data, warn);
+    return save_report(path, wd, rel, data, res, "replaced ", n, " occurrence(s) in ", warn, out);
 }
 
 // Bytes of one file a grep reads (and searches) at most. A 54 MB binary would otherwise be read whole just
@@ -619,8 +620,9 @@ fn t_multiedit(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool
     let edits = json::member(root, "edits");
     guard edits else { out.append("missing 'edits'"); return false; }
     var path: u8[>..] = []; resolve(cfg, fp, path);
+    var wd:   u8[>..] = []; var rel: u8[>..] = [];
     var data: u8[>..] = [];
-    if !::read_file(path, data) { out.append("cannot read file: "); out.append(path); return false; }
+    if !read_target(cfg, path, wd, rel, data, out) { return false; }
     var buf: u8[>..] = []; buf.append(data);
     var n = 0; var failed = false; var err: u8[>..] = [];
     json::each(edits) { e =>
@@ -636,8 +638,8 @@ fn t_multiedit(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool
     if failed { out.append("edit "); format(out, n); out.append(" failed: "); out.append(err); out.append(" (no changes written to "); out.append(path); out.push(')'); return false; }
     if n == 0 { out.append("missing or empty 'edits'"); return false; }
     var warn: u8[>..] = [];
-    if !prepare_write(cfg, path, out, warn) { return false; }
-    return save_report(path, data, buf, "applied ", n, " edit(s) to ", warn, out);
+    undo::record(cfg, path, tpath::AT_OK, data, warn);
+    return save_report(path, wd, rel, data, buf, "applied ", n, " edit(s) to ", warn, out);
 }
 
 let WEB_MAX: i64 = 50000;

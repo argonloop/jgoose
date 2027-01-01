@@ -305,6 +305,52 @@ fn main() {
     ::delete_file(str(D, "/w/.jgoose/hooks.json"));
     tm.clear();
     check(!hooks::trust_project(cfg, tm) && starts_with(tm, "no project hooks file"), "trust_project missing file");
+    // one store, two purposes: what /hooks trust records is no MCP trust line, and the other way round
+    let X = "{\"mcpServers\":{\"a\":{\"command\":\"true\"}}}";
+    let PF = str(D, "/w/.jgoose/hooks.json");
+    ::write_file(PF, X);
+    tm.clear();
+    check(hooks::trust_project(cfg, tm) && hooks::project_trusted(cfg) && !hooks::text_trusted(cfg, str("mcp.json\n", X)) && !hooks::text_trusted(cfg, X), str("hook trust is recorded under its own tag: ", tm));
+    ::write_file(PF, str("mcp.json\n", X));
+    var tw: bool = hooks::trust_text(cfg, str("mcp.json\n", X));
+    check(tw && !hooks::project_trusted(cfg), "an MCP trust line does not trust a hooks file");
+    tm.clear();
+    check(!hooks::trust_project(cfg, tm) && find(tm, "is not a hooks configuration: json: ") >= 0 && !hooks::project_trusted(cfg), str("trust_project refuses what is not JSON: ", tm));
+    ::write_file(PF, "[]");
+    tm.clear();
+    check(!hooks::trust_project(cfg, tm) && find(tm, "not an object") >= 0 && !hooks::project_trusted(cfg), str("trust_project refuses what is not an object: ", tm));
+    ::write_file(PF, "{\"hooks\":{} }");
+    tw = hooks::trust_text(cfg, "{\"hooks\":{} }");
+    check(tw && !hooks::project_trusted(cfg), "an untagged line from an older version no longer trusts project hooks");
+    // whose file: decided on resolved paths. A data directory that is the project's .jgoose holds project files.
+    ::write_file(PF, "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"ls\",\"hooks\":[{\"command\":\"exit 2\"}]}]}}");
+    sh(str("mkdir ", D, "/w/x && ln -s ", D, "/w ", D, "/wl"));
+    for sp in ["/w/.jgoose", "/w/x/../.jgoose/", "/wl/.jgoose"] {
+        let spelling = str(D, sp);
+        var ci = jc::Config { provider: "anthropic", model: "fake", api_key: "k", base_url: "", max_tokens: 100, cwd: [], home: [], session_id: "s1", auto_approve: false, mode: jc::MODE_NORMAL, verbose: false };
+        ci.cwd.append(str(D, "/w")); ci.home.append(spelling);
+        var f1: u8[>..] = []; hooks::files(ci, f1);
+        var u1: u8[>..] = []; hooks::untrusted_notice(ci, u1);
+        var r1: u8[>..] = [];
+        check(f1 == str(PF, "\n") && hooks::is_project(ci, PF) && hooks::overlap(ci, "mcp.json") == hooks::PROJECT && find(u1, "are not trusted") >= 0 && hooks::pre_tool(ci, "ls", "{}", r1),
+              str("a data directory in the project does not make its hooks.json the user's own: ", spelling, " -> ", f1));
+        // the one layout where it is: the project is the home directory and the data directory the default ~/.jgoose
+        var hm0: u8[>..] = []; ::env("HOME", hm0);
+        sys::setenv("HOME", str(D, "/wl"));
+        var f2: u8[>..] = []; hooks::files(ci, f2);
+        check(f2 == str(spelling, "/hooks.json\n") && !hooks::is_project(ci, PF) && hooks::overlap(ci, "mcp.json") == hooks::OWN && !hooks::pre_tool(ci, "ls", "{}", r1), str("the home directory as project: ~/.jgoose is the user's own: ", f2));
+        sys::setenv("HOME", hm0);
+    }
+    // a link in the project to the user's own file is still the user's own, and listed once
+    ::delete_file(PF);
+    ::write_file(str(D, "/home/hooks.json"), "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"ls\",\"hooks\":[{\"command\":\"exit 2\"}]}]}}");
+    sh(str("ln -s ", D, "/home/hooks.json ", PF));
+    fl.clear(); hooks::files(cfg, fl);
+    un.clear(); hooks::untrusted_notice(cfg, un);
+    rs.clear();
+    check(fl == str(D, "/home/hooks.json\n") && un == "" && hooks::overlap(cfg, "hooks.json") == hooks::OWN && !hooks::pre_tool(cfg, "ls", "{}", rs), str("a project link to the user's own hooks file: ", fl));
+    ::delete_file(PF);
+    check(hooks::overlap(cfg, "hooks.json") == hooks::APART && hooks::overlap(cfg, "mcp.json") == hooks::APART, "two files apart");
     ::write_file(str(D, "/home/hooks.json"), "{bad");
     st.clear(); hooks::status(cfg, st);
     check(find(st, "invalid JSON") >= 0, "status invalid json");

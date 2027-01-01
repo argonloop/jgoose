@@ -398,7 +398,7 @@ fn main() {
     so.clear();
     check(!subagent::exec(cfg, str("{\"tasks\":[{\"prompt\":\"p\"}],\"model\":\"", longm, "\"}"), so) && so == "model id too long", "exec long model");
     let stub = str(D, "/stub.sh");
-    ::write_file(stub, str("#!/bin/sh\nprintf '%s\\n' \"$@\" > ", D, "/args.txt\necho noise\necho '{\"result\":\"R1\",\"cost_usd\":0.5,\"is_error\":false}'\n"));
+    ::write_file(stub, str("#!/bin/sh\nprintf '%s\\n' \"$@\" > ", D, "/args.txt\ncat > ", D, "/stdin.txt\necho noise\necho '{\"result\":\"R1\",\"cost_usd\":0.5,\"is_error\":false}'\n"));
     sh(str("chmod +x ", stub));
     subagent::exe_override.append(stub);
     agent::allow("bash"); agent::allow("subagent"); agent::allow("edit");
@@ -407,7 +407,10 @@ fn main() {
     check(subagent::exec(ycfg, "{\"tasks\":[{\"prompt\":\"do it\"}],\"model\":\"m1\"}", so), str("exec stub ok: ", so));
     check(starts_with(so, "## Subagent 1: do it\nstatus: ok  cost: $0.5\nR1\n\ntotal cost: $0.5"), str("exec output: ", so));
     var args: u8[>..] = []; ::read_file(str(D, "/args.txt"), args);
-    check(find(args, "-p\ndo it\n\nYou are a subagent") == 0 && find(args, "--json\n--yes\n--allow\nbash,edit\n--model\nm1@") >= 0 && ends_with(args, "\n--mode\nauto-edit\n"), str("exec child args: ", args));
+    check(find(args, "-p\n-\n--json\n--yes\n--allow\nbash,edit\n--model\nm1@") == 0 && ends_with(args, "\n--mode\nauto-edit\n"), str("exec child args: ", args));
+    // the task is the model's text: it is never an argument after -p, where its @paths would be read as files
+    var task: u8[>..] = []; ::read_file(str(D, "/stdin.txt"), task);
+    check(find(task, "do it\n\nYou are a subagent") == 0 && ends_with(task, "what you did and found.") && find(args, "do it") < 0, str("exec child task on stdin: ", task));
     ::write_file(stub, "#!/bin/sh\necho crash >&2\nexit 4\n");
     so.clear();
     check(!subagent::exec(cfg, "{\"tasks\":[{\"description\":\"bad one\",\"prompt\":\"x\"}]}", so) && find(so, "status: error") >= 0 && find(so, "(no JSON result, exit code 4)") >= 0, str("exec child failure: ", so));

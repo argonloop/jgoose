@@ -34,7 +34,7 @@ var exe_override: u8[>..] = [];
 
 struct Child { h: i32, started: bool, done: bool, timed_out: bool, is_err: bool, code: i32, t0: f64, t1: f64, cost: f64,
                ntools: i64, log: u8[..1200], acts: u8[..1600],   // tool calls so far, stderr log (empty: none), recent calls
-               desc: u8[..256], cmd: u8[..65536], out: u8[..200000] }
+               desc: u8[..256], cmd: u8[..65536], prompt: u8[..65536], out: u8[..200000] }   // prompt: the task, for the child's stdin
 
 // Appends ",{tool}" for the "subagent" tool (Anthropic tool shape).
 fn schema_json(out: u8[>..]&) {
@@ -117,7 +117,9 @@ fn kill_all(kids: Child[>..<]&) {
 var parent_spent: f64 = 0.0;   // cost of the run so far
 var spent:        f64 = 0.0;   // cost of the children of calls the agent has not counted yet
 
-// Runs the subagent tool: spawns `jgoose -p <task> --json --mode M [--yes] [--allow ..]` children (parallel), appends their results.
+// Runs the subagent tool: spawns `jgoose -p - --json --mode M [--yes] [--allow ..]` children (parallel), appends their results.
+// The model wrote the task, so it is not typed after -p, where its @paths would be read as files without a question:
+// it goes to the child's stdin, and a prompt read from there is never scanned.
 fn exec(cfg: const jc::Config&, input: const u8[:], out: u8[>..]&) -> bool {
     var doc: json::Node[>..] = []; var dec: u8[>..] = [];
     let root, perr = json::parse(if input.len == 0 { "{}" } else { input[..] }, doc, dec);
@@ -161,16 +163,15 @@ fn exec(cfg: const jc::Config&, input: const u8[:], out: u8[>..]&) -> bool {
         let p, hp = json::as_string(json::member(t, "prompt"));
         if !hp || p.len == 0 { bad.append("every task needs a 'prompt'"); }
         else {
-            var k = Child { h: -1, started: false, done: false, timed_out: false, is_err: false, code: -1, t0: 0.0, t1: 0.0, cost: 0.0, ntools: 0, log: [], acts: [], desc: [], cmd: [], out: [] };
+            var k = Child { h: -1, started: false, done: false, timed_out: false, is_err: false, code: -1, t0: 0.0, t1: 0.0, cost: 0.0, ntools: 0, log: [], acts: [], desc: [], cmd: [], prompt: [], out: [] };
             let dd = if hd && d.len > 0 { d } else { p };
             lane_desc(k.desc, dd);
             var cmd: u8[>..] = [];
             cmd.append("exec "); mcprpc::shell_quote(cmd, exe);
-            cmd.append(" -p "); mcprpc::shell_quote(cmd, str(p, INSTRUCTION));
-            cmd.append(" --json"); cmd.append(perm); cmd.append(" --model "); mcprpc::shell_quote(cmd, model);
-            cmd.append(" </dev/null");
-            if cmd.len > CMD_CAP { bad.append("task prompt too long (max ~60 KB)"); }
+            cmd.append(" -p - --json"); cmd.append(perm); cmd.append(" --model "); mcprpc::shell_quote(cmd, model);
+            if cmd.len + p.len + INSTRUCTION.len > CMD_CAP { bad.append("task prompt too long (max ~60 KB)"); }
             else {
+                k.prompt.append(p); k.prompt.append(INSTRUCTION);
                 var log: u8[>..] = [];
                 if open_log(cfg.home, log) {   // without a log, stderr stays on /dev/null
                     var redirect: u8[>..] = []; redirect.append(" 2>>"); mcprpc::shell_quote(redirect, log);
@@ -221,7 +222,12 @@ fn exec(cfg: const jc::Config&, input: const u8[:], out: u8[>..]&) -> bool {
                 k.h = sys::proc_open_keys(str(k.cmd, if mode == jc::MODE_AUTO_EDIT { " --mode auto-edit" } else { " --mode normal" }), cfg.cwd, 0);
                 if k.h < 0 && running > 0 { k.started = false; running = par; }   // process table full: retry when one exits
                 else if k.h < 0 { drop_log(k); k.done = true; k.is_err = true; k.t1 = k.t0; put(k.out, "failed to spawn child process"); finished++; }
-                else { running++; }
+                else {
+                    running++;
+                    // a child that does not take its task in must not go on with a part of it
+                    if sys::proc_write_within(k.h, k.prompt, 10000) == -2 { sys::proc_kill(k.h); }
+                    sys::proc_close_stdin(k.h);
+                }
             }
         }
         let poll = (if running > 0 { max(2, 40 / running) } else { 20 }) as i32;

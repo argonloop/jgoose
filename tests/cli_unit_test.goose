@@ -39,6 +39,12 @@ fn main() {
         check(!clicmd::key_file_name(bad), str("not a key file name: ", bad));
     }
 
+    // the time the host keeps a key file: the variable of the tests shortens it and never lengthens it
+    check(clicmd::key_ttl("") == clicmd::KEY_TTL_S && clicmd::key_ttl("2") == 2, "JGOOSE_SSH_KEY_TTL shortens the time a key file is kept");
+    for v in ["301", "86400", "99999999999999999999", "0", "-5", "2; sleep 9", "2 3", "x"] {
+        check(clicmd::key_ttl(v) == clicmd::KEY_TTL_S, str("it cannot lengthen the time or be anything but seconds: ", v));
+    }
+
     // ---- hook script ----
     var hs: u8[>..] = []; clicmd::hook_script(hs, "/bin/jgoose", "review");
     check(find(hs, clicmd::HOOK_MARK) >= 0, "hook script carries the marker");

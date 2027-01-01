@@ -61,6 +61,15 @@ check $? "--stdin-typed N: only the first N bytes of the stdin prompt are scanne
 out=$(printf 'see @link/id and @notes.txt\n' | "$bin" -p "review this" --stdin-typed 999 --json 2>/dev/null)
 ! grep -q '<file path=' "$work/requests.log" && grep -q '<stdin>\\nsee @link/id and @notes.txt' "$work/requests.log"; check $? "--stdin-typed does not make the piped <stdin> block of -p \"task\" scanned" "$out"
 out=$(printf 'x @notes.txt\n' | "$bin" -p - --stdin-typed some 2>&1); rc=$?; [ $rc = 2 ] && has "$out" "bad --stdin-typed"; check $? "--stdin-typed needs a byte count" "rc=$rc $out"
+# a subagent's task is written by the model: it reaches the subagent as it is and attaches nothing. Only the grant for
+# the subagent tool is given, none to read. (In the typed prompt the @ follows "\n" as two characters, so nothing is
+# attached there; in the task the model passes on it follows a real line break.)
+: > "$work/requests.log"
+out=$("$bin" -p "SEQ: [[\"subagent\",{\"tasks\":[{\"description\":\"d\",\"prompt\":\"files:\\n@notes.txt\\n@link/id\\n@$work/outside/id\\nend\"}]}]]" --allow subagent --json 2>/dev/null </dev/null); rc=$?
+[ $rc = 0 ] && has "$out" "seq done: " && has "$out" "pong: files:"; check $? "a subagent runs and its report comes back" "rc=$rc $out"
+! grep -q '<file path=' "$work/requests.log"; check $? "subagent: @path in the task attaches no file (in the project, through a link, absolute)" "$(grep -o '<file path=[^>]*>' "$work/requests.log" | tr '\n' ' ')"
+! grep -q 'OUTSIDE_KEY_0014\|INPROJ_0014' "$work/requests.log"; check $? "subagent: no file named in the task is read"
+grep -q '"content": "files:\\n@notes.txt\\n@link/id\\n@[^"]*/outside/id\\nend\\n\\nYou are a subagent running non-interactively[^"]*"}' "$work/requests.log"; check $? "subagent: the task reaches the subagent unchanged" "$out"
 
 # ---- watch ----
 mkdir -p w; echo one > w/a.txt
@@ -137,11 +146,22 @@ if [ $kind = keys ] && [ ! -e "$FAKE_SSH/session_seen" ]; then
         fail1) echo "connection lost" >&2; exit 255;;
         reply) cat > /dev/null; cat "$FAKE_SSH/reply"; exit 0;;
     esac
+    # As under sshd the command gets a process group of its own: the test can ask whether something it started still
+    # runs. What that writes to stderr, now or later, is kept.
+    set -m; /bin/sh -c "$*" 2> "$FAKE_SSH/stash_err" & echo $! > "$FAKE_SSH/stash_pgid"; wait $!; rc=$?
+    cat "$FAKE_SSH/stash_err" >&2; exit $rc
 fi
 if [ $kind = session ]; then
     touch "$FAKE_SSH/session_seen"
-    [ "$mode" != drop ] || touch "$FAKE_SSH/dead"   # the host took the keys and cannot be reached since
-    [ "$mode" != fail2 ] && [ "$mode" != drop ] || { echo "connection lost" >&2; exit 255; }
+    if kill -0 -- "-$(cat "$FAKE_SSH/stash_pgid" 2>/dev/null)" 2>/dev/null; then echo armed; else echo none; fi > "$FAKE_SSH/watch"
+    case "$mode" in drop|sigdead|exitdead) touch "$FAKE_SSH/dead";; esac   # the host took the keys and cannot be reached since
+    case "$mode" in
+        fail2|drop) echo "connection lost" >&2; exit 255;;
+        sig|sigdead) kill -TERM $$;;
+        exit1|exitdead) exit 1;;
+        slow) sleep 3;;   # a login that takes longer than the key file is kept
+        hang) echo $$ > "$FAKE_SSH/ssh_pid"; exec sleep 30;;
+    esac
 fi
 /bin/sh -c "$*"   # not exec: like ssh, this process and its arguments stay for the whole session
 SH
@@ -168,7 +188,8 @@ SH
 K1='sk-ant-MARK1-0002'; K2='sk-MARK2-0002'
 # spaces at both ends, both quotes, expansions, command substitutions, separators, backslashes, patterns
 K3=$' MARK3-0002 \'sq\' "dq" $HOME ${x} `touch '"$work"$'/pwn1` $(touch '"$work"$'/pwn2); touch '"$work"$'/pwn3 & \\\\ \\n *?[a]~ #!|<>(){}=%s '
-jssh() { PATH="$work/fakebin:$PATH" HOME="$work/fakehome" ANTHROPIC_API_KEY="$K1" OPENAI_API_KEY="$K2" OPENROUTER_API_KEY="$K3" ANTHROPIC_AUTH_TOKEN=tok-MARK4-0002 "$bin" ssh "$@" </dev/null 3<&- 2>&1; }
+# TTL=N jssh ...: the host keeps a key file nobody took for N seconds, not for minutes
+jssh() { PATH="$work/fakebin:$PATH" HOME="$work/fakehome" JGOOSE_SSH_KEY_TTL="${TTL-}" ANTHROPIC_API_KEY="$K1" OPENAI_API_KEY="$K2" OPENROUTER_API_KEY="$K3" ANTHROPIC_AUTH_TOKEN=tok-MARK4-0002 "$bin" ssh "$@" </dev/null 3<&- 2>&1; }
 leaked() { grep -E 'MARK[1-4]-0002' "$@"; }
 left() { ls -A "$FAKE_SSH/devbox/.jgoose" | grep -v '^bin$'; }
 s="$FAKE_SSH/session"
@@ -185,7 +206,7 @@ printf '%s' "$K3" | cmp -s - "$s/openrouter"; check $? "a key value full of shel
 [ "$(cat "$s/token" 2>/dev/null)" = unset ]; check $? "only the provider keys are forwarded"
 [ "$(cat "$s/ls" 2>/dev/null)" = bin ] && [ "$(cat "$s/fd3")" = closed ]; check $? "the key file is gone, and closed, when the session starts" "$(cat "$s/ls" "$s/fd3" 2>&1)"
 [ -z "$(left)" ]; check $? "nothing is left on the host afterwards" "$(left)"
-[ $rc = 7 ] && [ "$(cat "$s/args" 2>/dev/null)" = "$(printf '%s\n' -p "it's a \"task\"")" ]; check $? "arguments and the exit code pass through as before" "rc=$rc $(cat "$s/args" 2>&1)"
+[ $rc = 7 ] && [ "$(cat "$s/args" 2>/dev/null)" = "$(printf '%s\n' -p "it's a \"task\"")" ] && ! has "$out" "key file"; check $? "arguments and the exit code pass through as before, with no word about the key file" "rc=$rc $(cat "$s/args" 2>&1) $out"
 has "$out" "warning: forwarding API keys" && ! has "$out" "process list"; check $? "the warning no longer speaks of a process list" "$out"
 
 new_host; out=$(jssh devbox -p x); rc=$?
@@ -209,5 +230,30 @@ for reply in "; touch $work/pwn4" "fwd.\$(touch $work/pwn5)" "../fwd.abcdefgh" "
     out=$(jssh --forward-keys devbox); rc=$?
     [ $rc = 1 ] && has "$out" "unexpected answer" && [ ! -e "$s" ] && ! grep -qF '[-t]' "$FAKE_SSH/calls" && [ -z "$(ls "$work"/pwn* 2>/dev/null)" ]; check $? "a hostile key file name from the host is refused ($n)" "rc=$rc $out $(ls "$work"/pwn* 2>&1)"
 done
+
+# The host itself removes a key file no session took: nothing that ends on this side can leave it there for long.
+watched() { kill -0 -- "-$(cat "$FAKE_SSH/stash_pgid" 2>/dev/null)" 2>/dev/null; }   # does what the first connection left behind still run?
+until_not() { local i=0; while "$1" && [ $i -lt $(($2 * 10)) ]; do sleep 0.1; i=$((i+1)); done; ! "$1"; }   # until_not CMD SECONDS
+kept() { [ -n "$(left)" ]; }
+new_host; t0=$SECONDS; out=$(TTL=30 jssh --forward-keys devbox); rc=$?
+[ $rc = 0 ] && [ "$(cat "$FAKE_SSH/watch")" = armed ] && [ $((SECONDS - t0)) -lt 15 ]; check $? "the first connection leaves a watch on the key file and does not wait for it" "rc=$rc $((SECONDS - t0))s $(cat "$FAKE_SSH/watch") $out"
+[ "$(cat "$s/anthropic" 2>/dev/null)" = "$K1" ] && [ "$(cat "$s/ls")" = bin ]; check $? "the session still gets the keys and deletes the file first thing" "$(cat "$s/ls" 2>&1)"
+until_not watched 5 && [ ! -s "$FAKE_SSH/stash_err" ] && [ "$(grep -c . <<<"$out")" = 1 ] && [ "$(grep -c . "$FAKE_SSH/calls")" = 4 ]; check $? "the watch then ends by itself: no process left, no output, no further connection" "$(cat "$FAKE_SSH/stash_err" "$FAKE_SSH/calls") $out"
+new_host slow; out=$(TTL=1 jssh --forward-keys devbox); rc=$?
+[ $rc != 0 ] && has "$out" "keys expired" && [ ! -e "$s" ] && ! has "$out" "removed the key file" && ! kept; check $? "a session that starts after the key file expired says so and starts nothing" "rc=$rc $out"
+new_host sig; out=$(jssh --forward-keys devbox); rc=$?
+[ $rc = 143 ] && has "$out" "removed the key file" && [ ! -e "$s" ] && ! kept; check $? "the session's ssh killed by a signal: the key file is removed at once" "rc=$rc $out [$(left)]"
+new_host exit1; out=$(jssh --forward-keys devbox); rc=$?
+[ $rc = 1 ] && has "$out" "removed the key file" && [ ! -e "$s" ] && ! kept; check $? "also when it fails with another code than ssh's own 255" "rc=$rc $out [$(left)]"
+# ... and when this side can do nothing: the host is out of reach, or jgoose itself is killed
+new_host sigdead; out=$(TTL=2 jssh --forward-keys devbox); rc=$?
+[ $rc = 143 ] && ! has "$out" "removed the key file" && until_not kept 8 && until_not watched 5 && [ ! -s "$FAKE_SSH/stash_err" ]; check $? "the session's ssh killed by a signal, the host out of reach: the host removes the key file" "rc=$rc $out [$(left)]"
+new_host exitdead; out=$(TTL=2 jssh --forward-keys devbox); rc=$?
+[ $rc = 1 ] && ! has "$out" "removed the key file" && until_not kept 8; check $? "the same when that ssh fails with another code" "rc=$rc $out [$(left)]"
+new_host hang
+PATH="$work/fakebin:$PATH" HOME="$work/fakehome" JGOOSE_SSH_KEY_TTL=2 OPENAI_API_KEY="$K2" "$bin" ssh --forward-keys devbox </dev/null >"$work/killed.out" 2>&1 &
+jp=$!; no_ssh() { [ ! -s "$FAKE_SSH/ssh_pid" ]; }; until_not no_ssh 20
+kill -TERM $jp; wait $jp 2>/dev/null; rc=$?; kill "$(cat "$FAKE_SSH/ssh_pid")" 2>/dev/null
+[ $rc = 143 ] && [ ! -e "$s" ] && until_not kept 8; check $? "jgoose killed before the session started: the host removes the key file" "rc=$rc $(cat "$work/killed.out") [$(left)]"
 
 if [ $fails = 0 ]; then echo "ALL PASS"; else echo "$fails FAILED"; exit 1; fi

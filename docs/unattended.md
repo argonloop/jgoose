@@ -35,7 +35,7 @@ jgoose fleet --hosts a,b --split 4 -p "port the module"           # or let jgoos
 - **Replay** runs in temporary worktrees from the commit the session started at. Your working tree is not touched. Patches are kept in `~/.jgoose/replays`.
 - **Earned rules.** After you approve the same command 5 times in a row in a project, the question offers to always allow exactly that command there. `/rules` lists them and `/rules remove <n>` deletes one. Needs OpenSSL 3.5.
 - **Background runs** start again after a crash and continue from their saved steps. After a restart of the machine they show as `interrupted`, and `jgoose jobs resume` continues them.
-- **Fleet** (experimental) brings every result back as a local branch, `jgoose-fleet/<run>/<n>`. Nothing is merged for you. `--forward-keys` sends your API keys to the hosts over ssh.
+- **Fleet** (experimental) brings every result back as a local branch, `jgoose-fleet/<run>/<n>`. Nothing is merged for you. `--forward-keys` sends your API keys to the hosts over ssh. An `@file` in a task you type after `--task` is attached on the host. Tasks that `--split` plans are written by the model and attach nothing; a host of another platform whose own jgoose is older than this rule fails such a task (`unknown flag: --stdin-typed`) until it is updated there.
 - **`/try --check "npm test" a | b`** runs the check on every approach and suggests the cheapest one that passes. `/compare keep best` merges it.
 
 ## Compiled sessions (experimental)

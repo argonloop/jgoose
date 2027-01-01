@@ -262,7 +262,7 @@ while [ $# -gt 0 ]; do case "$1" in -o|-p) shift 2;; -*) shift;; *) break;; esac
 host=$1; shift
 echo "$host $*" >> "$FAKE_SSH/calls"
 case "$host $*" in
-    "old uname"*) echo "Plan9 mips"; exit 0;;
+    "old uname"*|"older uname"*) echo "Plan9 mips"; exit 0;;
     "nofetch "*git-upload-pack*) echo "connection lost" >&2; exit 255;;
 esac
 [ "$host" = down ] && { echo "connection refused" >&2; exit 255; }
@@ -318,5 +318,24 @@ SH
     cd "$here"
     echo x > dirty; out=$("$bin" fleet --hosts alpha --task hi 2>&1); [ $? = 1 ] && has "$out" "commit or stash"; check $? "uncommitted work is refused" "$out"; rm dirty
     out=$("$bin" fleet --hosts -oProxyCommand=x --task hi 2>&1); [ $? = 1 ] && has "$out" "bad host"; check $? "a host cannot be an ssh option" "$out"
+    # a task the planner wrote is the model's text: on the host it attaches no file. A task typed after --task still does.
+    mkdir -p "$work/fout"; echo FLEETOUT_0041 > "$work/fout/id"; echo FLEETNOTE_0041 > fnote.txt; ln -s "$work/fout" flink; git add -A; git commit -q -m notes
+    printf '["look at @fnote.txt and @flink/id and @%s/fout/id please"]' "$work" > "$work/plan.json"
+    : > "$work/requests.log"
+    out=$("$bin" fleet --hosts alpha --forward-keys --split 2 -p "SPLITFILE:$work/plan.json" 2>&1); has "$out" "1 of 1 done"; check $? "a planned task with @paths runs on the host" "$out"
+    ! grep -q '<file path=' "$work/requests.log" && ! grep -q 'FLEETOUT_0041\|FLEETNOTE_0041' "$work/requests.log"
+    check $? "fleet: @path in a task the planner wrote attaches no file on the host (in the project, through a link, absolute)" "$(grep -o '<file path=[^>]*>' "$work/requests.log" | tr '\n' ' ')"
+    grep -q '"content": "look at @fnote.txt and @flink/id and @[^"]*/fout/id please"}' "$work/requests.log"; check $? "fleet: the planned task reaches the host unchanged" "$out"
+    : > "$work/requests.log"
+    out=$("$bin" fleet --hosts alpha --forward-keys --task 'look at @fnote.txt please' 2>&1)
+    has "$out" "1 of 1 done" && grep -q '"content": "look at @fnote.txt please\\n\\n<file path=\\"fnote.txt\\">\\nFLEETNOTE_0041' "$work/requests.log"; check $? "fleet: an @file in a task typed after --task is attached on the host" "$out"
+    # a host of another platform keeps its own jgoose. One from before this rule would scan a task on stdin as well: it
+    # does not know --stdin-typed, so a planned task fails there instead. The stand-in notes every task it would have run.
+    mkdir -p "$FAKE_SSH/older/.jgoose/bin"
+    printf '#!/bin/sh\ncase " $* " in *" --help "*) echo "  --no-guard"; exit 0;; *" --stdin-typed "*) echo "unknown flag: --stdin-typed" >&2; exit 2;; esac\necho took >> "$HOME/took"; echo %s\n' \
+        "'{\"result\":\"r\",\"cost_usd\":0,\"is_error\":false,\"untrusted\":false}'" > "$FAKE_SSH/older/.jgoose/bin/jgoose"; chmod +x "$FAKE_SSH/older/.jgoose/bin/jgoose"
+    out=$("$bin" fleet --hosts older --forward-keys --split 2 -p "SPLITFILE:$work/plan.json" 2>&1); rc=$?
+    [ $rc = 1 ] && [ ! -e "$FAKE_SSH/older/took" ] && has "$out" "FAILED" && has "$out" "unknown flag: --stdin-typed"; check $? "fleet: a host whose jgoose would still scan stdin does not get to run a planned task" "rc=$rc $out"
+    out=$("$bin" fleet --hosts older --forward-keys --task 'look at @fnote.txt please' 2>&1); [ -e "$FAKE_SSH/older/took" ] && has "$out" "1 of 1 done"; check $? "fleet: such a host still runs a task typed after --task" "$out"
 fi
 [ $fails = 0 ]

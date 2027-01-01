@@ -11,6 +11,7 @@
 #   "[jgoose] The check failed" -> the list after "THENSEQ:" in the first user message, then "fixed"
 #   "[jgoose] The run was interrupted" -> text "continued after <n> tool results"
 #   contains "SPLITJOB" -> text: a JSON array of two tasks that each write a file
+#   contains "SPLITFILE:<path>" -> text: the content of that file (a JSON array of tasks the test wrote)
 #   contains "FAIL500" -> HTTP 500 with an error body
 #   contains "UPBUDGET" -> HTTP 503 saying "upstream budget reached", unless the model's name starts with "fb-"
 #   contains "COSTLY"  -> usage also carries "cost": 0.5 (USD, like OpenRouter)
@@ -375,6 +376,11 @@ class H(BaseHTTPRequestHandler):
         elif text.startswith("[jgoose] The run was interrupted"):
             n = len([m for m in msgs if m.get("role") == "tool"])
             self.sse([{"choices": [{"index": 0, "delta": {"content": "continued after %d tool results" % n}, "finish_reason": "stop"}]}, usage])
+            return
+        elif "SPLITFILE:" in text:
+            with open(text.split("SPLITFILE:", 1)[1].split()[0]) as f:
+                jobs = f.read()
+            self.sse([{"choices": [{"index": 0, "delta": {"content": "Here you go:\n" + jobs}, "finish_reason": "stop"}]}, usage])
             return
         elif "SPLITJOB" in text:
             jobs = json.dumps(['SEQ: [["write",{"file_path":"one.txt","content":"1"}]]', 'SEQ: [["write",{"file_path":"two.txt","content":"2"}]]'])

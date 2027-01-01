@@ -135,7 +135,7 @@ jgoose ssh devbox -p "check disk usage"             # copies (same OS/arch) or i
 jgoose ssh --forward-keys devbox                    # also gives the jgoose on devbox your API key env vars
 ```
 
-`--forward-keys` sends the keys through the ssh connection itself, never on a command line: no process list shows them, on your machine or on the host. While the session runs they are in the environment of the jgoose on the host. Just before it starts they are in a file in `~/.jgoose` there that only your account can read; the session deletes it first thing. Whoever controls the host, or your account on it, can read the keys.
+`--forward-keys` sends the keys through the ssh connection itself, never on a command line: no process list shows them, on your machine or on the host. While the session runs they are in the environment of the jgoose on the host. Just before it starts they are in a file in `~/.jgoose` there that only your account can read; the session deletes it first thing. If the session never starts, the host removes the file by itself after 5 minutes; a session that comes later than that tells you the keys expired and starts nothing. Whoever controls the host, or your account on it, can read the keys.
 
 ## Features
 

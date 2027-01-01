@@ -141,7 +141,15 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
                 var s: u8[>..] = [];
                 s.append(str("cd \"$HOME/", hosts[hi].dir, "/repo\" && env -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u OPENROUTER_API_KEY -u ANTHROPIC_AUTH_TOKEN git worktree add -q -b task-", n, " ../t", n, " jgoose-base && cd ../t", n, " || exit 9\n(\n"));
                 s.append(keys);
-                s.append("exec \"$HOME/.jgoose/bin/jgoose\" --json --yes"); s.append(extra); s.append(" -p "); mcprpc::shell_quote(s, t.text); s.append(" </dev/null >../out 2>../err\n)\n");
+                if want > 0 {
+                    // The planner wrote this task: it is not typed after -p, where its @paths would be read as files on the
+                    // host. It goes to stdin, which is never scanned. --stdin-typed 0 says the same, and a jgoose on the host
+                    // that is too old to leave stdin alone does not know the flag and fails instead. printf is a builtin.
+                    s.append("printf '%s' "); mcprpc::shell_quote(s, t.text);
+                    s.append(" | \"$HOME/.jgoose/bin/jgoose\" --json --yes"); s.append(extra); s.append(" -p - --stdin-typed 0 >../out 2>../err\n)\n");
+                } else {   // typed after --task by the user, and sent as it is
+                    s.append("exec \"$HOME/.jgoose/bin/jgoose\" --json --yes"); s.append(extra); s.append(" -p "); mcprpc::shell_quote(s, t.text); s.append(" </dev/null >../out 2>../err\n)\n");
+                }
                 s.append("rc=$?; unset ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY ANTHROPIC_AUTH_TOKEN; cat ../out; [ $rc -gt 1 ] && tail -5 ../err\n");
                 // the same rule as brtry::own_filter
                 if !inj::off {

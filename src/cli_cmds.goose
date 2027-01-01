@@ -213,12 +213,25 @@ fn same_platform(local_uname: const u8[:], remote_uname: const u8[:]) -> bool {
 let KEY_VARS = "ANTHROPIC_API_KEY,OPENAI_API_KEY,OPENROUTER_API_KEY";
 // --forward-keys: a key is never part of a command line, here or on the host. The keys go through the stdin of a first
 // ssh into a private file there, and the session takes them from that file. Fixed texts for the host's sh:
-// KEY_STASH puts the "NAME=value" lines of stdin in a new file only the user can read and prints its name.
-let KEY_STASH = "umask 077; d=\"$HOME/.jgoose\"; mkdir -p \"$d\" && f=$(mktemp \"$d/fwd.XXXXXXXX\") || exit 1; cat > \"$f\" || { rm -f \"$f\"; exit 1; }; printf \"%s\\n\" \"${f##*/}\"";
+// KEY_STASH ($1: seconds) puts the "NAME=value" lines of stdin in a new file only the user can read and prints its
+// name. The host owns the lifetime of that file, because this side can end in ways that run no code: a job of its own,
+// with nothing of the connection open, looks once a second and is gone soon after the session took the file, or
+// removes it after $1 seconds.
+let KEY_STASH = "umask 077; d=\"$HOME/.jgoose\"; mkdir -p \"$d\" && f=$(mktemp \"$d/fwd.XXXXXXXX\") || exit 1; cat > \"$f\" || { rm -f \"$f\"; exit 1; }; (trap \"\" HUP; n=0; while [ -e \"$f\" ] && [ $n -lt \"$1\" ]; do sleep 1; n=$((n + 1)); done; rm -f \"$f\") < /dev/null > /dev/null 2>&1 & printf \"%s\\n\" \"${f##*/}\"";
 // KEY_LOAD ($1: that name, then the arguments of jgoose) deletes the file before anything else, then puts its lines in
 // the environment as they are, nothing in them is evaluated, and becomes jgoose.
-let KEY_LOAD = "f=\"$HOME/.jgoose/$1\"; shift; exec 3< \"$f\" || exit 1; rm -f \"$f\"; while IFS= read -r l <&3; do export \"$l\"; done; exec 3<&-; exec \"$HOME/.jgoose/bin/jgoose\" \"$@\"";
-let KEY_DROP = "rm \"$HOME/.jgoose/$1\"";   // fails if the file is gone: the session took it
+let KEY_LOAD = "f=\"$HOME/.jgoose/$1\"; shift; [ -f \"$f\" ] || { echo \"jgoose: the forwarded keys expired before the session started, nothing was started. Run the command again\" >&2; exit 1; }; exec 3< \"$f\" || exit 1; rm -f \"$f\"; while IFS= read -r l <&3; do export \"$l\"; done; exec 3<&-; exec \"$HOME/.jgoose/bin/jgoose\" \"$@\"";
+let KEY_DROP = "rm \"$HOME/.jgoose/$1\"";   // fails if the file is gone: the session took it, or it expired
+// How long the host keeps a key file no session took. Long enough for a slow login on the second connection (a
+// passphrase, a key to touch, a jump host), short enough that keys nobody came for are not lying there for long:
+// a session that comes later is told that they expired, and the command is run again.
+let KEY_TTL_S: i64 = 300;
+
+// JGOOSE_SSH_KEY_TTL (seconds) is for the tests. It can only shorten the time. knob: its value, "" if unset.
+fn key_ttl(knob: const u8[:]) -> i64 {
+    let n, ok = parse_int(trim(knob));
+    return if ok && n >= 1 && n < KEY_TTL_S { n } else { KEY_TTL_S };
+}
 
 // The host's login shell can be any shell: the texts above run in sh.
 fn remote_sh(script: const u8[:]) -> u8[>..] {
@@ -237,7 +250,8 @@ fn key_file_name(s: const u8[:]) -> bool {
 
 // The first connection of --forward-keys. keys: "NAME=value\n" lines. name: the file in ~/.jgoose on host that holds them now.
 fn stash_keys(host: const u8[:], keys: const u8[:], name: u8[>..]&) -> bool {
-    var c: u8[>..] = []; c.append("exec ssh -o BatchMode=yes "); sq(c, host); c.push(' '); sq(c, remote_sh(KEY_STASH));
+    var knob: u8[>..] = []; ::env("JGOOSE_SSH_KEY_TTL", knob);
+    var c:    u8[>..] = []; c.append("exec ssh -o BatchMode=yes "); sq(c, host); c.push(' '); sq(c, str(remote_sh(KEY_STASH), " sh ", key_ttl(knob)));
     let h = sys::proc_open(c, "", 1);   // without the keys in its environment, like every ssh here
     guard h >= 0 else { err("cannot start ssh"); return false; }
     let sent = sys::proc_write(h, keys); sys::proc_close_stdin(h);
@@ -253,15 +267,16 @@ fn stash_keys(host: const u8[:], keys: const u8[:], name: u8[>..]&) -> bool {
     return true;
 }
 
-// The session ended with ssh's own error code, 255: a key file that is still there means it never started. One try
-// to remove it. A session that was cut off later, or ended with 255 itself, has deleted the file: nothing to say then.
-fn drop_keys(host: const u8[:], name: const u8[:]) {
+// The session did not end well: a key file that is still there means it never started (its ssh was killed, or failed
+// before the host ran anything). One try to remove it now, not when the host does. A session that ran has deleted the
+// file, whatever its exit code: nothing to say then. lost: ssh's own error code, 255, so the host may be out of reach.
+fn drop_keys(host: const u8[:], name: const u8[:], lost: bool) {
     var r = remote_sh(KEY_DROP); r.append(" sh "); sq(r, name);
     var c: u8[>..] = []; c.append("ssh -o BatchMode=yes -o ConnectTimeout=10 "); sq(c, host); c.push(' '); sq(c, r);
     var o: u8[>..] = [];
     let code = capture(c, o);
     if code == 0 { err(str("the session did not start; removed the key file from ", host)); }
-    else if code == 255 { err(str(host, " cannot be reached. If the session never started, your keys may still be in ~/.jgoose/", name, " there: remove that file")); }
+    else if lost && code == 255 { err(str(host, " cannot be reached. If the session never started, your keys may still be in ~/.jgoose/", name, " there: ", host, " removes that file ", KEY_TTL_S / 60, " minutes after it got them, or remove it yourself")); }
 }
 
 // The final interactive command: ssh -t host '~/.jgoose/bin/jgoose args...'. keyfile: the name stash_keys gave, "" without keys.
@@ -330,12 +345,12 @@ fn ssh<A>(argv: const A&) -> i32 {
                 else { keys.append(it); keys.push('='); keys.append(v); keys.push('\n'); }
             }
         };
-        ::write_stderr(str("jgoose: warning: forwarding API keys over ssh: ", host, " gets them (in the environment of the jgoose it runs, and for a moment in a private file in ~/.jgoose there)\n"));
+        ::write_stderr(str("jgoose: warning: forwarding API keys over ssh: ", host, " gets them (in the environment of the jgoose it runs, and until the session starts, ", KEY_TTL_S / 60, " minutes at most, in a private file in ~/.jgoose there)\n"));
         guard keys.len == 0 || stash_keys(host, keys, name) else { return 1; }
     }
     var cmd: u8[>..] = [];
     ssh_command(cmd, host, argv, i, name);
     let code = shell(cmd);
-    if name.len > 0 && code == 255 { drop_keys(host, name); }
+    if name.len > 0 && code != 0 { drop_keys(host, name, code == 255); }
     return code;
 }

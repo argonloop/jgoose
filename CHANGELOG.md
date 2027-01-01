@@ -13,7 +13,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - `/try` and `jgoose replay` commit a run that read untrusted content when the only filter is in the repository's own config, because it is not run. They still refuse when a filter of your own config is not plain git-lfs.
 - `/hooks trust` and `/mcp trust` refuse a file that is not a JSON configuration and say why.
 - A relative `JGOOSE_HOME` counts from the directory jgoose starts in, also for the jgoose that `/try`, `jgoose replay` and `jgoose improve` start in a worktree. Before, they used a folder inside the project.
-- `jgoose ssh --forward-keys` makes one more ssh connection before the session. If the session cannot start, it removes the key file from the host and says so, or tells you which file to remove when the host cannot be reached. A key whose value contains a line break is left out, with a message.
+- `jgoose ssh --forward-keys` makes one more ssh connection before the session, and one after a session that ends with an error. If the session did not start, it removes the key file from the host and says so. A session that starts more than 5 minutes after the keys were sent says that they expired and starts nothing: run the command again. A key whose value contains a line break is left out, with a message.
+- `jgoose fleet --split`: a host on another platform whose own jgoose is older fails a planned task with `unknown flag: --stdin-typed` until jgoose is updated there.
 - `jgoose replay`, `jgoose bench`, `jgoose improve` and the agent fallback of `jgoose run` no longer scan their task text for `@file`.
 - A receipt says `files_known: false` when git could not list the changed files.
 
@@ -29,7 +30,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - `jgoose update` no longer passes your provider API keys to the installer or to Homebrew. The same holds for the `ssh` that `jgoose ssh` starts, `jgoose signal link`, the Claude sign-in and the program checks of `jgoose doctor`. `JGOOSE_KEEP_KEYS=1` passes them on as before.
 - A project `AGENTS.md`, `CLAUDE.md`, `JGOOSE.md` or custom command file that is a symbolic link to a file outside the project is no longer read. jgoose says once that it skipped it.
 - `@path` mentions in text piped into `jgoose -p`, or in a prompt read from stdin (`jgoose -p -`, `jgoose bg -p -`), no longer attach files. Only the task you type is scanned for `@file`, which includes a `/try` approach and the task after `jgoose bg -p`.
-- `jgoose ssh --forward-keys` no longer puts your API keys on a command line, where the process list of your machine and of the host showed them for the whole session. They go through the ssh connection into a file on the host that only your account can read, and the session deletes it before it starts.
+- `jgoose ssh --forward-keys` no longer puts your API keys on a command line, where the process list of your machine and of the host showed them for the whole session. They go through the ssh connection into a file on the host that only your account can read, and the session deletes it before it starts. If no session takes it, the host removes it by itself after 5 minutes.
+- An `@path` in a task the model writes for a subagent, or that the planner of `jgoose fleet --split` writes for a host, no longer attaches that file. Before, such a task read any file named this way without the question that `read` asks outside the project. A task you type after `jgoose fleet --task` still attaches.
 
 ## [0.10.0] - 2026-12-30
 

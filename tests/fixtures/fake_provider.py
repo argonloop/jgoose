@@ -25,6 +25,8 @@
 #   contains "WAIT429" -> the first reply is HTTP 429 with "Retry-After: 5"
 #   contains "EMPTYREPLY" -> a complete reply with no text and no tool call
 # GET /page -> "PAGE <query>"; GET /redir?<url> -> 302 to <url> (webfetch tests). Both are logged as {"get": path}.
+# CONNECT <host:port> -> 403, logged as {"connect": "host:port"}: with https_proxy naming this server, an HTTPS request
+#   for a real site (a web search, tests/websearch_cli_test.sh) gets this far and no further.
 # GET /files/<name> -> that file from the folder in env FAKE_FILES (tests/update_test.sh).
 # GET .../api/tags and .../models list local models (fake-local:7b, other:latest).
 #   contains "SAYBLOCK" -> text "BLOCK: <last user text>"
@@ -152,6 +154,15 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+
+    def do_CONNECT(self):
+        # A test that names this server as its HTTPS proxy keeps a request for a real site (a web search) on this
+        # machine: the site asked for is logged, and no tunnel is opened.
+        with open(LOG, "a") as f:
+            f.write(json.dumps({"connect": self.path}) + "\n")
+        self.send_response(403)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def do_GET(self):
         name = self.path[len("/files/"):] if self.path.startswith("/files/") else ""

@@ -372,7 +372,7 @@ fn usage() {
     print("  --yes, -y      run tools without asking");
     print("  --mode M       normal | auto-edit | plan");
     print("  --budget USD   stop before any model request once this run's cost reaches USD");
-    print("  --allow T,..   tools allowed without asking (e.g. bash,write; read = files outside the project)");
+    print("  --allow T,..   tools allowed without asking (e.g. bash,write,websearch; read = files outside the project)");
     print("                 executables = edits that are allowed may also change executable files (never without this)");
     print("  --until CMD    not finished until CMD exits 0; then writes a receipt (--until-max N attempts, default 10)");
     print("  --no-guard     let --yes cover risky actions even after web pages or other untrusted text was read");

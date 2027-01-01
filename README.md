@@ -122,7 +122,7 @@ git diff | jgoose -p - --model anthropic/claude-sonnet-5.5@openrouter
 | `--no-guard` | let `--yes` cover risky actions even after untrusted text was read |
 | `--until CMD` | not finished until `CMD` exits 0, then a receipt is written (`--until-max N` attempts, default 10) |
 | `--mode M` | `normal`, `auto-edit` or `plan` |
-| `--allow T,..` | tools allowed without asking, e.g. `bash,write`; `read` covers files outside the project, `webfetch` every site (`read:/dir` and `webfetch:https://host` cover one); `executables` lets edits that are allowed also change executable files |
+| `--allow T,..` | tools allowed without asking, e.g. `bash,write`; `read` covers files outside the project, `webfetch` every site (`read:/dir` and `webfetch:https://host` cover one), `websearch` web searches; `executables` lets edits that are allowed also change executable files |
 | `--resume ID`, `--sessions` | continue or list saved sessions |
 
 ### Scripting
@@ -169,7 +169,7 @@ In all three, a reply sits on a softly tinted card, also while it streams, with 
 
 **Safety.**
 - Three modes, cycled with Shift+Tab: *normal* asks before shell commands and edits, *accept edits* allows file edits, *plan* is read-only. A change during a turn applies from the next tool call on; subagents that are already running keep their mode.
-- Reading outside the working directory (`read`, `grep`, `glob`, `ls`) and `webfetch` ask in every mode. You can allow a folder or a site for the session. A redirect to another site asks again. `--yes` skips these questions, and `-p` runs refuse unless `--allow` covers them.
+- Reading outside the working directory (`read`, `grep`, `glob`, `ls`), `webfetch` and `websearch` ask in every mode: a URL or a search query leaves your machine and can carry text from your files. The question shows the whole URL or query. You can allow a folder, a site or web searches for the session. A redirect to another site asks again. `--yes` skips these questions, and `-p` runs refuse unless `--allow` covers them.
 - File tools only write inside the working directory, and never to jgoose's own config, the project's hooks and MCP server files, or a git directory, whatever name or link leads to them.
 - Changing a file that is executable (a script, a git hook in `.husky`, anything with an execute bit) is asked about every time: accept-edits mode, `--yes`, "allow all" and `--allow write` do not cover it, because something may run that file later. `-p` runs refuse it. `--allow executables`, or the second answer to that question, lifts this for the session and its subagents; no project file can. New files and files that are not executable are not affected.
 - `/undo` restores every file the last turn changed. A file that is no longer inside the working directory (the session was resumed in another folder, or its folder is now a symbolic link to elsewhere) is left alone and listed, and the checkpoint is kept.
@@ -224,7 +224,7 @@ jgoose -p "fix the failing test" --yes --until "npm test"   # not done until the
 jgoose bg -p "upgrade the dependencies" --yes --until "npm test"   # keeps running after you close the terminal
 ```
 
-- **Injection guard.** Once a session has read a web page, an MCP result or a file outside the project, `--yes` no longer covers shell commands, subagents, MCP tools or new sites. `/guard` shows the state.
+- **Injection guard.** Once a session has read a web page, an MCP result or a file outside the project, `--yes` no longer covers shell commands, subagents, MCP tools, web searches or new sites. `/guard` shows the state.
 - **Proof of done.** `--until CMD` sends each failure back to the model and writes a receipt at the end.
 - **Replay and background runs.** `jgoose replay` reruns a past task on other models, `jgoose bg` and `jgoose jobs` run and manage work in the background.
 - **Benchmarks.** `jgoose bench run` and `bench compare` measure a change on your own tasks.

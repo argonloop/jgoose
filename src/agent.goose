@@ -159,8 +159,8 @@ fn command_of(input: const u8[:], out: u8[>..]&) {
     if ok { out.append(c); }
 }
 
-// Read-only tools run freely inside the project. Files outside it and web pages need a yes, because together they
-// can carry private files away. Grants are stored as "read:<folder>" and "webfetch:<site>".
+// Read-only tools run freely inside the project. Files outside it, web pages and web searches need a yes, because
+// together they can carry private files away. Grants are stored as "read:<folder>", "webfetch:<site>" and "websearch".
 fn reach_allowed(kind: i32, scope: const u8[:], target: const u8[:]) -> bool {
     if kind == tools::REACH_SITE { return is_allowed("webfetch") || is_allowed(str("webfetch:", scope)); }
     var hit = is_allowed("read");
@@ -170,25 +170,27 @@ fn reach_allowed(kind: i32, scope: const u8[:], target: const u8[:]) -> bool {
 fn gate_reach(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>..]&) -> i32 {
     var target: u8[>..] = []; var scope: u8[>..] = [];
     let kind = tools::reach(cfg, name, input, target, scope);
-    // A search asks only once untrusted content was read: from then on its query could be made to carry something away.
+    // A search is asked about like a web page, from the first one on: the model writes the query, and text in a file
+    // of the project is enough to get it to put another file's content there. A grant for sites is not one for it.
     let search = name == "websearch";
-    if search && (!inj::active() || is_allowed(name)) { return GATE_RUN; }
+    if search && is_allowed(name) { return GATE_RUN; }
     if kind == tools::REACH_NONE || (cfg.auto_approve && !inj::active()) || (!search && reach_allowed(kind, scope, target)) { return GATE_RUN; }
     let site = kind == tools::REACH_SITE;
     if cfg.headless {
-        out.append(str("refused: '", name, "' ", if search { "with a new query" } else if site { "of a web page" } else { "outside the project" }, " needs approval and this run is non-interactive (", if inj::active() { "untrusted content was read, so --yes does not cover it; " } else { "no --yes, " }, "no --allow ", if search { "websearch" } else if site { "webfetch" } else { "read" }, ")."));
+        out.append(str("refused: '", name, "'", if search { "" } else if site { " of a web page" } else { " outside the project" }, " needs approval and this run is non-interactive (", if inj::active() { "untrusted content was read, so --yes does not cover it; " } else { "no --yes, " }, "no --allow ", if search { "websearch" } else if site { "webfetch" } else { "read" }, ")."));
         return GATE_REFUSE;
     }
     var t: u8[>..] = []; printable(target, t);
     let what = if search { str("Allow a web search") } else if site { str("Allow webfetch from ", scope) } else { str("Allow ", name, " outside the project") };
     var q: u8[>..] = [];
     if what.len + t.len > 70 {   // a question box cuts off long lines
-        ui::info(str(name, " wants to open (", t.len, " bytes):\n", t)); q.append(str(what, "?")); }
+        ui::info(str(name, if search { " wants to search for (" } else { " wants to open (" }, t.len, " bytes):\n", t)); q.append(str(what, "?")); }
     else { q.append(str(what, ": ", t, "?")); }
     // Grants travel to subagents as a comma-separated list, so a scope that would not survive that is never remembered.
     let keep = scope.len > 0 && find(scope, ",") < 0 && find(scope, "\n") < 0 && trim(scope) == scope;
     var opts: u8[>..] = []; opts.append("Yes, once\n");
-    if keep { opts.append(str("Yes, and don't ask again for ", scope, " this session\n")); }
+    // a search is allowed as such: the grant is "websearch", not its site for webfetch
+    if keep { opts.append(if search { str("Yes, and allow web searches this session\n") } else { str("Yes, and don't ask again for ", scope, " this session\n") }); }
     opts.append("No, stop and tell jgoose what to change");
     let c = ui::choose(q, opts, "", str(what, "?"), t);
     if c == 0 { return GATE_RUN; }

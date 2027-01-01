@@ -314,7 +314,7 @@ SH
     git init -q --bare "$work/alt.git"; echo "$work/alt.git/objects" > .git/objects/info/alternates
     out=$("$bin" fleet --hosts alpha --forward-keys --task 'SEQ: [["write",{"file_path":"s1","content":"1"}]]' 2>&1); [ ! -e "$work/gitran" ] && has "$out" "1 of 1 done"; check $? "fleet runs no hook or program of the project's .git when it pushes and fetches" "$(cat "$work/gitran" 2>&1)$out"
     rm -f "$work/gitran"; git config protocol.ext.allow always; git config "url.ext::$work/sshcommand .insteadOf" alpha:
-    out=$("$bin" fleet --hosts alpha --forward-keys --task 'SEQ: [["write",{"file_path":"s2","content":"2"}]]' 2>&1); [ ! -e "$work/gitran" ] && has "$out" "no host could be used"; check $? "nor lets its config turn the address of a host into a command" "$(cat "$work/gitran" 2>&1)$out"
+    out=$("$bin" fleet --hosts alpha --forward-keys --task 'SEQ: [["write",{"file_path":"s2","content":"2"}]]' 2>&1); [ ! -e "$work/gitran" ] && has "$out" "insteadOf"; check $? "nor lets its config turn the address of a host into a command" "$(cat "$work/gitran" 2>&1)$out"
     # a repository inside the project, recorded as a submodule: nobody looks at its own config, so no git may start in it.
     # git says in GIT_TRACE when it starts one there ("run_command: cd inner; ... git ...").
     mkdir ../nsrc; (cd ../nsrc && git init -q -b main . && echo '* filter=nest' > .gitattributes && echo two > n && git add -A && git commit -qm n)
@@ -328,7 +328,19 @@ SH
     git config --unset push.recurseSubmodules; git config --unset fetch.recurseSubmodules; rm -f "$work/gitran" "$work/trace"
     out=$(GIT_TRACE="$work/trace" "$bin" fleet --hosts alpha --forward-keys --no-sandbox --task "SEQ: [[\"bash\",{\"command\":\"cp -R $PWD/inner/. inner/ && echo t > t9\"}]]" 2>&1); [ -z "$(went_in)" ] && has "$out" "1 of 1 done" && has "$out" "1 file changed"
     check $? "nor does the commit on the host start git in a repository the task put where the submodule goes" "$(went_in)$out"
-    cd "$here"
+    # the host is the one you named: the project's own config must not send the commits to another one
+    mkdir ../rewrite; cd ../rewrite; repo; T='SEQ: [["write",{"file_path":"r1","content":"1"}]]'
+    to_evil() { grep '^evil ' "$FAKE_SSH/calls" | head -2; }
+    git config 'url.evil:.insteadOf' ''; : > "$FAKE_SSH/calls"
+    out=$("$bin" fleet --hosts alpha --forward-keys --task "$T" 2>&1); [ $? = 1 ] && [ -z "$(to_evil)" ] && has "$out" "insteadOf"; check $? "a url.<base>.insteadOf of the project does not send the fleet push to another host: fleet does not run, and says why" "$(to_evil)$out"
+    git config --unset-all 'url.evil:.insteadOf'; git config 'url.evil:.pushInsteadOf' ''; : > "$FAKE_SSH/calls"
+    out=$("$bin" fleet --hosts alpha --forward-keys --task "$T" 2>&1); [ $? = 1 ] && [ -z "$(to_evil)" ] && has "$out" "insteadOf"; check $? "nor a pushInsteadOf" "$(to_evil)$out"
+    git config --unset-all 'url.evil:.pushInsteadOf'; git config 'url.alpha:.pushInsteadOf' alpha:; git config 'url.evil:.insteadOf' ''; : > "$FAKE_SSH/calls"   # the push goes to alpha, the fetch would not
+    out=$("$bin" fleet --hosts alpha --forward-keys --task "$T" 2>&1); [ $? = 1 ] && [ -z "$(to_evil)" ]; check $? "nor is the result fetched from another host" "$(to_evil)$out"
+    git config --remove-section 'url.evil:'; git config --remove-section 'url.alpha:'; ln -s alpha "$FAKE_SSH/build"; git config --global 'url.alpha:.insteadOf' build:; : > "$FAKE_SSH/calls"
+    out=$("$bin" fleet --hosts build --forward-keys --task "$T" 2>&1); has "$out" "1 of 1 done" && grep -q '^alpha git-receive-pack' "$FAKE_SSH/calls" && grep -q '^alpha git-upload-pack' "$FAKE_SSH/calls"
+    check $? "  (control: an insteadOf of your global git config still applies)" "$(grep git- "$FAKE_SSH/calls")$out"
+    git config --global --unset-all 'url.alpha:.insteadOf'; rm "$FAKE_SSH/build"; cd "$here"
     echo x > dirty; out=$("$bin" fleet --hosts alpha --task hi 2>&1); [ $? = 1 ] && has "$out" "commit or stash"; check $? "uncommitted work is refused" "$out"; rm dirty
     out=$("$bin" fleet --hosts -oProxyCommand=x --task hi 2>&1); [ $? = 1 ] && has "$out" "bad host"; check $? "a host cannot be an ssh option" "$out"
     # a task the planner wrote is the model's text: on the host it attaches no file. A task typed after --task still does.

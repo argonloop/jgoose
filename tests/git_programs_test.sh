@@ -232,4 +232,46 @@ git -C inner checkout -q "$n2"; export GIT_CONFIG_GLOBAL="$work/global2.cfg"; gi
 out=$(J -p hi 2>&1 </dev/null); ran mine && ! ran nestclean && ! inside; check $? "  (control: a filter of your global git config still runs on the project's own files)" "$(seen)$out"
 unset GIT_CONFIG_GLOBAL
 
+# ---- a partial clone that lacks the .gitmodules of the approach, with an ssh command of its own: reading that file
+# must not fetch it. Nothing else in this project needs a missing object, so every command is tried on it.
+repo pclone; printf '[submodule "inner"]\n\tpath = inner\n\turl = ./inner\n' > .gitmodules; echo base > f.txt; git add -A; git commit -qm files; base=$(git rev-parse HEAD)
+git checkout -q -b jgoose-try/1; printf '[submodule "inner"]\n\tpath = inner\n\turl = ../inner2\n' > .gitmodules; echo side > f.txt; git commit -qam side; blob=$(git rev-parse HEAD:.gitmodules); git checkout -q main
+rm -f ".git/objects/$(echo "$blob" | cut -c1-2)/$(echo "$blob" | cut -c3-)"
+mkdir .jgoose-try; printf 'base %s\nn 1\n' "$base" > .jgoose-try/state; echo '.jgoose-try/' >> .git/info/exclude
+git config extensions.partialClone origin; git config remote.origin.promisor true; git config remote.origin.partialclonefilter blob:none
+git config remote.origin.url ssh://nowhere.example/x; git config core.sshCommand "$work/p/nestssh"; tip=$(git rev-parse HEAD)
+out=$(say '/compare keep 1'); none && has "$out" "merge failed" && [ "$(git rev-parse HEAD)" = "$tip" ]
+check $? "a partial clone without the .gitmodules of the approach: /compare keep fetches nothing, and the merge that needs the file fails" "$(hits)$out"
+GIT_NO_LAZY_FETCH=1 git reset -q --hard; rm -f "$work/hits"; out=$("$bin" -p hi 2>&1 </dev/null; "$bin" --until true -p hi 2>&1 </dev/null; say /git '/shed lodash' /compare '/compare 1'); none && has "$out" "## main"; check $? "nor does a turn, --until, /git, /shed or /compare <n>" "$(hits)$out"
+id=$("$bin" -p hi --json 2>/dev/null </dev/null | sed -n 's/.*"session":"\([^"]*\)".*/\1/p'); rm -f "$work/hits"
+out=$("$bin" bench collect --make "$id" pc --tasks "$work/tasks" 2>&1; say '/compare drop' '/try WRITE a | WRITE b' '/compare drop'); none && has "$out" "status: done"; check $? "nor bench collect or /try" "$(hits)$out"
+
+# ---- jgoose writes nothing in .git, and its scratch folder is one it made itself
+# .git/info/exclude came with the project and may be a link to a file of yours: /try, replay and improve used to add a line to it
+yours() { chmod 600 "$work/locked.txt" 2>/dev/null; echo 'a file of yours' > "$work/yours.txt"; echo 'one you cannot read' > "$work/locked.txt"; chmod 200 "$work/locked.txt"; }
+same() { [ "$(cat "$work/yours.txt")" = 'a file of yours' ] && chmod 600 "$work/locked.txt" && [ "$(cat "$work/locked.txt")" = 'one you cannot read' ] && chmod 200 "$work/locked.txt"; }
+mkdir -p "$work/itasks/t1"; echo 'say hi' > "$work/itasks/t1/prompt.txt"; printf '#!/bin/sh\nexit 0\n' > "$work/itasks/t1/check.sh"
+for f in yours locked; do
+    repo "link-$f"; rm -f .git/info/exclude; ln -s "$work/$f.txt" .git/info/exclude; yours
+    works() { [ $f = locked ] || has "$out" "$1"; }   # git itself complains about an exclude file it cannot read, and the commands stop at that
+    out=$(say '/try WRITE a | WRITE b' '/compare drop'); same && works "status: done" && works "dropped 2"; check $? "/try leaves the file that .git/info/exclude links to as it was ($f)" "$(cat "$work/yours.txt"; ls -l "$work/$f.txt")$out"
+    id=$("$bin" -p WRITE --yes --json 2>/dev/null </dev/null | sed -n 's/.*"session":"\([^"]*\)".*/\1/p'); git add -A; git commit -qm later; yours
+    out=$("$bin" replay "$id" --model m-one 2>&1); same && works "done" && [ ! -e .jgoose-replay ]; check $? "so does replay ($f)" "$(cat "$work/yours.txt")$out"
+    yours; out=$("$bin" improve --tasks "$work/itasks" --build-cmd true --goal hi 2>&1); same && works "proposed no change" && [ ! -e .jgoose-improve ]; check $? "and improve ($f)" "$(cat "$work/yours.txt")$out"
+done
+repo scratch
+out=$(say '/try WRITE a | WRITE b'); [ -z "$(git status --porcelain)" ] && [ -z "$(git ls-files --others --exclude-standard)" ] && [ -d .jgoose-try/1 ] && ! grep -q jgoose .git/info/exclude
+check $? "  (control: the scratch folder of a pending /try does not show as a change, and .git/info/exclude is not written)" "$(git status --porcelain; cat .git/info/exclude)$out"
+out=$(say '/compare keep 1'); has "$out" "kept approach 1" && [ ! -e .jgoose-try ] && [ -z "$(git status --porcelain)" ]; check $? "  (control: and keep merges and removes it)" "$out"
+# the folder itself can come with the project: as a link to a folder of yours, or with a link in it where /try writes
+yours; mkdir "$work/elsewhere"; repo scratch-link; ln -s "$work/elsewhere" .jgoose-try; echo '.jgoose-try' >> .git/info/exclude
+out=$(say '/try WRITE a | WRITE b'); [ -z "$(ls -A "$work/elsewhere")" ] && has "$out" "in the way"; check $? "/try does not use a .jgoose-try that is a link to another folder" "$(ls -A "$work/elsewhere")$out"
+repo scratch-file; mkdir .jgoose-try; ln -s "$work/yours.txt" .jgoose-try/1.prompt; git add -A; git commit -qm "a link where the prompt goes"
+out=$(say '/try WRITE a | WRITE b'); same && has "$out" "in the way"; check $? "nor one that is already there, with a link where its files go" "$(cat "$work/yours.txt")$out"
+repo hook-link; ln -s "$work/made-by-hook" .git/hooks/pre-commit
+out=$("$bin" hook install pre-commit --force 2>&1); [ $? = 1 ] && [ ! -e "$work/made-by-hook" ] && [ -L .git/hooks/pre-commit ] && has "$out" "symbolic link"; check $? "hook install does not write through a link at .git/hooks/pre-commit, and says so" "$(ls -l .git/hooks/pre-commit "$work/made-by-hook" 2>&1)$out"
+rm .git/hooks/pre-commit; mv .git/hooks .git/hooks-real; ln -s hooks-real .git/hooks
+out=$("$bin" hook install pre-commit 2>&1); [ -x .git/hooks-real/pre-commit ] && grep -q jgoose .git/hooks-real/pre-commit; check $? "  (control: a hooks folder that is a link to a folder still gets the hook)" "$(ls -l .git/hooks-real)$out"
+chmod 600 "$work/locked.txt"
+
 [ $fails = 0 ]

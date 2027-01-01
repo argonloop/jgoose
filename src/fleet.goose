@@ -16,11 +16,16 @@ import src.inj;
 import src.cli_cmds;
 
 let MAX_TASKS: i64 = 32;
-// git reaches a host as host:path, which is ssh, and ssh is the one named here. (The repository's config could turn that
-// address into "ext::<command>" with url.<base>.insteadOf: gitinfo::cmd turns that transport off.) The push and the fetch
-// say --no-recurse-submodules: with push.recurseSubmodules or fetch.recurseSubmodules git would push and fetch inside
-// every submodule, with the remotes and programs of that repository's own config.
+// git reaches a host as host:path, which is ssh, and ssh is the one named here. The repository's own config could turn
+// that address into another one (url.<base>.insteadOf): fleet does not run then (gitinfo::rewrites), and gitinfo::cmd
+// has the "ext::<command>" transport off. The push and the fetch say --no-recurse-submodules: with
+// push.recurseSubmodules or fetch.recurseSubmodules git would push and fetch inside every submodule, with the remotes
+// and programs of that repository's own config.
 let SSH = "GIT_SSH_COMMAND='ssh -o BatchMode=yes' ";
+let REWRITES = "this repository's own git config rewrites addresses (url.<base>.insteadOf or pushInsteadOf), so what goes to a host you name could go to another one. If those lines are yours, move them to your global git config";
+// git in the script a host runs, in the repository that was made there a moment ago: its config is the one of the
+// host's user, and a task could have changed it. No hooks, no fsmonitor, no fetch of a missing object.
+let RGIT = "GIT_NO_LAZY_FETCH=1 git -c core.fsmonitor=false -c core.hooksPath=/dev/null ";
 struct Task { text: u8[..32768], host: i64, h: i32, state: i32, t0: f64, secs: f64, cost: f64, ok: bool, note: u8[..400] }
 struct Host { name: u8[..256], busy: bool, up: bool, keep: bool, dir: u8[..96] }
 
@@ -78,6 +83,7 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
     var head: u8[>..] = [];
     guard brtry::git(top, "rev-parse --verify HEAD", head) == 0 else { out.append("fleet needs at least one commit\n"); return false; }
     let base = trim(head);
+    guard !gitinfo::rewrites(top) else { out.append(str("fleet does not run here: ", REWRITES, ".\n")); return false; }
     var run: u8[>..] = []; session::new_id(run);
     var e:   u8[>..] = []; var wary = ::env("JGOOSE_UNTRUSTED", e) && e.len > 0; // started by a session that read untrusted content
     if inj::off { extra.append(" --no-guard"); }
@@ -99,7 +105,8 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
         guard r.ok && !r.is_error && parse_tasks(r.text, tasks) && tasks.len <= want else { out.append(str("could not split the job; give the tasks yourself with --task\n", r.text, "\n")); return false; }
         wary = wary || r.untrusted;   // the tasks may carry what the planner read
     }
-    // set up every host
+    // set up every host. Asked again: the planner ran since
+    guard !gitinfo::rewrites(top) else { out.append(str("fleet does not run here: ", REWRITES, ".\n")); return false; }
     var up = 0; var hn = 0;
     for &h in hosts {
         hn++;
@@ -113,7 +120,7 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
             ::write_stderr(str(h.name, ": its ~/.jgoose/bin/jgoose is too old (no injection guard); update it there\n")); continue;
         }
         o.clear();
-        if sys::run(str("ssh -o BatchMode=yes ", qh, " 'mkdir -p ", h.dir, " && git init -q ", h.dir, "/repo'"), top, 60000, o) != 0 { ::write_stderr(str(h.name, ": ", trim(o), "\n")); continue; }
+        if sys::run(str("ssh -o BatchMode=yes ", qh, " 'mkdir -p ", h.dir, " && ", RGIT, "init -q ", h.dir, "/repo'"), top, 60000, o) != 0 { ::write_stderr(str(h.name, ": ", trim(o), "\n")); continue; }
         var url: u8[>..] = []; mcprpc::shell_quote(url, str(h.name, ":", h.dir, "/repo"));
         o.clear();
         if sys::run(str(SSH, gitinfo::cmd(top), "push -q --no-verify --no-recurse-submodules ", url, " ", base, ":refs/heads/jgoose-base"), top, 600000, o) != 0 { ::write_stderr(str(h.name, ": ", trim(o), "\n")); continue; }
@@ -140,7 +147,7 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
                 // the script goes through stdin, so keys and prompts never show up in a process list
                 // and only jgoose gets the keys, the host's own ones included: git below can run filter programs
                 var s: u8[>..] = [];
-                s.append(str("cd \"$HOME/", hosts[hi].dir, "/repo\" && env -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u OPENROUTER_API_KEY -u ANTHROPIC_AUTH_TOKEN git worktree add -q -b task-", n, " ../t", n, " jgoose-base && cd ../t", n, " || exit 9\n(\n"));
+                s.append(str("cd \"$HOME/", hosts[hi].dir, "/repo\" && env -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u OPENROUTER_API_KEY -u ANTHROPIC_AUTH_TOKEN ", RGIT, "worktree add -q -b task-", n, " ../t", n, " jgoose-base && cd ../t", n, " || exit 9\n(\n"));
                 s.append(keys);
                 if want > 0 {
                     // The planner wrote this task: it is not typed after -p, where its @paths would be read as files on the
@@ -155,10 +162,10 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
                 // the same rule as brtry::own_filter
                 if !inj::off {
                     s.append("if ! grep -q '\"untrusted\":false' ../out; then\n");
-                    s.append("  git config -z --get-regexp '^(filter[.].*[.](clean|process)|lfs[.]extension[.].*)$' | tr '\\n\\000' '?\\n' > ../filters\n");
+                    s.append(str("  ", RGIT, "config -z --get-regexp '^(filter[.].*[.](clean|process)|lfs[.]extension[.].*)$' | tr '\\n\\000' '?\\n' > ../filters\n"));
                     s.append("  grep -vE '^filter[.][^ ?]*[.](clean|process)[?]git-lfs (clean -- %f|filter-process|filter-process --skip)$' ../filters >/dev/null && exit 7\nfi\n");
                 }
-                s.append(str(gitinfo::add_all("git -c core.fsmonitor=false -c core.hooksPath=/dev/null "), " && git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c user.name=jgoose -c user.email=jgoose@localhost -c commit.gpgsign=false commit -q --allow-empty --no-verify -m 'jgoose fleet task ", n, "' >/dev/null || exit 8\n"));
+                s.append(str(gitinfo::add_all(RGIT), " && ", RGIT, "-c user.name=jgoose -c user.email=jgoose@localhost -c commit.gpgsign=false commit -q --allow-empty --no-verify -m 'jgoose fleet task ", n, "' >/dev/null || exit 8\n"));
                 t.h = sys::proc_open(str("ssh -o BatchMode=yes ", qh, " 'sh -s' > ", out_file(cfg, run, n, true), " 2>&1"), top, 1);
                 if t.h < 0 { t.state = 2; left--; hosts[hi].busy = false; t.note.append("cannot start ssh"); continue; }
                 sys::proc_write(t.h, s); sys::proc_close_stdin(t.h);
@@ -211,6 +218,7 @@ fn finish(cfg: const jc::Config&, t: Task&, n: i64, host: const u8[:], rdir: con
     let br = str("jgoose-fleet/", run, "/", n);
     var url: u8[>..] = []; mcprpc::shell_quote(url, str(host, ":", rdir, "/repo"));
     var o:   u8[>..] = [];
+    if gitinfo::rewrites(top) { note(t, str("its result was not fetched: ", REWRITES)); return false; }
     if sys::run(str(SSH, gitinfo::cmd(top), "fetch -q --no-tags --no-recurse-submodules ", url, " task-", n, ":refs/heads/", br), top, 600000, o) != 0 { note(t, str("cannot fetch the result: ", trim(o))); return false; }
     o.clear(); brtry::git(top, str(gitinfo::DIFF, "--shortstat ", base, " ", br), o);
     t.ok = !r.is_error;

@@ -48,7 +48,7 @@ fn main() {
     // ---- hook script ----
     var hs: u8[>..] = []; clicmd::hook_script(hs, "/bin/jgoose", "review");
     check(find(hs, clicmd::HOOK_MARK) >= 0, "hook script carries the marker");
-    check(find(hs, "git diff --cached") >= 0 && find(hs, "BLOCK*") >= 0, "hook pipes staged diff, blocks on BLOCK");
+    check(find(hs, "git diff ") >= 0 && find(hs, "--no-ext-diff") >= 0 && find(hs, "--cached)") >= 0 && find(hs, "BLOCK*") >= 0, "hook pipes the plain staged diff, blocks on BLOCK");
 
     // ---- pipe attach ----
     var p: u8[>..] = []; p.append("review");

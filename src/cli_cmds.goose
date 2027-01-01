@@ -4,6 +4,7 @@ import std;
 import os;
 import src.sys;
 import src.mcp_rpc;
+import src.gitinfo;
 import src.update;
 
 let HOOK_MARK = "# jgoose-hook: pre-commit";
@@ -141,7 +142,9 @@ fn watch<A>(argv: const A&) -> i32 {
 fn hook_script(out: u8[>..]&, exe: const u8[:], task: const u8[:]) {
     out.append("#!/bin/sh\n"); out.append(HOOK_MARK);
     out.append("\n# Installed by `jgoose hook install pre-commit`. Blocks the commit only when the reply starts with BLOCK.\n");
-    out.append("diff=$(git diff --cached)\n[ -z \"$diff\" ] && exit 0\n");
+    // This git runs inside the user's own `git commit`, which says which index it is about: the environment stays as
+    // it is. The diff is the plain one, whatever the repository's config says about diff programs and submodules.
+    out.append(str("diff=$(GIT_NO_LAZY_FETCH=1 git ", gitinfo::DIFF, "--cached)\n[ -z \"$diff\" ] && exit 0\n"));
     out.append("out=$(printf '%s\\n' \"$diff\" | "); sq(out, exe); out.append(" -p "); sq(out, task); out.append(" 2>/dev/null)\n");
     out.append("rc=$?\n");
     // the verdict first: a review can say BLOCK and then end with an error (cut off, over budget)
@@ -165,15 +168,21 @@ fn hook<A>(argv: const A&) -> i32 {
         err("usage: jgoose hook install pre-commit [--task \"...\"] [--force] | jgoose hook uninstall pre-commit"); return 2;
     }
     var dir: u8[>..] = [];
-    guard capture("git rev-parse --git-path hooks 2>/dev/null", dir) == 0 else { err("not inside a git repository"); return 1; }
+    // Not gitinfo::cmd: that one turns the hooks folder off, and this asks where it is. It reads config, no more.
+    guard capture(str(sys::GIT, " rev-parse --git-path hooks 2>/dev/null"), dir) == 0 else { err("not inside a git repository"); return 1; }
     var path: u8[>..] = []; path.append(trim(dir)); path.append("/pre-commit");
     var old:  u8[>..] = [];
-    let exists = ::read_file(path, old);
+    // The hooks folder is where git says it is. What is in it came with the project: a link at pre-commit would take
+    // the hook to a file of the link's choice, so it is not followed and not replaced.
+    var hd: u8[>..] = []; if !sys::realpath(trim(dir), hd) { hd.append(trim(dir)); }
+    let was = if ::is_dir(hd) { sys::at_read(hd, "pre-commit", old) } else { 0 };
+    guard was != -1 else { err(str(path, " is a symbolic link, which jgoose does not follow or replace: remove it first")); return 1; }
+    let exists = was != 0;
     let ours = exists && find(old, HOOK_MARK) >= 0;
     if action == "uninstall" {
         guard exists else { print("no pre-commit hook installed"); return 0; }
         guard ours || force else { err(str(path, " was not installed by jgoose (use --force to remove it)")); return 1; }
-        ::delete_file(path);
+        sys::at_unlink(hd, "pre-commit");
         print(str("removed ", path));
         return 0;
     }
@@ -183,7 +192,8 @@ fn hook<A>(argv: const A&) -> i32 {
     var exe: u8[>..] = []; self_path(exe);
     var s:   u8[>..] = [];
     hook_script(s, exe, if task.len > 0 { task } else { DEFAULT_HOOK_TASK });
-    guard ::write_file(path, s) else { err(str("cannot write ", path)); return 1; }
+    hd.clear(); if !sys::realpath(trim(dir), hd) { hd.append(trim(dir)); }   // it may be new
+    guard sys::at_write(hd, "pre-commit", s, 0) == 1 else { err(str("cannot write ", path)); return 1; }
     var qp: u8[>..] = []; sq(qp, path);
     o.clear(); capture(str("chmod +x ", qp), o);
     print(str("installed ", path, " (a reply starting with BLOCK stops the commit; skip once with git commit --no-verify)"));

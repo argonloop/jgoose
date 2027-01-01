@@ -147,11 +147,12 @@ git init -q . && git add README.md && git -c user.name=t -c user.email=t@t commi
 out=$(printf '/try WRITE one way | WRITE another way\n/quit\n' | GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t "$bin" --plain --yes 2>&1)
 has "$out" "status: done" && ! has "$out" "status: failed" && ! has "$out" "is inside the project"; check $? "data directory outside the project: /try children start" "$out"
 unset JGOOSE_HOME
-# a relative JGOOSE_HOME is one folder for them too: counted from a worktree, ../data would be a folder a clone can bring
-fresh ddtryrel; S="$work/ddtryrel"; echo hi > README.md; ddfill .jgoose-try/data tryrel
+# a relative JGOOSE_HOME is one folder for them too: counted from a worktree, ../data would be a folder inside the
+# project (a clone cannot bring it any more: /try does not start over a .jgoose-try that is there, see git_programs_test.sh)
+fresh ddtryrel; S="$work/ddtryrel"; echo hi > README.md
 git init -q . && git add -A && git -c user.name=t -c user.email=t@t commit -q -m x
 out=$(printf '/try WRITE one way | WRITE another way\n/quit\n' | JGOOSE_HOME=../data GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t "$bin" --plain --yes 2>&1)
-has "$out" "status: done" && [ ! -e "$S/mcp-ran" ] && [ ! -e "$S/hook-ran" ] && [ ! -e .jgoose-try/data/sessions ] && [ "$(ls "$S/data/sessions" | grep -c '\.json$')" -ge 2 ]
+has "$out" "status: done" && [ ! -e .jgoose-try/data ] && [ "$(ls "$S/data/sessions" | grep -c '\.json$')" -ge 2 ]
 check $? "relative JGOOSE_HOME: /try children use the same data directory, not one inside the project" "$out / $(ls "$S" "$S/data/sessions" .jgoose-try/data 2>&1 | tr '\n' ' ')"
 # the home directory as project, default data directory: ~/.jgoose is the user's own
 fresh ddhome; cd "$HOME"; echo hi > README.md

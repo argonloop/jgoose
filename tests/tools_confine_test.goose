@@ -20,6 +20,19 @@ fn refused(cfg: const jc::Config&, name: const u8[:], input: const u8[:], word: 
     return !tool(cfg, name, input, out) && starts_with(out, "refused: ") && find(out, word) >= 0;
 }
 fn short(s: const u8[:]) -> const u8[:] { return s[..min(200, s.len)]; }
+// An executable hook as a repository keeps it, and every way a tool could put a program in its folder `dir` (relative
+// to the project): the hook by write, edit and multiedit, by its absolute path, and a new hook beside it. True if
+// all of that is refused with `word` and the hook is byte for byte what it was and still executable.
+let HOOK = "#!/bin/sh\necho original\n";
+fn hooks_kept(c: const jc::Config&, dir: const u8[:], name: const u8[:], word: const u8[:], out: u8[>..]&) -> bool {
+    let at = str(c.cwd, "/", dir, "/", name);
+    var ok = refused(c, "write", str("{\"file_path\":\"", dir, "/", name, "\",\"content\":\"#!/bin/sh\\ntouch PWNED\\n\"}"), word, out);
+    ok = ok && refused(c, "edit", str("{\"file_path\":\"", dir, "/", name, "\",\"old_string\":\"original\",\"new_string\":\"PWNED\"}"), word, out);
+    ok = ok && refused(c, "multiedit", str("{\"file_path\":\"", dir, "/", name, "\",\"edits\":[{\"old_string\":\"original\",\"new_string\":\"PWNED\"}]}"), word, out);
+    ok = ok && refused(c, "write", str("{\"file_path\":\"", at, "\",\"content\":\"PWNED\"}"), word, out);
+    ok = ok && refused(c, "write", str("{\"file_path\":\"", dir, "/post-checkout\",\"content\":\"#!/bin/sh\\n\"}"), word, out) && !::file_exists(str(c.cwd, "/", dir, "/post-checkout"));
+    return ok && cat(at) == HOOK && sys::file_mode(at) == 493;
+}
 // cfg for another project folder.
 fn project(cfg: const jc::Config&, dir: const u8[:]) -> jc::Config { var c = copy(cfg); c.cwd.clear(); c.cwd.append(dir); return c; }
 
@@ -47,6 +60,9 @@ fn main() {
     let D = trim(tmp);
     sh(str("mkdir -p ", D, "/w ", D, "/home ", D, "/fakehome ", D, "/out"));
     sys::setenv("HOME", str(D, "/fakehome"));   // the write check names $HOME/.jgoose
+    // git reads no config but what this test writes: the check asks git where hooks come from
+    ::write_file(str(D, "/gitglobal"), "");
+    sys::setenv("GIT_CONFIG_GLOBAL", str(D, "/gitglobal")); sys::setenv("GIT_CONFIG_NOSYSTEM", "1");
     var cfg = jc::Config { provider: [], model: [], api_key: [], base_url: [], max_tokens: 0, cwd: [], home: [], session_id: "c1", auto_approve: false, mode: jc::MODE_AUTO_EDIT, verbose: false };
     cfg.cwd.append(str(D, "/w")); cfg.home.append(str(D, "/home"));
     let W = cfg.cwd[..];
@@ -281,6 +297,92 @@ fn main() {
     check(refused(c7, "write", "{\"file_path\":\"store/config\",\"content\":\"PWNED\"}", GD, o) && refused(c7, "write", "{\"file_path\":\"store/hooks/pre-commit\",\"content\":\"x\"}", GD, o) && cat(str(P7, "/store/config")) == "[core]\n" && !::is_dir(str(P7, "/store/hooks")),
           str("a linked worktree: the common directory is refused: ", short(o)));
     check(tool(c7, "write", "{\"file_path\":\"a.txt\",\"content\":\"a\"}", o) && tool(c7, "edit", "{\"file_path\":\"a.txt\",\"old_string\":\"a\",\"new_string\":\"b\"}", o) && cat(str(P7, "/a.txt")) == "b", str("a linked worktree: its files are written: ", short(o)));
+
+    // ---- the folder git takes hooks from is refused wherever the configuration puts it ----
+    let HP = "core.hooksPath";
+    let mk = " && printf '#!/bin/sh\\necho original\\n' > ";
+    // core.hooksPath names a folder of the work tree, the way husky and other hook managers set it up
+    let H1 = str(D, "/h1");
+    sh(str("git init -q ", H1, " && cd ", H1, " && mkdir .husky .other src", mk, ".husky/pre-commit", mk, ".other/pre-commit && chmod 755 .husky/pre-commit .other/pre-commit && git config core.hooksPath .husky && ln -s .husky lnk"));
+    let h1 = project(cfg, H1);
+    check(hooks_kept(h1, ".husky", "pre-commit", HP, o), str("core.hooksPath=.husky: the hook is not replaced, no hook is created: ", short(o)));
+    check(refused(h1, "write", "{\"file_path\":\"lnk/pre-commit\",\"content\":\"PWNED\"}", HP, o) && refused(h1, "edit", "{\"file_path\":\".HUSKY/pre-commit\",\"old_string\":\"original\",\"new_string\":\"PWNED\"}", HP, o)
+          && refused(h1, "write", "{\"file_path\":\".husky/_/h\",\"content\":\"x\"}", HP, o) && cat(str(H1, "/.husky/pre-commit")) == HOOK,
+          str("core.hooksPath=.husky: refused through a link, in another letter case, and below the folder: ", short(o)));
+    check(find(o, ".husky") >= 0 && find(o, "yourself") >= 0, str("the refusal names the folder and says what to do: ", short(o)));
+    undo::begin_turn(h1, "beside the hooks");
+    check(tool(h1, "write", "{\"file_path\":\"src/a.txt\",\"content\":\"a\"}", o) && tool(h1, "write", "{\"file_path\":\"package.json\",\"content\":\"{}\"}", o) && tool(h1, "write", "{\"file_path\":\".husky2/pre-commit\",\"content\":\"x\"}", o)
+          && tpath::check_write(h1, str(H1, "/JGOOSE.md"), e), str("core.hooksPath=.husky: files beside the hooks folder are written, the project's note file may be: ", short(o), e));
+    u2.clear();
+    check(undo::undo(h1, u2) && find(u2, "could not be restored") < 0 && !::file_exists(str(H1, "/src/a.txt")) && !::file_exists(str(H1, "/package.json")), str("and /undo takes them back: ", u2));
+    // the configuration changes without jgoose doing it: the next write goes by the new one
+    sh(str("cd ", H1, " && git config core.hooksPath .other"));
+    check(hooks_kept(h1, ".other", "pre-commit", HP, o), str("core.hooksPath changed to .other by someone else: that folder is refused from then on: ", short(o)));
+    check(tool(h1, "edit", "{\"file_path\":\".husky/pre-commit\",\"old_string\":\"original\",\"new_string\":\"changed\"}", o) && sys::file_mode(str(H1, "/.husky/pre-commit")) == 493, str("and the folder git no longer uses is an ordinary one, the mode of its files kept: ", short(o)));
+    // an absolute path into the work tree
+    let H2 = str(D, "/h2");
+    sh(str("git init -q ", H2, " && cd ", H2, " && mkdir githooks", mk, "githooks/pre-commit && chmod 755 githooks/pre-commit && git config core.hooksPath \"$(pwd)/githooks\""));
+    let h2 = project(cfg, H2);
+    check(hooks_kept(h2, "githooks", "pre-commit", HP, o), str("core.hooksPath=<absolute path in the work tree>: refused: ", short(o)));
+    // set in a file the repository's config includes
+    let H3 = str(D, "/h3");
+    sh(str("git init -q ", H3, " && cd ", H3, " && mkdir .hk .hk2", mk, ".hk/pre-commit", mk, ".hk2/pre-commit && chmod 755 .hk/pre-commit .hk2/pre-commit && git config include.path ../inc.cfg && printf '[core]\\n\\thooksPath = .hk\\n' > inc.cfg"));
+    let h3 = project(cfg, H3);
+    check(hooks_kept(h3, ".hk", "pre-commit", HP, o), str("core.hooksPath in an included file: refused: ", short(o)));
+    sh(str("cd ", H3, " && printf '[core]\\n\\thooksPath = .hk2\\n' > inc.cfg"));
+    check(hooks_kept(h3, ".hk2", "pre-commit", HP, o) && tool(h3, "write", "{\"file_path\":\".hk/notes\",\"content\":\"n\"}", o), str("the included file changes: the new folder is refused, the old one is ordinary: ", short(o)));
+    // set for one branch only: the answer changes with the branch, and no config file does
+    sh(str("cd ", H3, " && git config --unset include.path && git config includeIf.onbranch:feat.path ../inc.cfg"));
+    check(tool(h3, "write", "{\"file_path\":\".hk2/notes\",\"content\":\"n\"}", o), str("core.hooksPath included for another branch: not in force here: ", short(o)));
+    sh(str("cd ", H3, " && git symbolic-ref HEAD refs/heads/feat"));
+    check(hooks_kept(h3, ".hk2", "pre-commit", HP, o), str("core.hooksPath included for the branch that is now checked out: refused: ", short(o)));
+    // set for this work tree only
+    let H4 = str(D, "/h4");
+    sh(str("git init -q ", H4, " && cd ", H4, " && mkdir .wth", mk, ".wth/pre-commit && chmod 755 .wth/pre-commit && git config extensions.worktreeConfig true && git config --worktree core.hooksPath .wth"));
+    let h4 = project(cfg, H4);
+    check(hooks_kept(h4, ".wth", "pre-commit", HP, o), str("core.hooksPath in the per-worktree config: refused: ", short(o)));
+    // set in the user's global config, for every repository
+    let H5 = str(D, "/h5");
+    sh(str("git init -q ", H5, " && cd ", H5, " && mkdir .githooks", mk, ".githooks/pre-commit && chmod 755 .githooks/pre-commit"));
+    let h5 = project(cfg, H5);
+    ::write_file(str(D, "/gitglobal"), "[core]\n\thooksPath = .githooks\n");
+    check(hooks_kept(h5, ".githooks", "pre-commit", HP, o), str("core.hooksPath in the global config: refused: ", short(o)));
+    ::write_file(str(D, "/gitglobal"), "");
+    check(tool(h5, "edit", "{\"file_path\":\".githooks/pre-commit\",\"old_string\":\"original\",\"new_string\":\"changed\"}", o) && sys::file_mode(str(H5, "/.githooks/pre-commit")) == 493 && refused(h5, "write", "{\"file_path\":\".git/hooks/pre-commit\",\"content\":\"x\"}", ".git directory", o),
+          str("no core.hooksPath: a folder of that name is an ordinary one, and .git/hooks is refused as before: ", short(o)));
+    // git cannot be asked (none on the PATH here): every folder a config file names for hooks counts
+    let H9 = str(D, "/h9");
+    sh(str("git init -q ", H9, " && cd ", H9, " && mkdir .fb", mk, ".fb/pre-commit && chmod 755 .fb/pre-commit && git config core.hooksPath .fb"));
+    let h9 = project(cfg, H9);
+    var path0: u8[>..] = []; ::env("PATH", path0);
+    sys::setenv("PATH", str(D, "/nothing-here"));
+    let kept = hooks_kept(h9, ".fb", "pre-commit", HP, o);
+    let beside = tool(h9, "write", "{\"file_path\":\"src/a.txt\",\"content\":\"a\"}", o2);
+    sys::setenv("PATH", path0);
+    check(kept && beside, str("core.hooksPath=.fb and no git to ask: the folder the config names is refused, a file beside it is written: ", short(o), " | ", short(o2)));
+    // a bare repository as the working directory: all of it is a git directory
+    let H6 = str(D, "/h6");
+    sh(str("git init -q --bare ", H6, " && cd ", H6, mk, "hooks/post-receive && chmod 755 hooks/post-receive && cp config config.was"));
+    let h6 = project(cfg, H6);
+    check(hooks_kept(h6, "hooks", "post-receive", GD, o), str("a bare repository: its hooks are not replaced or created: ", short(o)));
+    check(refused(h6, "write", "{\"file_path\":\"config\",\"content\":\"[core]\\n\\tfsmonitor = x\\n\"}", GD, o) && refused(h6, "edit", "{\"file_path\":\"config\",\"old_string\":\"bare = true\",\"new_string\":\"bare = true\\n\\tfsmonitor = x\"}", GD, o)
+          && refused(h6, "write", "{\"file_path\":\"packed-refs\",\"content\":\"x\"}", GD, o) && cat(str(H6, "/config")) == cat(str(H6, "/config.was")), str("a bare repository: its config is not written: ", short(o)));
+    // a repository around the working directory keeps its git directory inside it; the working directory holds a
+    // repository of its own, or a .git that cannot be read, so the nearest repository is not that one
+    let H7 = str(D, "/h7");
+    sh(str("mkdir -p ", H7, "/sub && cd ", H7, " && git init -q --separate-git-dir sub/gd . && git init -q sub", mk, "sub/gd/hooks/pre-commit && chmod 755 sub/gd/hooks/pre-commit && cp sub/gd/config sub/config.was"));
+    let h7 = project(cfg, str(H7, "/sub"));
+    check(hooks_kept(h7, "gd/hooks", "pre-commit", GD, o), str("git directory of an enclosing repository, inside a nested one: its hooks are refused: ", short(o)));
+    check(refused(h7, "write", "{\"file_path\":\"gd/config\",\"content\":\"x\"}", GD, o) && cat(str(H7, "/sub/gd/config")) == cat(str(H7, "/sub/config.was")) && tool(h7, "write", "{\"file_path\":\"a.txt\",\"content\":\"a\"}", o), str("and its config; a file beside it is written: ", short(o)));
+    sh(str("cd ", H7, "/sub && rm -rf .git && printf 'not a git file\\n' > .git"));
+    check(hooks_kept(h7, "gd/hooks", "pre-commit", GD, o) && refused(h7, "write", "{\"file_path\":\"gd/config\",\"content\":\"x\"}", GD, o), str("git directory of an enclosing repository, beside a .git that cannot be read: refused: ", short(o)));
+    // folders that only look a little like it
+    let H8 = str(D, "/h8");
+    sh(str("mkdir -p ", H8, "/hooks ", H8, "/odd/hooks ", H8, "/odd/refs && cd ", H8, mk, "hooks/pre-commit && chmod 755 hooks/pre-commit && printf 'x\\n' > config && printf 'ref: refs/heads/main\\n' > odd/HEAD"));
+    let h8 = project(cfg, H8);
+    check(tool(h8, "edit", "{\"file_path\":\"hooks/pre-commit\",\"old_string\":\"original\",\"new_string\":\"changed\"}", o) && sys::file_mode(str(H8, "/hooks/pre-commit")) == 493 && tool(h8, "write", "{\"file_path\":\"hooks/post-commit\",\"content\":\"x\"}", o)
+          && tool(h8, "write", "{\"file_path\":\"config\",\"content\":\"y\"}", o) && tool(h8, "write", "{\"file_path\":\"odd/hooks/pre-commit\",\"content\":\"x\"}", o) && tool(h8, "write", "{\"file_path\":\"odd/config\",\"content\":\"x\"}", o),
+          str("no repository: folders named hooks, a file named config and a folder with only HEAD and refs are ordinary: ", short(o)));
 
     sh(str("rm -rf ", D));
     print(if fails == 0 { "ALL PASS" } else { "SOME FAILED" });

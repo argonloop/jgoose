@@ -153,6 +153,134 @@ fn in_git(cp: const u8[:], g: const u8[:], hit: u8[>..]&) -> bool {
     return true;
 }
 
+// True if d is a git directory by what is in it, as git itself tells one: a HEAD that is one, with objects and refs
+// beside it, or with a commondir file that says where those are (the git directory of a linked worktree). A folder
+// that is merely named hooks, or has a file named HEAD or config, is not one.
+fn is_gitdir(d: const u8[:]) -> bool {
+    var head: u8[>..] = [];
+    guard gitinfo::read_trim(str(d, "/HEAD"), head) else { return false; }
+    guard starts_with(head, "ref:") || gitinfo::is_commit(head) else { return false; }
+    return (::is_dir(str(d, "/objects")) && ::is_dir(str(d, "/refs"))) || ::file_exists(str(d, "/commondir"));
+}
+
+// The repository git finds from cw (physical), found the way git finds it and without a process: the nearest folder
+// upward that has a .git entry, or that is a git directory itself (a bare repository, or cw lies in a .git).
+// base: that folder, where git runs hooks (the top of the work tree, or the bare repository). gd, cm: its git
+// directory and common directory. False: there is none, or its .git entry cannot be read (git refuses it too).
+fn find_repo(cw: const u8[:], base: u8[>..]&, gd: u8[>..]&, cm: u8[>..]&) -> bool {
+    var d: u8[>..] = []; d.append(cw);
+    loop {
+        var dot: u8[>..] = [];
+        let entry = gitinfo::dot_git(d, dot);
+        if entry || is_gitdir(d) {
+            base.append(d);
+            return gitinfo::resolve_dirs(if entry { dot[..] } else { d[..] }, gd, cm);
+        }
+        if d.len <= 1 { return false; }
+        gitinfo::parent(d);
+    }
+}
+
+// ---- the folder git takes hooks from ----
+// core.hooksPath moves the hooks out of the git directory, often into the work tree (husky and other hook managers
+// set it so), and a hook is a program that the user's next git command runs. Where it points is git's to say: the
+// repository's config, the files that includes, the config of one work tree, the user's own and the system's all
+// count, with git's precedence. So git is asked, once, and the answer is kept for as long as the config files that
+// git read are byte for byte the same. They are looked at on every write, which costs a few file reads and no
+// process, and sees a change whoever made it: a command jgoose ran, or the user in another terminal.
+var hp_repo:  u8[>..] = [];   // the repository the answer is for: where git runs, git directory, common directory
+var hp_files: u8[>..] = [];   // the config files git read for it besides the usual ones, one per line
+var hp_state: u8[>..] = [];   // the names and content of all of them, read before git was asked
+var hp_value: u8[>..] = [];   // core.hooksPath as git resolves it; empty: not set. One per line where git could not say
+
+fn add_file(files: u8[>..]&, f: const u8[:]) {
+    guard f.len > 0 && find(f, "\n") < 0 else { return; }
+    var hit = false;
+    each_split(files, '\n') { if it == f { hit = true; } };
+    if !hit { files.append(f); files.push('\n'); }
+}
+// The config files git always looks at for a repository with git directory gd and common directory cm. And HEAD:
+// a config can include a file for one branch only (includeIf onbranch), so the answer can change with the branch.
+fn usual_config(gd: const u8[:], cm: const u8[:], files: u8[>..]&) {
+    add_file(files, str(cm, "/config"));
+    add_file(files, str(gd, "/config.worktree"));
+    add_file(files, str(gd, "/HEAD"));
+    var g: u8[>..] = []; var h: u8[>..] = []; var x: u8[>..] = []; var s: u8[>..] = [];
+    ::env("HOME", h);
+    if ::env("GIT_CONFIG_GLOBAL", g) && g.len > 0 { add_file(files, g); }
+    else {
+        if ::env("XDG_CONFIG_HOME", x) && x.len > 0 { add_file(files, str(x, "/git/config")); }
+        else if h.len > 0 { add_file(files, str(h, "/.config/git/config")); }
+        if h.len > 0 { add_file(files, str(h, "/.gitconfig")); }
+    }
+    // Where the system's config usually is. Not knowing it is no harm: git names the file, and it is asked once more.
+    if ::env("GIT_CONFIG_SYSTEM", s) && s.len > 0 { add_file(files, s); }
+    else { add_file(files, "/etc/gitconfig"); add_file(files, "/opt/homebrew/etc/gitconfig"); add_file(files, "/usr/local/etc/gitconfig"); }
+}
+fn config_state(files: const u8[:], out: u8[>..]&) {
+    each_split(files, '\n') { f =>
+        guard f.len > 0;
+        var text: u8[>..] = [];
+        out.append(f); out.push(0); out.push(if ::read_file(f, text) { 1 } else { 2 }); out.append(text); out.push(0);
+    };
+}
+
+// For when git could not be asked (there is none to run, the sandbox blocks every command, it cannot parse a file):
+// every value that any of the config files gives hooksPath, one per line. More than git would use, never less.
+fn named_hooks_paths(state: const u8[:], out: u8[>..]&) {
+    var h: u8[>..] = []; ::env("HOME", h);
+    each_split(state, '\n') { line =>
+        let left, right, has = split_once(line, '=');
+        let key = trim(left[rfind(left, "]") + 1..]);   // "[core] hooksPath = x" is one line to git as well
+        guard has && key.len == 9 && under_any_case(key, "hookspath");
+        var v = trim(right);
+        if v.len > 1 && v[0] == '"' && v[v.len - 1] == '"' { v = v[1..v.len - 1]; }
+        guard v.len > 0;
+        if v == "~" || starts_with(v, "~/") { out.append(h); out.append(v[1..]); } else { out.append(v); }
+        out.push('\n');
+    };
+}
+
+// core.hooksPath for the repository git finds from cw: a path as git expands it, relative ones as they are written
+// (they count from base). Empty: not set.
+fn hooks_path(cw: const u8[:], base: const u8[:], gd: const u8[:], cm: const u8[:], out: u8[>..]&) {
+    let repo = str(base, "\n", gd, "\n", cm);
+    if repo != hp_repo { hp_files.clear(); hp_state.clear(); hp_value.clear(); }
+    // Two rounds at most when something changed: a file that git names for the first time (an included one, the
+    // system's) is read before git is asked once more, so that what is kept is never older than the answer.
+    for round in 0..3 {
+        var files: u8[>..] = []; usual_config(gd, cm, files);
+        each_split(hp_files, '\n') { add_file(files, it); };
+        var state: u8[>..] = []; config_state(files, state);
+        if repo == hp_repo && state == hp_state { break; }
+        // Reading the config runs nothing, so this is plain git: the options of gitinfo::cmd() would answer in place
+        // of the config (they set core.hooksPath themselves). The list is everything git reads, in the order it
+        // counts: "<where from>\0<key>\n<value>\0". It names the files, and the last core.hookspath in it is in force.
+        var o: u8[>..] = [];
+        let code = sys::run(str(sys::GIT, " config --list --show-origin -z 2>/dev/null"), cw, 10000, o);
+        var n = 0; var val: u8[>..] = [];
+        each_split(o, 0) { piece =>
+            n++;
+            if n % 2 == 1 && starts_with(piece, "file:") && piece.len > 5 {
+                var f: u8[>..] = [];
+                if piece[5] == '/' { norm(piece[5..], f); } else { norm(str(base, "/", piece[5..]), f); }
+                add_file(hp_files, f);
+            }
+            if n % 2 == 0 && starts_with(piece, "core.hookspath\n") { val.clear(); val.append(piece[15..]); }
+        };
+        // "~user/..." and the like: git expands them, and only git knows how
+        if val.len > 0 && (val[0] == ':' || (val[0] == '~' && val != "~" && !starts_with(val, "~/"))) {
+            val.clear();
+            if sys::run(str(sys::GIT, " config --type=path --get core.hooksPath 2>/dev/null"), cw, 10000, val) != 0 { val.clear(); }
+        } else if val.len > 0 && val[0] == '~' { var h: u8[>..] = []; ::env("HOME", h); h.append(val[1..]); val.clear(); val.append(h); }
+        hp_repo.clear(); hp_repo.append(repo);
+        hp_state.clear(); hp_state.append(state);
+        hp_value.clear();
+        if code == 0 { hp_value.append(trim_end(val)); } else { named_hooks_paths(state, hp_value); }
+    }
+    out.append(hp_value);
+}
+
 // Results of sys::at_read, at_write and at_unlink.
 let AT_OK:     i32 = 1;
 let AT_ABSENT: i32 = 0;    // no such file
@@ -192,15 +320,36 @@ fn check_write_at(cfg: const jc::Config&, path: const u8[:], root: u8[>..]&, rel
         err.append(str("refused: '", path, "' is inside a .git directory; use git commands instead"));
         return false;
     }
-    // The name is not all: .git can be a link to a folder of the project, or a file that names one, and a linked
-    // worktree has a second folder with the config and the hooks (the common directory). So the folders git would
-    // use here are looked up, and a write into them is refused under any name. No process: the .git entry is read.
+    // The name is not all. A folder on the way to the target that is a git directory by its content is one under
+    // any name and whichever repository it belongs to: one around the working directory can keep its own in here.
+    var up: u8[>..] = []; up.append(cp); gitinfo::parent(up);
+    while up.len > cw.len {
+        if is_gitdir(up) { err.append(str("refused: '", path, "' is inside a git directory (", up, "); use git commands instead")); return false; }
+        gitinfo::parent(up);
+    }
+    // And for the repository the working directory is in, the folders git uses are looked up: .git can be a link to a
+    // folder of the project, or a file that names one that is not there yet, a linked worktree has a second folder
+    // with the config and the hooks (the common directory), and the working directory can be a bare repository.
+    // No process: the .git entry is read.
     var top: u8[>..] = []; var gd: u8[>..] = []; var cm: u8[>..] = [];
-    if gitinfo::repo_of(cw, top, gd, cm) {
+    if find_repo(cw, top, gd, cm) {
         var hit: u8[>..] = [];
         if !in_git(cp, gd, hit) && cm != gd { in_git(cp, cm, hit); }
         if hit.len > 0 {
             err.append(str("refused: '", path, "' is inside the git directory of this repository (", hit, "); use git commands instead"));
+            return false;
+        }
+        var hv:    u8[>..] = []; hooks_path(cw, top, gd, cm, hv);
+        var hooks: u8[>..] = [];
+        each_split(hv, '\n') { v =>
+            guard v.len > 0 && hooks.len == 0;
+            var hn: u8[>..] = [];
+            if v[0] == '/' { norm(v, hn); } else { norm(str(top, "/", v), hn); }
+            var hd: u8[>..] = []; physical(hn, 0, hd);
+            if under_any_case(cp, hd) { hooks.append(hd); }
+        };
+        if hooks.len > 0 {
+            err.append(str("refused: '", path, "' is inside the folder git takes hooks from in this repository (", hooks, ", set by core.hooksPath). A file there runs as a program on your next git command, so tools do not write it: change it yourself"));
             return false;
         }
     }

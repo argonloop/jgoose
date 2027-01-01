@@ -1,7 +1,7 @@
 // /try and /compare: run 2-4 approaches as headless child jgoose processes in separate git worktrees,
 // then inspect, keep (merge) or drop them. OWNER: sessions lane (O7).
 // Layout under the repo top level: .jgoose-try/state, .jgoose-try/<n>/ (worktree on branch jgoose-try/<n>),
-// .jgoose-try/<n>.prompt|.json|.err. .jgoose-try/ is added to .git/info/exclude so it never dirties the repo.
+// .jgoose-try/<n>.prompt|.json|.err. .jgoose-try/ has a .gitignore of its own, so it never dirties the repo.
 namespace brtry;
 import std;
 import os;
@@ -75,21 +75,20 @@ fn dirty(top: const u8[:], what: u8[>..]&) -> bool {
     return false;
 }
 
-fn ensure_excluded(top: const u8[:]) { exclude(top, ".jgoose-try/"); }
-fn exclude(top: const u8[:], what: const u8[:]) {
-    var p: u8[>..] = [];
-    guard git(top, "rev-parse --git-path info/exclude", p) == 0 else { return; }
-    var path: u8[>..] = [];
-    let rel = trim(p);
-    if rel.len > 0 && rel[0] != '/' { path.append(str(top, "/")); }
-    path.append(rel);
-    var t: u8[>..] = []; ::read_file(path, t);
-    guard find(t, what) < 0 else { return; }
-    if t.len > 0 && t[t.len - 1] != '\n' { t.push('\n'); }
-    t.append(what); t.push('\n');
-    var d: u8[>..] = []; let dd, _r, _ok = split_once(path, "/exclude"); d.append(dd);
-    ::make_dir(d);
-    ::write_file(path, t);
+// Makes the scratch folder `name` below top for a run (/try, replay, improve). It must not be there yet in any form: a
+// project can come with a folder of that name, with a link to a folder of the user's, or with links where the run's
+// files go, and then the run would write there. A .gitignore of its own keeps the folder out of `git status`. Nothing
+// is written in .git for that: .git/info/exclude came with the project too, and can be a link. False when something is
+// in the way.
+fn scratch(top: const u8[:], name: const u8[:]) -> bool {
+    var none: u8[>..] = [];
+    guard sys::at_read(top, name, none) == 0 && ::make_dir(str(top, "/", name)) else { return false; }
+    return sys::at_write(top, str(name, "/.gitignore"), "*\n", 0) == 1;
+}
+// Writes the file `name` of the /try folder d. A run in one of its worktrees can have put a link in that place, so
+// nothing is followed on the way: the file is replaced.
+fn put(d: const u8[:], name: const u8[:], data: const u8[:]) {
+    sys::at_write(d[..d.len - DIR.len - 1], str(DIR, "/", name), data, 0);
 }
 
 struct State { base: u8[..64], n: i64 }
@@ -184,7 +183,7 @@ fn run_checks(cfg: const jc::Config&, d: const u8[:], gds: const GitDir[:], chec
     for gd in gds {
         i++;
         let wt = str(d, "/", i);
-        ::delete_file(str(wt, ".check"));
+        sys::at_unlink(d[..d.len - DIR.len - 1], str(DIR, "/", i, ".check"));
         guard go && gd.p.len > 0 && ::is_dir(wt) && wt.len <= 1024;
         var r = Result { .. }; read_result(str(wt, ".json"), r);
         let wary = !inj::off && (!r.ok || r.untrusted || inj::active());   // what it read (unknown without a result) may have told it to change what the check runs
@@ -210,9 +209,9 @@ fn run_checks(cfg: const jc::Config&, d: const u8[:], gds: const GitDir[:], chec
             saved = git_in(gd.p, wt, str(AS_JGOOSE, "commit -q -a --no-verify -m 'jgoose try ", i, ": changes made by the check'"), ch) == 0;
         }
         git_in(gd.p, wt, "rev-parse HEAD", tip);
-        if !saved { ::write_file(str(wt, ".unsaved"), ""); }
-        ::write_file(str(wt, ".check"), str(if saved { code } else { 1 }, " ", trim(tip), "\n"));
-        ::write_file(str(wt, ".check.out"), o);
+        if !saved { put(d, str(i, ".unsaved"), ""); }
+        put(d, str(i, ".check"), str(if saved { code } else { 1 }, " ", trim(tip), "\n"));
+        put(d, str(i, ".check.out"), o);
     }
     sandbox::strict = old_strict;
     w.clear(); sandbox::apply(cfg, old, w);
@@ -273,14 +272,13 @@ fn run_try(cfg: const jc::Config&, history: const jc::Msg[:], arg0: const u8[:])
     guard toplevel(cfg.cwd, top) else { ui::error("/try needs a git repository"); return; }
     var st = State { base: [], n: 0 };
     guard !read_state(top, st) else { ui::error("a /try is already pending: /compare keep <n> or /compare drop first"); return; }
-    ensure_excluded(top);
     var why: u8[>..] = [];
     guard !dirty(top, why) else { ui::error(str("/try needs a clean worktree (commit or stash first):\n", why)); return; }
     var head: u8[>..] = [];
     guard git(top, "rev-parse HEAD", head) == 0 else { ui::error("/try needs at least one commit"); return; }
     let base = trim(head);
     let d = str(top, "/", DIR);
-    ::make_dir(d);
+    guard scratch(top, DIR) else { ui::error(str(d, " is in the way: a /try that was cut off left it, or it came with the project. Remove it (and run `git worktree prune` if it held worktrees), then /try again")); return; }
     var g:       u8[>..]     = []; goal(history, g);
     var exe:     u8[>..]     = []; sys::self_exe(exe);
     var handles: i32[>..]    = [];
@@ -300,8 +298,8 @@ fn run_try(cfg: const jc::Config&, history: const jc::Msg[:], arg0: const u8[:])
         let typed = p.len;   // the approach is what the user typed: its @files are attached. Not the goal, a message as it was sent
         if g.len > 0 { p.append(str("\n\nGoal: ", g)); }
         p.append("\n\nWork only in the current directory. If the project has tests, run them and report the result in one line starting with \"Tests:\".");
-        ::write_file(str(d, "/", i, ".prompt"), p);
-        ::write_file(str(d, "/", i, ".prompt.approach"), a);
+        put(d, str(i, ".prompt"), p);
+        put(d, str(i, ".prompt.approach"), a);
         var cmd: u8[>..] = [];
         cmd.append("exec "); sq(exe, cmd); cmd.append(str(" -p - --stdin-typed ", typed, " --json --yes --model ")); sq(cfg.model, cmd);
         // Nobody is asked before a child's commands run, so they are sandboxed unless the user chose otherwise.
@@ -309,7 +307,7 @@ fn run_try(cfg: const jc::Config&, history: const jc::Msg[:], arg0: const u8[:])
         cmd.append(str(" < ../", i, ".prompt > ../", i, ".json 2> ../", i, ".err"));
         handles.push(sys::proc_open_keys(cmd, str(d, "/", i), 1));
     }
-    ::write_file(state_path(top), str("base ", base, "\nn ", aps.len, "\n"));
+    put(d, "state", str("base ", base, "\nn ", aps.len, "\n"));
     ui::info(str("running ", aps.len, " approaches in parallel under ", DIR, "/ (Esc cancels)..."));
     var running = 0; for h in handles { if h >= 0 { running++; } }
     var cancelled = false;
@@ -336,14 +334,14 @@ fn run_try(cfg: const jc::Config&, history: const jc::Msg[:], arg0: const u8[:])
         var r = Result { .. }; read_result(str(wt, ".json"), r);
         var fl: u8[>..] = []; if !inj::off && (!r.ok || r.untrusted || inj::active()) { own_filter(gd.p, wt, fl); }
         if fl.len > 0 {
-            ::write_file(str(wt, ".refused"), "");
+            put(d, str(k, ".refused"), "");
             ui::error(str("approach ", k, " was not committed or checked: it may have read untrusted content, and git would run a program of this repository on its files (", fl, "). They are in ", DIR, "/", k, " until /compare drop"));
             gd.p.clear(); continue;
         }
         var saved = add_all(gd.p, wt, o) == 0;
         if saved && git_in(gd.p, wt, str(gitinfo::DIFF, "--cached --quiet"), o) != 0 { saved = git_in(gd.p, wt, str(AS_JGOOSE, "commit -q --no-verify -m 'jgoose try ", k, "'"), o) == 0; }
         if !saved {
-            ::write_file(str(wt, ".refused"), "");
+            put(d, str(k, ".refused"), "");
             gitinfo::why(top, o);
             ui::error(str("approach ", k, " could not be committed, its files are in ", DIR, "/", k, " until /compare drop:\n", trim(o)));
             gd.p.clear();

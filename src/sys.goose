@@ -68,7 +68,7 @@ extern fn file_mode(path: const u8[:]) -> i32 = "jc_file_mode";   // permission 
 extern fn append_private(path: const u8[:], text: const u8[:]) -> i32 = "jc_append_private";   // file created 0600
 extern fn can_write(path: const u8[:]) -> i32 = "jc_can_write";   // 1 if this user may write to it (a socket: connect to it)
 // git for the repository of the directory it runs in, whatever repository the environment names (git hooks set these).
-let GIT = "env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR -u GIT_OBJECT_DIRECTORY git";
+let GIT = "env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR -u GIT_OBJECT_DIRECTORY GIT_NO_LAZY_FETCH=1 git";   // and it never fetches a missing object by itself (git 2.44 on): that runs the transport programs of the repository's config
 extern fn fd_close(fd: i32) = "jc_fd_close";
 extern fn fd_cloexec(fd: i32) = "jc_fd_cloexec";
 extern fn kill_group(pid: i32) = "jc_kill_group";   // SIGTERM to a process group

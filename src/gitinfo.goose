@@ -23,10 +23,13 @@ import src.mcp_rpc;
 // submodule (use add_all; `commit -a` obeys diff.ignoreSubmodules, which is set here), when it recurses (off here and
 // with --no-recurse-submodules on a fetch and a push), for
 // `diff.submodule=diff` (DIFF) and for a merge (give it modules()). It also fetches a missing object by itself in a
-// repository that says it is a partial clone, with the transport programs of that config: NO_FETCH.
+// repository that says it is a partial clone, with the transport programs of that config: sys::GIT, the start of every
+// git there is, turns that off in the environment, which no config can take back.
+// Two places run sys::GIT as it is, and both only read config files, which runs nothing: own_config(), on which
+// everything else here is built, and `jgoose hook install`, which asks where the hooks folder is (cmd() turns that
+// folder off). Any other git goes through cmd() or cmd_in().
 // What stays: for an entry of a submodule that is checked out, git reads its HEAD, and for that the repository format
 // in its config file, inside the same process. No option stops that, and nothing named there is run.
-let NO_FETCH = "GIT_NO_LAZY_FETCH=1 ";   // git 2.44 and later; for an older one see the end of overrides()
 let SAFE = " -c core.fsmonitor=false -c core.hooksPath=/dev/null -c diff.ignoreSubmodules=dirty -c submodule.recurse=false -c protocol.ext.allow=never";
 // `dirty`: a submodule at another commit than the recorded one still counts as a change, what is in it does not.
 let STATUS = "status --ignore-submodules=dirty ";
@@ -47,6 +50,26 @@ var known: u8[>..] = [];   // "<where>\0<options>\0" for every place asked about
 // changed the repository's config, so the next git command reads it again.
 fn forget() { known.clear(); }
 
+// The entries of the repository's own config whose key matches re (which has to take extensions.worktreeconfig too),
+// as `git config -z` prints them. Reading the config runs nothing. --local is the repository's config with the files it
+// includes; a worktree's own config is one more file, read when the repository turns that on.
+fn own_config(sel: const u8[:], cwd: const u8[:], re: const u8[:], o: u8[>..]&) {
+    let list = str(" --includes -z --get-regexp ", re, " 2>/dev/null");
+    sys::run(str(sys::GIT, sel, " config --local", list), cwd, 10000, o);
+    if find(o, "extensions.worktreeconfig") >= 0 { sys::run(str(sys::GIT, sel, " config --worktree", list), cwd, 10000, o); }
+}
+
+// True when the repository's own config rewrites addresses (url.<base>.insteadOf, pushInsteadOf: an empty one matches
+// every address). A push or a fetch would then go to another host than the one that was named. The keys are lists, and
+// the command line can only add to one, so the answer for a command that names a host is not to run. The rules of the
+// user's global config are the user's own and stay.
+fn rewrites(cwd: const u8[:]) -> bool {
+    var o: u8[>..] = []; own_config("", cwd, "'^(url[.].*[.](insteadof|pushinsteadof)|extensions[.]worktreeconfig)$'", o);
+    var any = false;
+    each_split(o, 0) { if starts_with(it, "url.") { any = true; } };
+    return any;
+}
+
 // The -c options that empty the programs in the config of the repository that `git <sel>` finds from cwd.
 fn overrides(sel: const u8[:], cwd: const u8[:], out: u8[>..]&) {
     let at = str(cwd, "\n", sel);
@@ -57,12 +80,7 @@ fn overrides(sel: const u8[:], cwd: const u8[:], out: u8[>..]&) {
         else if mine { out.append(it); found = true; mine = false; }
     };
     guard !found else { return; }
-    // Reading the config runs nothing. --local is the repository's config with the files it includes; a worktree's own
-    // config is one more file, read when the repository turns that on.
-    let list = str(" --includes -z --get-regexp ", PROGRAMS, " 2>/dev/null");
-    var o: u8[>..] = [];
-    sys::run(str(sys::GIT, sel, " config --local", list), cwd, 10000, o);
-    if find(o, "extensions.worktreeconfig") >= 0 { sys::run(str(sys::GIT, sel, " config --worktree", list), cwd, 10000, o); }
+    var o: u8[>..] = []; own_config(sel, cwd, PROGRAMS, o);
     var ext = false; var partial = false; var fetcher = false;
     each_split(o, 0) { if starts_with(it, "lfs.") { ext = true; } };
     var a: u8[>..] = [];
@@ -82,7 +100,7 @@ fn overrides(sel: const u8[:], cwd: const u8[:], out: u8[>..]&) {
         if find(a, q) < 0 { a.append(q); }
     };
     if ext { a.append(" -c filter.lfs.clean= -c filter.lfs.smudge= -c filter.lfs.process="); }   // wherever it is installed
-    // A git older than 2.44 does not know NO_FETCH and would fetch a missing object with these programs.
+    // A git older than 2.44 does not know GIT_NO_LAZY_FETCH and would fetch a missing object with these programs.
     if partial && fetcher && find(a, REFUSED) < 0 { a.append(REFUSED); }
     known.append(at); known.push(0); known.append(a); known.push(0);
     out.append(a);
@@ -97,14 +115,14 @@ fn why(cwd: const u8[:], out: u8[>..]&) {
 
 // "env ... git -c ... " for the repository of cwd; the subcommand follows.
 fn cmd(cwd: const u8[:]) -> u8[>..] {
-    var c: u8[>..] = []; c.append(NO_FETCH); c.append(sys::GIT); c.append(SAFE); overrides("", cwd, c); c.push(' ');
+    var c: u8[>..] = []; c.append(sys::GIT); c.append(SAFE); overrides("", cwd, c); c.push(' ');
     return c;
 }
 // The same for a worktree whose files nobody looked at: names its git dir instead of trusting the .git file in there.
 fn cmd_in(gd: const u8[:], wt: const u8[:]) -> u8[>..] {
     var sel: u8[>..] = [];
     sel.append(" --git-dir="); mcprpc::shell_quote(sel, gd); sel.append(" --work-tree="); mcprpc::shell_quote(sel, wt);
-    var c: u8[>..] = []; c.append(NO_FETCH); c.append(sys::GIT); c.append(SAFE); overrides(sel, wt, c); c.append(sel); c.push(' ');
+    var c: u8[>..] = []; c.append(sys::GIT); c.append(SAFE); overrides(sel, wt, c); c.append(sel); c.push(' ');
     return c;
 }
 
@@ -122,9 +140,10 @@ fn add_all(g: const u8[:]) -> u8[>..] {
 // work tree, else from the index, else from HEAD, and the merge brings the one of rev: every name in any of them.
 fn modules(cwd: const u8[:], rev: const u8[:], out: u8[>..]&) {
     let list = " -z --name-only --get-regexp '^submodule[.].*[.]ignore$'";
-    var c: u8[>..] = []; c.append(str("{ t=$(", sys::GIT, " rev-parse --show-toplevel) && ", sys::GIT, " config -f \"$t/.gitmodules\"", list));
-    for b in [":", "HEAD:"] { c.append(str("; ", sys::GIT, " config --blob ", b, ".gitmodules", list)); }
-    c.append(str("; ", sys::GIT, " config --blob ")); mcprpc::shell_quote(c, str(rev, ":.gitmodules")); c.append(list);
+    let g = cmd(cwd);   // reading a blob is reading an object, which a partial clone would fetch
+    var c: u8[>..] = []; c.append(str("{ t=$(", g, "rev-parse --show-toplevel) && ", g, "config -f \"$t/.gitmodules\"", list));
+    for b in [":", "HEAD:"] { c.append(str("; ", g, "config --blob ", b, ".gitmodules", list)); }
+    c.append(str("; ", g, "config --blob ")); mcprpc::shell_quote(c, str(rev, ":.gitmodules")); c.append(list);
     c.append("; } 2>/dev/null");
     var o: u8[>..] = [];
     sys::run(c, cwd, 10000, o);

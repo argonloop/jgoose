@@ -85,10 +85,8 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
     }
     guard list.len >= 1 && list.len <= MAX_RUNS else { out.append(str("replay does 1 to ", MAX_RUNS, " runs at a time\n")); return false; }
     var o: u8[>..] = [];
-    brtry::exclude(top, str(DIR, "/"));
     let d = str(top, "/", DIR);
-    guard !::is_dir(d) else { out.append(str("another replay is running or was cut off; if not running, remove ", d, " and run `git worktree prune`\n")); return false; }
-    ::make_dir(d);
+    guard brtry::scratch(top, DIR) else { out.append(str("another replay is running or was cut off; if not running, remove ", d, " and run `git worktree prune`\n")); return false; }
     let keep = str(cfg.home, "/replays"); ::make_dir(keep);
     var exe: u8[>..] = []; sys::self_exe(exe);
     let ptexts = split(texts, 0);
@@ -194,6 +192,10 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
 
 fn undo_dir(d: const u8[:]) {
     var names: u8[>..] = []; ::list_dir(d, names);
-    each_split(names, '\n') { if it.len > 0 && !::is_dir(str(d, "/", it)) { ::delete_file(str(d, "/", it)); } };
-    ::delete_dir(d);   // stays while the worktree of a kept run is still in it
+    var left = false;   // the worktree of a kept run is still in it: the folder stays, with the .gitignore that hides it
+    each_split(names, '\n') {
+        guard it.len > 0 && it != ".gitignore";
+        if ::is_dir(str(d, "/", it)) { left = true; } else { ::delete_file(str(d, "/", it)); }
+    };
+    if !left { ::delete_file(str(d, "/.gitignore")); ::delete_dir(d); }
 }

@@ -701,9 +701,7 @@ fn improve(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> i32 {
           put(oa.out, str(cfg.home, "/bench/results/improve-", tag, "-before.jsonl")) && put(ob.out, str(cfg.home, "/bench/results/improve-", tag, "-after.jsonl")) else {
         out.append(str("path too long: ", d, " or ", cfg.home, "\n")); return 1;
     }
-    guard !::is_dir(d) else { out.append(str("another improve is running or was cut off; if not running, remove ", d, " and run `git worktree prune`\n")); return 1; }
-    brtry::exclude(top, str(IMPROVE_DIR, "/"));
-    ::make_dir(d);
+    guard brtry::scratch(top, IMPROVE_DIR) else { out.append(str("another improve is running or was cut off; if not running, remove ", d, " and run `git worktree prune`\n")); return 1; }
     var sc:   u8[>..] = [];
     var head: u8[>..] = [];
     guard brtry::git(top, "rev-parse --verify HEAD", head) == 0 else { out.append("this repository has no commit yet\n"); undo(top, d, pd); return 1; }

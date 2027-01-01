@@ -245,7 +245,7 @@ fn mark_untrusted(cfg: const jc::Config&, name: const u8[:], input: const u8[:])
         return;
     }
     var t: u8[>..] = []; var sc: u8[>..] = [];
-    if tools::reach(cfg, name, input, t, sc) != tools::REACH_NONE { inj::mark(cfg, str(name, " ", t), true); }
+    if tools::reached(cfg, name, input, t, sc) != tools::REACH_NONE { inj::mark(cfg, str(name, " ", t), true); }
     else if inj::external(name) { inj::mark(cfg, name, true); }
 }
 
@@ -262,6 +262,7 @@ fn exec_tool(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out:
     if hooks::warn.len > 0 { ui::error(hooks::warn); hooks::warn.clear(); }
     if !allowed_by_hooks { out.append(reason); return false; }
     admitted = true;
+    tools::admit();   // hands the tool the path the gate judged: outside the project it opens nothing else
     let ok = tools::exec(cfg, name, input, out);
     mark_untrusted(cfg, name, input);
     hooks::post_tool(cfg, name, input, out, ok);
@@ -331,12 +332,22 @@ fn preprocess(cfg: const jc::Config&, line: const u8[:], out_prompt: u8[>..]&) -
     }
     if t.len > 1 && t[0] == '#' && t[1] != '#' {
         let note = trim(t[1..]);
-        var p:    u8[>..] = []; p.append(cfg.cwd); if p.len > 0 && p[p.len - 1] != '/' { p.push('/'); } p.append("JGOOSE.md");
+        var p: u8[>..] = []; tpath::norm(str(cfg.cwd, "/JGOOSE.md"), p);
+        // The boundary of the file tools: a project can ship JGOOSE.md as a link, and the note must not follow it
+        // out of the working directory. Read and written where the check found the file, not by name again.
+        var root: u8[>..] = []; var rel: u8[>..] = []; var err: u8[>..] = [];
+        guard tpath::check_write_at(cfg, p, root, rel, err) else { ui::error(err); return 1; }
         var data: u8[>..] = [];
-        if !::read_file(p, data) { data.append("# JGOOSE.md\n\nProject notes for jgoose.\n"); }
+        let was = sys::at_read(root, rel, data);
+        if was == tpath::AT_ABSENT { data.append("# JGOOSE.md\n\nProject notes for jgoose.\n"); }
+        else if was == tpath::AT_LINK { tpath::link_met(p, err); ui::error(err); return 1; }
+        else if was != tpath::AT_OK { ui::error(str("cannot read ", p)); return 1; }
         if data.len > 0 && data[data.len - 1] != '\n' { data.push('\n'); }
         data.append("- "); data.append(note); data.push('\n');
-        if ::write_file(p, data) { ui::info(str("noted in ", p, ": ", note)); } else { ui::error(str("cannot write ", p)); }
+        let w = sys::at_write(root, rel, data, 0);
+        if w == tpath::AT_OK { ui::info(str("noted in ", p, ": ", note)); }
+        else if w == tpath::AT_LINK { tpath::link_met(p, err); ui::error(err); }
+        else { ui::error(str("cannot write ", p)); }
         return 1;
     }
     out_prompt.append(line);

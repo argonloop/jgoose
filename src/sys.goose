@@ -94,3 +94,12 @@ extern fn write_swap(path: const u8[:], data: const u8[:]) -> i32 = "jc_write_sw
 extern fn at_read(root: const u8[:], rel: const u8[:], out: u8[>..]&) -> i32 = "jc_at_read";                       // appends the whole file; on a failure, nothing
 extern fn at_write(root: const u8[:], rel: const u8[:], data: const u8[:], mkdirs: i32) -> i32 = "jc_at_write";   // like write_file_atomic; mkdirs 1 creates missing folders
 extern fn at_unlink(root: const u8[:], rel: const u8[:]) -> i32 = "jc_at_unlink";
+// Reading a checked physical path without following a symbolic link (read, grep, glob, ls): the path is walked down
+// from "/" one component at a time, and a folder is listed and its entries are opened through its descriptor.
+// An open gives the descriptor (close it with fd_close), or -1 a symbolic link is on the way, -2 a file is there
+// that cannot be opened, -3 nothing is there, -4 a folder is there that cannot be opened.
+extern fn at_open(path: const u8[:]) -> i32 = "jc_at_open";                  // the file or folder at an absolute path
+extern fn fd_open(dfd: i32, rel: const u8[:]) -> i32 = "jc_fd_open";         // the file or folder rel below the open folder dfd
+extern fn fd_kind(fd: i32) -> i32 = "jc_fd_kind";                            // 2 a folder, 1 anything else
+extern fn fd_read(fd: i32, max: i64, out: u8[>..]&) -> i64 = "jc_fd_read";   // appends at most max bytes (all if max < 0); bytes appended, -1 on an error
+extern fn fd_list(dfd: i32, out: u8[>..]&) -> i32 = "jc_fd_list";            // one line per entry, sorted by name: d folder | l link | L link to a folder | f other, then the name; 1 done, 0 failed

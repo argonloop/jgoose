@@ -68,7 +68,18 @@ fn schema_json(out: u8[>..]&) {
 fn is_edit(name: const u8[:]) -> bool { return name == "write" || name == "edit" || name == "multiedit"; }
 
 fn resolve(cfg: const jc::Config&, p: const u8[:], out: u8[>..]&) { tpath::resolve(cfg.cwd, p, out); }
-fn inside(cfg: const jc::Config&, p: const u8[:]) -> bool { var real: u8[>..] = []; return tpath::inside_cwd(cfg, p, real); }
+
+// ---- what read, grep, glob and ls may reach ----
+// The permission gate looks at a call (reach) before the tool runs, and the tree can change in between: another
+// process repoints a link of the project. So the tool trusts no earlier look. It derives the physical path of its
+// target itself, once (open_target), opens exactly that path without following a link (sys::at_open) and works
+// from the descriptor. Inside the project that is always allowed. Outside it only for the physical path that the
+// gate judged and let through for this very call, which admit() hands over.
+var judged:  u8[>..] = [];   // reach(): the physical path of the file call at the gate
+var granted: u8[>..] = [];   // admit(): that path, for the one call that runs next
+var outside: u8[>..] = [];   // the physical path outside the project that the last call opened; empty: it stayed inside
+// The gate let the call through that reach() was last asked about. Call right before exec.
+fn admit() { granted.clear(); granted.append(judged); judged.clear(); }
 
 // What a read-only call reaches beyond the project, for the permission gate.
 let REACH_NONE: i32 = 0;   // nothing: no question
@@ -76,6 +87,7 @@ let REACH_PATH: i32 = 1;   // target = physical path outside the working directo
 let REACH_SITE: i32 = 2;   // target = URL, scope = its site (scheme://host[:port])
 // Arguments are read exactly as the tool itself reads them. scope is empty when it must not be remembered.
 fn reach(cfg: const jc::Config&, name: const u8[:], input: const u8[:], target: u8[>..]&, scope: u8[>..]&) -> i32 {
+    judged.clear();
     let is_read = name == "read";
     guard is_read || name == "grep" || name == "glob" || name == "ls" || name == "webfetch" || name == "websearch" else { return REACH_NONE; }
     var doc: json::Node[>..] = []; var dec: u8[>..] = [];
@@ -96,7 +108,9 @@ fn reach(cfg: const jc::Config&, name: const u8[:], input: const u8[:], target: 
     let p, ok = json::as_string(json::member(root, if is_read { "file_path" } else { "path" }));
     if is_read && !ok { return REACH_NONE; }
     var path: u8[>..] = []; resolve(cfg, p, path);
-    if tpath::inside_cwd(cfg, path, target) { return REACH_NONE; }
+    let in_project = tpath::inside_cwd(cfg, path, target);
+    judged.append(target);
+    if in_project { return REACH_NONE; }
     if ::is_dir(target) { scope.append(target); }
     else { let k = rfind(target, "/"); scope.append(if k <= 0 { "/" } else { target[..k] }); }
     // Never remember the home folder or anything above it: that would cover ~/.ssh and the like.
@@ -105,6 +119,38 @@ fn reach(cfg: const jc::Config&, name: const u8[:], input: const u8[:], target: 
     var h:  u8[>..] = []; if !tpath::canon(h1, h) { h.append(h1); }
     if scope == "/" || tpath::under(h, scope) { scope.clear(); }
     return REACH_PATH;
+}
+// reach() for a call that has run: a file tool answers with what it opened, which a tree that changed meanwhile can
+// make differ from what a new look at its arguments finds.
+fn reached(cfg: const jc::Config&, name: const u8[:], input: const u8[:], target: u8[>..]&, scope: u8[>..]&) -> i32 {
+    guard name == "read" || name == "grep" || name == "glob" || name == "ls" else { return reach(cfg, name, input, target, scope); }
+    guard outside.len > 0 else { return REACH_NONE; }
+    target.append(outside);
+    return REACH_PATH;
+}
+
+// A link met where the checked path had none: the tree changed after the check, so nothing is read there.
+fn changed(path: const u8[:], out: u8[>..]&) {
+    out.append(str("refused: '", path, "' now goes through a symbolic link that was not there when the path was checked; nothing was read"));
+}
+
+// Opens what a read-only tool was pointed at (path: absolute, normalized); phys gets its physical path. Returns the
+// descriptor, or AT_LINK with the refusal in out, or another negative result of sys::at_open with nothing in out:
+// the tool then says in its own words that nothing is there.
+fn open_target(cfg: const jc::Config&, path: const u8[:], phys: u8[>..]&, out: u8[>..]&) -> i32 {
+    guard tpath::canon(path, phys) else { return tpath::AT_NONE; }   // a link that leads nowhere
+    var cw0: u8[>..] = []; tpath::norm(cfg.cwd, cw0);
+    var cw:  u8[>..] = [];
+    if !(tpath::canon(cw0, cw) && tpath::under(phys, cw)) {
+        if phys != granted {
+            out.append(str("refused: '", path, "' resolves to '", phys, "' outside the working directory, and that was not approved for this call (it may have changed after the permission check); nothing was read"));
+            return tpath::AT_LINK;
+        }
+        outside.append(phys);
+    }
+    let fd = sys::at_open(phys);
+    if fd == tpath::AT_LINK { changed(path, out); }
+    return fd;
 }
 
 // First step of edit and multiedit: the confinement check a write gets, then the file's content. A file the tools
@@ -279,44 +325,54 @@ fn skip_dir(name: const u8[:]) -> bool { return name == ".git" || name == "targe
 
 // F sets this to end the walk it is called from: no more files, no more directories listed.
 var walk_stop = false;
+// Set by the walk when a symbolic link is where it checked or listed a folder or a file: the tree changed under it,
+// and it stopped there.
+var walk_link = false;
+// While F runs: the open folder that holds the file F is called for, and whether that file is a symbolic link
+// (to something that is not a folder). F reads the file from there (sys::fd_open), not by its path.
+var walk_dfd: i32 = -1;
+var walk_sym = false;
 
-// Calls F(full_path, rel_path) for every file under root (iterative walk).
+// Calls F(full_path, rel_path) for every file under root (iterative walk). root is a physical path: it and the
+// folders below it are opened without following a link, and a folder is listed through its descriptor.
 fn walk_files<F>(root: const u8[:]) {
     var stack: u8[..1024][>..<] = [];
     var s0:    u8[..1024]       = []; s0.append(""); stack.push(s0);
-    walk_stop = false;
+    walk_stop = false; walk_link = false;
+    let base = sys::at_open(root);
+    if base == tpath::AT_LINK { walk_link = true; }
+    guard base >= 0 else { return; }
     while stack.len > 0 && !walk_stop {
         let rel = stack.pop();
-        var dir: u8[>..] = []; dir.append(root);
-        if rel.len > 0 { dir.push('/'); dir.append(rel); }
-        var names: u8[>..] = [];
-        if !::list_dir(dir, names) { continue; }
-        var real_dir: u8[>..] = [];
-        if !sys::realpath(dir, real_dir) { real_dir.clear(); real_dir.append(dir); }
+        let dfd = if rel.len == 0 { base } else { sys::fd_open(base, rel) };
+        if dfd == tpath::AT_LINK { walk_link = true; break; }
+        var ents: u8[>..]         = [];
         var subs: u8[..1024][>..] = [];
-        each_split(names, '\n') { nm =>
-            if nm.len > 0 && !walk_stop {
-                var full: u8[>..]    = []; full.append(dir); full.push('/'); full.append(nm);
-                var r:    u8[..1024] = [];
-                if rel.len > 0 { r.append(rel); r.push('/'); }
-                if r.len + nm.len <= 1024 {
-                    r.append(nm);
-                    if ::is_dir(full) {
-                        // Directory symlinks are not followed (a symlink resolves elsewhere),
-                        // so symlink cycles cannot loop forever.
-                        var real_sub: u8[>..] = [];
-                        let is_symlink = sys::realpath(full, real_sub) && real_sub != str(real_dir, "/", nm);
-                        if !skip_dir(nm) && !is_symlink { subs.push(r); }
-                    } else {
-                        F(full, r);
+        if dfd >= 0 && sys::fd_list(dfd, ents) == 1 {
+            each_split(ents, '\n') { e =>
+                if e.len > 1 && !walk_stop {
+                    let nm = e[1..];
+                    var r: u8[..1024] = [];
+                    if rel.len > 0 { r.append(rel); r.push('/'); }
+                    if r.len + nm.len <= 1024 {
+                        r.append(nm);
+                        if e[0] == 'd' { if !skip_dir(nm) { subs.push(r); } }
+                        else if e[0] != 'L' {   // a link to a folder is not walked into, so link cycles cannot loop forever
+                            var full: u8[>..] = []; full.append(root); full.push('/'); full.append(r);
+                            walk_dfd = dfd; walk_sym = e[0] == 'l';
+                            F(full, r);
+                        }
                     }
                 }
-            }
-        };
+            };
+        }
+        if dfd != base { sys::fd_close(dfd); }
         // push in reverse so traversal stays sorted
         var i = subs.len - 1;
         while i >= 0 { stack.push(subs[i]); i--; }
     }
+    walk_dfd = -1;
+    sys::fd_close(base);
 }
 
 // ---- tools ----
@@ -352,8 +408,13 @@ fn t_read(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
     let fp, ok = json::as_string(json::member(root, "file_path"));
     if !ok { out.append("missing 'file_path'"); return false; }
     var path: u8[>..] = []; resolve(cfg, fp, path);
+    var phys: u8[>..] = [];
+    let fd = open_target(cfg, path, phys, out);
+    if fd == tpath::AT_LINK { return false; }
     var data: u8[>..] = [];
-    if !::read_file(path, data) { out.append("cannot read file: "); out.append(path); return false; }
+    let got = if fd >= 0 { sys::fd_read(fd, -1, data) } else { -1 };
+    sys::fd_close(fd);
+    if got < 0 { out.append("cannot read file: "); out.append(path); return false; }
     var sl, h1 = json::as_i64(json::member(root, "start_line"));
     if !h1 || sl < 1 { sl = 1; }
     var lim, h2 = json::as_i64(json::member(root, "limit"));
@@ -428,9 +489,13 @@ fn grep_line(out: u8[>..]&, hits: i64&, shown: const u8[:], ln: i64, line: const
     hits++;
 }
 
-fn grep_file(full: const u8[:], shown: const u8[:], query: const u8[:], use_re: bool, re: regex::Regex&, out: u8[>..]&, hits: i64&) {
+// Searches the open file fd and closes it. A negative fd is a file that could not be opened: nothing to search.
+fn grep_file(fd: i32, shown: const u8[:], query: const u8[:], use_re: bool, re: regex::Regex&, out: u8[>..]&, hits: i64&) {
+    guard fd >= 0 else { return; }
     var data: u8[>..] = [];
-    guard sys::read_prefix(full, GREP_READ_MAX, data) >= 0 else { return; }   // bounded: never the whole huge file
+    let got = sys::fd_read(fd, GREP_READ_MAX, data);   // bounded: never the whole huge file
+    sys::fd_close(fd);
+    guard got >= 0 else { return; }
     let probe = if data.len > 8000 { data[..8000] } else { data[..] };
     if find(probe, "\x00") >= 0 { return; }   // binary
     if data.len >= GREP_READ_MAX {
@@ -479,21 +544,34 @@ fn t_grep(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
     let start = out.len;
     var hits = 0;
     grep_part_n = 0; grep_part.clear();
-    if ::file_exists(base) {
-        grep_file(base, base, q, use_re, re, out, hits);
-    } else if ::is_dir(base) {
-        var rb: u8[>..] = []; if !sys::realpath(base, rb) { rb.append(base); }
-        walk_files(base) { full, rel =>
+    var phys: u8[>..] = [];
+    let fd = open_target(cfg, base, phys, out);
+    if fd == tpath::AT_LINK { return false; }
+    if fd == tpath::AT_NONE { out.append("no such path: "); out.append(base); return false; }
+    if fd >= 0 && sys::fd_kind(fd) != 2 {
+        grep_file(fd, base, q, use_re, re, out, hits);
+    } else if fd >= 0 || fd == tpath::AT_SHUT_DIR {
+        sys::fd_close(fd);
+        var cw0: u8[>..] = []; tpath::norm(cfg.cwd, cw0);
+        var cw:  u8[>..] = [];
+        let has_cw = tpath::canon(cw0, cw);
+        walk_files(phys) { full, rel =>
             if !has_glob || g.len == 0 || glob_match(g, rel) || glob_match(g, basename(rel)) {
-                // a file symlink may point anywhere: read it only if it stays in the searched folder or the project
-                var rf: u8[>..] = [];
-                if sys::realpath(full, rf) && (tpath::under(rf, rb) || inside(cfg, full)) {
-                    grep_file(full, rel, q, use_re, re, out, hits);
-                    if out.len - start >= MAX_OUT { walk_stop = true; }   // output is truncated from here on
+                var f: i32 = tpath::AT_NONE;
+                if !walk_sym { f = sys::fd_open(walk_dfd, basename(rel)); }
+                else {
+                    // a file symlink may point anywhere: read it only if it stays in the searched folder or the
+                    // project, and then as the physical path that was judged, not by the link's name
+                    var rf: u8[>..] = [];
+                    if sys::realpath(full, rf) && (tpath::under(rf, phys) || (has_cw && tpath::under(rf, cw))) { f = sys::at_open(rf); }
                 }
+                if f == tpath::AT_LINK { walk_link = true; walk_stop = true; }
+                grep_file(f, rel, q, use_re, re, out, hits);
+                if out.len - start >= MAX_OUT { walk_stop = true; }   // output is truncated from here on
             }
         };
-    } else { out.append("no such path: "); out.append(base); return false; }
+        if walk_link { out.resize(start, 0); changed(base, out); return false; }
+    }   // a file that cannot be opened has no matches
     truncate(out, start);
     if hits == 0 { out.append("no matches"); }
     if grep_part_n > 0 {   // "no matches" must not be read as "not in these files"
@@ -507,15 +585,21 @@ fn t_glob(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
     if !ok || pat.len == 0 { out.append("missing 'pattern'"); return false; }
     let p, _hp = json::as_string(json::member(root, "path"));
     var base: u8[>..] = []; resolve(cfg, p, base);
-    if !::is_dir(base) { out.append("not a directory: "); out.append(base); return false; }
+    var phys: u8[>..] = [];
+    let fd = open_target(cfg, base, phys, out);
+    if fd == tpath::AT_LINK { return false; }
+    let is_dir = fd == tpath::AT_SHUT_DIR || (fd >= 0 && sys::fd_kind(fd) == 2);
+    sys::fd_close(fd);
+    if !is_dir { out.append("not a directory: "); out.append(base); return false; }
     let by_name = find(pat, "/") < 0;
     let start = out.len;
     var n = 0;
-    walk_files(base) { full, rel =>
+    walk_files(phys) { full, rel =>
         let m = if by_name { glob_match(pat, basename(rel)) } else { glob_match(pat, rel) };
         if m { out.append(rel); out.push('\n'); n++; }
         if out.len - start >= MAX_OUT { walk_stop = true; }
     };
+    if walk_link { out.resize(start, 0); changed(base, out); return false; }
     truncate(out, start);
     if n == 0 { out.append("no files matched"); }
     return true;
@@ -523,15 +607,19 @@ fn t_glob(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
 
 fn t_ls(cfg: const jc::Config&, root: json::Node?, out: u8[>..]&) -> bool {
     let p, _hp = json::as_string(json::member(root, "path"));
-    var base:  u8[>..] = []; resolve(cfg, p, base);
-    var names: u8[>..] = [];
-    if !::list_dir(base, names) { out.append("cannot list directory: "); out.append(base); return false; }
+    var base: u8[>..] = []; resolve(cfg, p, base);
+    var phys: u8[>..] = [];
+    let fd = open_target(cfg, base, phys, out);
+    if fd == tpath::AT_LINK { return false; }
+    var ents: u8[>..] = [];
+    let listed = fd >= 0 && sys::fd_list(fd, ents) == 1;
+    sys::fd_close(fd);
+    if !listed { out.append("cannot list directory: "); out.append(base); return false; }
     let start = out.len;
-    each_split(names, '\n') { nm =>
-        if nm.len > 0 {
-            var full: u8[>..] = []; full.append(base); full.push('/'); full.append(nm);
-            out.append(nm);
-            if ::is_dir(full) { out.push('/'); }
+    each_split(ents, '\n') { e =>
+        if e.len > 1 {
+            out.append(e[1..]);
+            if e[0] == 'd' || e[0] == 'L' { out.push('/'); }
             out.push('\n');
         }
     };
@@ -771,6 +859,12 @@ fn todo_lines(out: u8[>..]&) {
 // Executes tool `name` with JSON object `input`. Appends output to out.
 // Returns true on success, false if the result is an error (out holds the message).
 fn exec(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>..]&) -> bool {
+    outside.clear();
+    let ok = run_tool(cfg, name, input, out);
+    granted.clear();   // what the gate approved was this one call
+    return ok;
+}
+fn run_tool(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>..]&) -> bool {
     if mcp::owns(name) { return mcp::exec(cfg, name, input, out); }
     if name == mcpload::NAME && mcpload::on() { return mcpload::exec(input, out); }
     if name == "subagent" { return subagent::exec(cfg, input, out); }

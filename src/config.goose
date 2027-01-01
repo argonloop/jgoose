@@ -15,7 +15,6 @@ import src.inj;
 import src.proof;
 import src.pqcrypto;
 import src.tools_path;
-import src.gitinfo;
 
 // allow: comma-separated tools pre-approved for the session (--allow, used by subagents to inherit grants).
 // stdin_typed: of a prompt read from stdin (-p -), the first bytes that a user typed (--stdin-typed N). Not in the help:
@@ -49,13 +48,17 @@ fn absolute(raw: const u8[:], out: u8[>..]&) {
 // The physical spelling of an absolute normalized path, as far as it exists. A dangling link stays as it is spelled.
 fn real(p: const u8[:], out: u8[>..]&) { if !tpath::canon(p, out) { out.append(p); } }
 
-// True when the data directory lies inside the project: at or below the working directory, or at or below the git
-// toplevel above it. Everything in it would then come with a clone (config.json with its base_url, the trust store,
-// hooks.json, mcp.json, JGOOSE.md, commands, rules, sessions), so jgoose does not start and reads none of it: main
-// asks first, and why is what it says. The default ~/.jgoose is the user's own in every layout, also with the home
-// directory as project or as a git repository. Decided on resolved paths: a link into the project is inside it.
+// True when the data directory lies inside the project: at or below the working directory, or at or below a folder
+// above it that holds a .git entry. Everything in it would then come with a clone (config.json with its base_url, the
+// trust store, hooks.json, mcp.json, JGOOSE.md, commands, rules, sessions), so jgoose does not start and reads none of
+// it: main asks first, and why is what it says. The default ~/.jgoose is the user's own in every layout, also with the
+// home directory as project or as a git repository. Decided on resolved paths: a link into the project is inside it.
 // A link that leads nowhere cannot be resolved, and a tool could later create its target inside the project: that
 // counts as inside too.
+// Every .git entry counts, whatever it is: a directory, a file, a link, a repository or not. What git, or jgoose's own
+// reading of .git (gitinfo), makes of it is not asked: a tree can bring an entry that nothing can read and that hides
+// the repository around it, and "no repository found" must never mean "no project". A submodule lies in its
+// superproject this way too.
 fn home_in_project(why: u8[>..]&) -> bool {
     var set: u8[>..] = [];
     guard ::env("JGOOSE_HOME", set) && set.len > 0 else { return false; }   // the default, and nothing to look up
@@ -73,18 +76,28 @@ fn home_in_project(why: u8[>..]&) -> bool {
     }
     var wd:  u8[>..] = []; sys::getcwd(wd);
     var prj: u8[>..] = []; real(wd, prj);
-    if !tpath::under(h, prj) {
-        prj.clear(); gitinfo::toplevel(wd, prj);
-        // The home directory kept in git (dotfiles) is no project that a clone brings: what lies in it is the user's own.
-        var hm: u8[>..] = []; var rh: u8[>..] = [];
-        if ::env("HOME", hm) && hm.len > 0 { var ah: u8[>..] = []; absolute(hm, ah); real(ah, rh); }
-        guard prj.len > 0 && prj != rh && tpath::under(h, prj) else { return false; }
+    // The home directory kept in git (dotfiles) is no project that a clone brings: what lies in it is the user's own.
+    var hm: u8[>..] = []; var rh: u8[>..] = [];
+    if ::env("HOME", hm) && hm.len > 0 { var ah: u8[>..] = []; absolute(hm, ah); real(ah, rh); }
+    // Up from the start directory. Only a folder the data directory is in or below is looked at.
+    var start = true;
+    loop {
+        if tpath::under(h, prj) && (start || (prj != rh && has_dot_git(prj))) { break; }
+        guard prj.len > 1 else { return false; }
+        let k = rfind(prj, "/");
+        prj.resize(max(k, 1), 0); start = false;
     }
     why.append(str("the data directory ", home));
     if !tpath::under(home, prj) { why.append(str(" (", h, ")")); }   // reached through a link: say where it leads
     why.append(str(" is inside the project ", prj, ": its config.json, trust store and sessions would come with a clone of the project, so jgoose does not start. ",
                    "Set JGOOSE_HOME to a folder outside the project, or unset it to use ~/.jgoose."));
     return true;
+}
+
+// True if dir holds an entry named .git, of any kind. A link that leads nowhere is one too.
+fn has_dot_git(dir: const u8[:]) -> bool {
+    let p = str(dir, "/.git");
+    return ::is_dir(p) || ::file_exists(p) || tpath::is_link(p);
 }
 
 // A relative JGOOSE_HOME counts from the directory jgoose starts in. A jgoose started from here in another directory

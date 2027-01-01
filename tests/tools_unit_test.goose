@@ -101,17 +101,19 @@ fn main() {
     check(tools::lower_eq("<SCRIPT>", 0, "<script") && tools::lower_eq("x<Br>", 1, "<br") && !tools::lower_eq("<b", 0, "<br") && !tools::lower_eq("abc", 0, "abd"), "lower_eq");
 
     // ---- walk_files ----
+    // The walk opens its root without following a link, so it is given the physical path (/tmp is a link on macOS).
+    var WR:   u8[>..] = []; sys::realpath(str(D, "/w"), WR);
     var seen: u8[>..] = []; var n = 0;
-    tools::walk_files(str(D, "/w")) { full, rel =>
+    tools::walk_files(WR) { full, rel =>
         n++; seen.append(rel); seen.push('\n');
-        check(full == str(D, "/w/", rel), str("walk full path ", rel));
+        check(full == str(WR, "/", rel), str("walk full path ", rel));
     };
     check(find(seen, "a.txt\n") >= 0 && find(seen, "sub/b.rs\n") >= 0 && find(seen, "sub/deep/c.rs\n") >= 0, "walk_files finds nested files");
     check(find(seen, ".git") < 0 && find(seen, "node_modules") < 0 && find(seen, "target") < 0, "walk_files skips .git/target/node_modules");
     // A directory symlink to an ancestor must not make the walk loop forever.
     sh(str("ln -s ", D, "/w ", D, "/w/sub/loop"));
     var lnk: u8[>..] = []; var ln = 0;
-    tools::walk_files(str(D, "/w")) { full, rel => ln++; if (ln < 5000) { lnk.append(rel); lnk.push('\n'); } };
+    tools::walk_files(WR) { full, rel => ln++; if (ln < 5000) { lnk.append(rel); lnk.push('\n'); } };
     check(find(lnk, "sub/b.rs\n") >= 0 && find(lnk, "loop/") < 0 && ln < 100, "walk_files does not follow directory symlinks");
     sh(str("rm ", D, "/w/sub/loop"));
     var nm: i64 = 0; tools::walk_files(str(D, "/missing")) { f, r => nm++; };

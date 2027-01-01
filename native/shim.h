@@ -1382,4 +1382,139 @@ static int32_t jc_at_unlink(sl_u8 root, sl_u8 rel) {
     free(p);
     return why;
 }
+
+/* ---- Reading a checked path without following a symbolic link (read, grep, glob, ls) ----
+   The read-only tools judge the physical path of their target (inside the project, or outside and approved) and
+   must then read exactly that. So the path is walked down from "/" one component at a time with O_NOFOLLOW, and
+   a folder is listed and its entries are opened through its descriptor, never by a path, which would be resolved
+   a second time. Folders on the way are opened for passing through only, as a path lookup passes them: they need
+   not be readable.
+   An open returns the descriptor, or -1 a symbolic link is on the way (the tree changed after the check),
+   -2 a file is there that cannot be opened, -3 nothing is there, -4 a folder is there that cannot be opened. */
+#include <dirent.h>
+#if defined(O_SEARCH)
+#define JC_AT_PASS (O_SEARCH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+#elif defined(O_PATH)
+#define JC_AT_PASS (O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+#elif defined(__O_PATH)   /* glibc names it so without _GNU_SOURCE */
+#define JC_AT_PASS (__O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+#else
+#define JC_AT_PASS JC_AT_DIR
+#endif
+/* Opens rel (cut up in place) below the open folder d0, for reading. d0 stays open. */
+static int jc_fd_walk(int d0, char *rel) {
+    int d = d0;
+    for (char *s = rel;;) {
+        char *e = strchr(s, '/');
+        if (e) *e = 0;
+        int n = -1, res = -3;
+        if (!*s || !strcmp(s, ".") || !strcmp(s, "..")) res = -2;   /* would not stay below d0 */
+        else if ((n = openat(d, s, e ? JC_AT_PASS : O_RDONLY | O_NOFOLLOW | O_CLOEXEC)) < 0) {
+            struct stat st;
+            if (fstatat(d, s, &st, AT_SYMLINK_NOFOLLOW) != 0) res = -3;
+            else if (S_ISLNK(st.st_mode)) res = -1;
+            else if (!e) res = S_ISDIR(st.st_mode) ? -4 : -2;   /* on the way it is nothing one can pass: -3 */
+        }
+        if (d != d0) close(d);
+        if (n < 0) return res;
+        if (!e) return n;
+        d = n;
+        s = e + 1;
+    }
+}
+/* Opens the file or folder at the absolute path. */
+static int32_t jc_at_open(sl_u8 path) {
+    if (path.len <= 0 || path.data[0] != '/' || memchr(path.data, 0, (size_t)path.len)) return -3;
+    int root = open("/", path.len == 1 ? O_RDONLY | O_CLOEXEC : JC_AT_PASS);
+    if (root < 0) return -4;
+    if (path.len == 1) return root;
+    char *p = jc_cstr(path);
+    int fd = jc_fd_walk(root, p + 1);
+    close(root);
+    free(p);
+    return fd;
+}
+/* Opens the file or folder rel below the open folder dfd. */
+static int32_t jc_fd_open(int32_t dfd, sl_u8 rel) {
+    if (rel.len <= 0 || memchr(rel.data, 0, (size_t)rel.len)) return -3;
+    char *p = jc_cstr(rel);
+    int fd = jc_fd_walk(dfd, p);
+    free(p);
+    return fd;
+}
+/* 2 a folder, 1 anything else, 0 not an open descriptor. */
+static int32_t jc_fd_kind(int32_t fd) {
+    struct stat st;
+    if (fstat(fd, &st) != 0) return 0;
+    return S_ISDIR(st.st_mode) ? 2 : 1;
+}
+/* Appends what is left to read of fd, at most max bytes (all of it if max < 0). Returns the bytes appended,
+   -1 on a read error (a folder is one). */
+static int64_t jc_fd_read(int32_t fd, int64_t max, gs_rref out) {
+    char buf[65536];
+    int64_t got = 0;
+    while (max < 0 || got < max) {
+        size_t n = (max < 0 || max - got > (int64_t)sizeof buf) ? sizeof buf : (size_t)(max - got);
+        ssize_t r = read(fd, buf, n);
+        if (r < 0 && errno == EINTR) continue;
+        if (r < 0) return -1;
+        if (r == 0) break;
+        gs_bld_append(out, buf, (size_t)r);
+        got += r;
+    }
+    return got;
+}
+static int jc_ent_order(const void *a, const void *b) { return strcmp(*(const char *const *)a + 1, *(const char *const *)b + 1); }
+/* Appends the entries of the open folder dfd but "." and "..", one line each: a letter for what it is ('d' folder,
+   'l' symbolic link, 'L' symbolic link to a folder, 'f' anything else), then its name. In bytewise order of the
+   names and without a name that holds a newline, as stdlib `list_dir` lists them. 1 done, 0 failed (nothing
+   appended). No entry is opened, and only a link is looked through, to tell 'L' from 'l'. */
+static int32_t jc_fd_list(int32_t dfd, gs_rref out) {
+    int fd = fcntl(dfd, F_DUPFD_CLOEXEC, 3);
+    DIR *d = fd < 0 ? NULL : fdopendir(fd);
+    if (!d) { if (fd >= 0) close(fd); return 0; }
+    rewinddir(d);   /* the copy shares its position with dfd */
+    char *text = NULL;
+    size_t len = 0, cap = 0, count = 0;
+    int ok = 1;
+    for (;;) {
+        errno = 0;
+        struct dirent *e = readdir(d);
+        if (!e) { ok = errno == 0; break; }
+        const char *w = e->d_name;
+        if (w[0] == '.' && (!w[1] || (w[1] == '.' && !w[2]))) continue;
+        size_t n = strlen(w);
+        if (memchr(w, '\n', n)) continue;
+        struct stat st;
+        unsigned char t = e->d_type;
+        if (t == DT_UNKNOWN && fstatat(fd, w, &st, AT_SYMLINK_NOFOLLOW) == 0) t = S_ISDIR(st.st_mode) ? DT_DIR : S_ISLNK(st.st_mode) ? DT_LNK : DT_REG;
+        char kind = t == DT_DIR ? 'd' : t != DT_LNK ? 'f' : (fstatat(fd, w, &st, 0) == 0 && S_ISDIR(st.st_mode)) ? 'L' : 'l';
+        if (len + n + 2 > cap) {
+            cap = cap ? cap * 2 : 4096;
+            while (cap < len + n + 2) cap *= 2;
+            char *grown = (char *)realloc(text, cap);
+            if (!grown) { ok = 0; break; }
+            text = grown;
+        }
+        text[len] = kind;
+        memcpy(text + len + 1, w, n + 1);
+        len += n + 2;
+        count++;
+    }
+    closedir(d);
+    const char **v = ok && count ? (const char **)malloc(count * sizeof *v) : NULL;
+    if (count && !v) ok = 0;
+    if (v) {
+        size_t i = 0;
+        for (size_t at = 0; at < len; at += strlen(text + at) + 1) v[i++] = text + at;
+        qsort(v, count, sizeof *v, jc_ent_order);
+        for (i = 0; i < count; i++) {
+            gs_bld_append(out, v[i], strlen(v[i]));
+            gs_bld_append(out, "\n", 1);
+        }
+        free(v);
+    }
+    free(text);
+    return ok ? 1 : 0;
+}
 #endif

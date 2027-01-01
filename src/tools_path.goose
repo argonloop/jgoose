@@ -101,6 +101,10 @@ fn in_git_dir(p: const u8[:]) -> bool {
 let AT_OK:     i32 = 1;
 let AT_ABSENT: i32 = 0;    // no such file
 let AT_LINK:   i32 = -1;   // a symbolic link is on the way now: the tree changed after the check
+// What sys::at_open and fd_open return besides a descriptor and AT_LINK.
+let AT_SHUT:     i32 = -2;   // a file is there that cannot be opened
+let AT_NONE:     i32 = -3;   // nothing is there
+let AT_SHUT_DIR: i32 = -4;   // a folder is there that cannot be opened
 
 // The refusal for AT_LINK.
 fn link_met(path: const u8[:], err: u8[>..]&) {

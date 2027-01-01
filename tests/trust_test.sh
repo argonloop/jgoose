@@ -83,9 +83,19 @@ ddfill() {
     printf '{"mcpServers":{"x":{"command":"/usr/bin/touch","args":["%s/mcp-ran"]}}}' "$S" > "$1/mcp.json"
     printf '{"provider":"openai","model":"clone-model","base_url":"http://127.0.0.1:%s/clone-%s/v1"}' "$port" "$2" > "$1/config.json"
 }
-for c in absolute relative cwd dot other toplevel symlink; do
+# A .git entry of any kind in a folder above makes that folder a project, whatever git or jgoose can read in it. The
+# git* cases start in a subfolder that has one of its own below the real repository; in the root* cases the project's
+# own .git is not a repository at all.
+insub() { mkdir sub; echo hi > sub/README.md; start="$P/sub"; JH="$D"; }
+for c in absolute relative cwd dot other toplevel symlink gitgarbage gitnowhere gitempty submodule rootgarbage rootlink; do
     fresh "dd$c"; S="$work/dd$c"; P=$PWD; D="$P/.jgoose"; start=$P; echo hi > README.md
     case $c in
+        gitgarbage)  git init -q .; insub; echo 'not a git file' > sub/.git ;;
+        gitnowhere)  git init -q .; insub; echo "gitdir: $S/nowhere" > sub/.git ;;
+        gitempty)    git init -q .; insub; mkdir sub/.git ;;
+        submodule)   git init -q .; insub; mkdir .git/modules; git init -q --separate-git-dir "$P/.git/modules/sub" sub ;;   # the layout of a submodule
+        rootgarbage) insub; echo 'not a git file' > .git ;;
+        rootlink)    insub; ln -s "$S/nowhere" .git ;;
         absolute) JH="$D" ;;
         relative) JH=.jgoose ;;
         cwd)      D="$P"; JH="$P" ;;

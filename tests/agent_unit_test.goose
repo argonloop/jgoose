@@ -9,6 +9,7 @@ import src.sys;
 import src.agent;
 import src.agent_compact;
 import src.agent_memory;
+import src.tools_path;
 import src.undo;
 import src.hooks;
 import src.subagent;
@@ -136,6 +137,32 @@ fn main() {
     check(starts_with(ld, str("\n\n# Instructions from ", D, "/w/AGENTS.md\n\nagents rules\n\n# Instructions from ", D, "/w/CLAUDE.md\n\n")), "load headers + trim_end");
     check(find(ld, "\n... (truncated)") >= 0 && find(ld, "global mem") >= 0 && ld.len < 60000 + 2000, "load caps per file");
     ::delete_file(str(D, "/w/CLAUDE.md"));
+    // a project file is read where the check found it, and never through a link that appears later
+    {
+        let W = str(D, "/w");
+        var rw: u8[>..] = []; amem::real(W, rw);
+        sh(str("mkdir -p ", D, "/out ", W, "/docs && printf OUTSIDE_MARK > ", D, "/out/secret.md && printf inner > ", W, "/docs/inner.md && printf plain > ", W, "/race.md"));
+        sh(str("ln -s docs/inner.md ", W, "/in.md && ln -s ", D, "/out/secret.md ", W, "/out.md"));
+        var t: u8[>..] = [];
+        check(amem::read_in(rw, str(W, "/in.md"), t) == tpath::AT_OK && t == "inner", str("read_in: a link that stays inside is read: ", t));
+        t.clear(); amem::pending.clear();
+        check(amem::read_in(rw, str(W, "/out.md"), t) == tpath::AT_LINK && t.len == 0 && find(amem::pending, "/w/out.md: ") > 0, "read_in: a link out of the directory is skipped and noted");
+        t.clear();
+        check(amem::read_in(rw, str(W, "/none.md"), t) == tpath::AT_ABSENT && t.len == 0, "read_in: no such file");
+        var rel: u8[>..] = [];
+        check(amem::below(rw, str(W, "/in.md"), rel) && rel == "docs/inner.md", str("below: the physical path under the directory: ", rel));
+        sh(str("ln -sfn ", D, "/out/secret.md ", W, "/in.md"));   // the link is turned outside after the check
+        t.clear(); amem::pending.clear();
+        check(amem::read_below(rw, rel, str(W, "/in.md"), t) == tpath::AT_OK && t == "inner" && amem::pending.len == 0, str("the file that was checked is the one read: ", t));
+        rel.clear();
+        check(amem::below(rw, str(W, "/race.md"), rel) && rel == "race.md", "below: a plain file");
+        sh(str("ln -sfn ", D, "/out/secret.md ", W, "/race.md"));   // the checked file itself becomes a link out
+        t.clear();
+        check(amem::read_below(rw, rel, str(W, "/race.md"), t) == tpath::AT_LINK && t.len == 0 && find(amem::pending, "/w/race.md: ") > 0, str("a link that appears after the check is not followed, and is noted: ", t));
+        rel.clear();
+        check(!amem::below(rw, str(D, "/out/secret.md"), rel) && rel.len == 0, "below: a path outside the directory");
+        sh(str("rm -f ", W, "/in.md ", W, "/out.md ", W, "/race.md")); amem::pending.clear();
+    }
     var ei: u8[>..] = []; amem::env_info(cfg, ei);
     check(find(ei, "\nDate: 20") >= 0 && find(ei, "\nOS: ") >= 0 && find(ei, str("Working directory: ", D, "/w")) >= 0 && find(ei, "Git: not a repository") >= 0, "env_info");
 

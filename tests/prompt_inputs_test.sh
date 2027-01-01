@@ -92,4 +92,55 @@ has "$l" "my deploy" && ! has "$l" "(project)" && ! has "$l" "repo deploy"; chec
 out=$(repl "/help projonly"); has "$out" "/projonly (project)"; check $? "/help <name> says so too" "$out"
 out=$(repl "/help deploy"); has "$out" "my deploy" && ! has "$out" "(project)"; check $? "/help deploy shows the user's command" "$out"
 
+# ---- a project file that is swapped for a link after it was checked ----
+# AGENTS.md is a named pipe, so jgoose waits in it until this test writes. CLAUDE.md is an ordinary file until jgoose
+# has opened the pipe and a link to the outside file from then on: what is read must be what was checked.
+mkdir -p "$work/p6" && cd "$work/p6"
+mkfifo AGENTS.md; echo "INSIDE_RULES_RACE" > CLAUDE.md
+: > "$log"
+"$bin" -p hello </dev/null >/dev/null 2>"$work/race.err" &
+jpid=$!
+( sleep 60; kill $jpid 2>/dev/null ) & dog=$!
+python3 - AGENTS.md CLAUDE.md "$work/outside/secret.txt" <<'EOF'
+import os, sys, time
+pipe, victim, outside = sys.argv[1:]
+end = time.time() + 30
+while True:
+    try:
+        fd = os.open(pipe, os.O_WRONLY | os.O_NONBLOCK)   # fails until jgoose has the pipe open for reading
+        break
+    except OSError:
+        if time.time() > end: sys.exit(1)
+        time.sleep(0.01)
+os.symlink(outside, victim + ".new"); os.rename(victim + ".new", victim)
+os.write(fd, b"PIPE_RULES_RACE\n"); os.close(fd)
+EOF
+prc=$?
+[ $prc = 0 ] || kill $jpid 2>/dev/null
+wait $jpid 2>/dev/null
+kill $dog 2>/dev/null; wait $dog 2>/dev/null
+check $prc "  (jgoose waited in the pipe)"
+grep -q 'PIPE_RULES_RACE' "$log"; check $? "  (and went on to send the request)"
+! grep -q 'OUTSIDE_SECRET_0003' "$log"; check $? "an instruction file that became a link out of the project after its check is not read"
+[ "$(grep -c 'skipped .*/p6/CLAUDE.md' "$work/race.err")" = 1 ]; check $? "and is reported as skipped" "$(cat "$work/race.err")"
+
+# ---- #note goes through the boundary of the file tools ----
+mkdir -p "$work/p7" && cd "$work/p7"
+echo "OUTSIDE_NOTES_ORIG" > "$work/outside/notes.txt"
+ln -s "$work/outside/notes.txt" JGOOSE.md
+out=$(repl "#leak this")
+[ "$(cat "$work/outside/notes.txt")" = "OUTSIDE_NOTES_ORIG" ]; check $? "#note does not write a file outside the project through a JGOOSE.md link" "$(cat "$work/outside/notes.txt")"
+has "$out" "refused: " && has "$out" "outside the working directory" && ! has "$out" "noted in"; check $? "and prints the refusal" "$out"
+rm JGOOSE.md; ln -s "$work/outside/new-notes.txt" JGOOSE.md
+out=$(repl "#leak this")
+[ ! -e "$work/outside/new-notes.txt" ] && has "$out" "refused: "; check $? "nor creates one through a link to a file that is not there yet" "$out"
+rm JGOOSE.md
+out=$(repl "#first note")
+[ "$(cat JGOOSE.md 2>&1)" = "$(printf '# JGOOSE.md\n\nProject notes for jgoose.\n- first note')" ] && has "$out" "noted in"; check $? "#note creates a missing JGOOSE.md" "$out"
+out=$(repl "#second note")
+[ "$(tail -2 JGOOSE.md)" = "$(printf -- '- first note\n- second note')" ]; check $? "#note appends to a plain JGOOSE.md" "$(cat JGOOSE.md)"
+mkdir docs && mv JGOOSE.md docs/notes.md && ln -s docs/notes.md JGOOSE.md
+out=$(repl "#third note")
+[ -L JGOOSE.md ] && [ "$(tail -1 docs/notes.md)" = "- third note" ] && [ "$(wc -l < docs/notes.md | tr -d ' ')" = 6 ]; check $? "#note through a link inside the project changes the target and keeps the link" "$out"
+
 if [ $fails = 0 ]; then echo "ALL PASS"; else echo "$fails FAILED"; exit 1; fi

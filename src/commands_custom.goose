@@ -5,6 +5,7 @@ import os;
 import src.types;
 import src.ui;
 import src.agent_memory;
+import src.tools_path;
 
 let USER:    i32 = 1;   // where a command comes from: the user's own directory
 let PROJECT: i32 = 2;   // or a directory of the project
@@ -50,7 +51,8 @@ fn valid(n: const u8[:]) -> bool {
 }
 
 // Appends "name\torigin\tdescription\n" for every custom command (first definition wins); origin is "user" or "project".
-// A project file that leaves the project through a symlink is not read (amem::skip; the caller reports it).
+// A project file is read where it really is below the project (amem::read_in), as find_from does; one that leaves
+// the project through a symlink is left out (amem::skip has noted it; the caller reports it).
 fn list(cfg: const jc::Config&, out: u8[>..]&) {
     var seen: u8[>..] = []; seen.push('\n');
     var ds:   u8[>..] = []; dirs(cfg, ds);
@@ -65,13 +67,13 @@ fn list(cfg: const jc::Config&, out: u8[>..]&) {
             let n = it[..it.len - 3];
             guard valid(n) && find(seen, str("\n", n, "\n")) < 0;
             let path = str(d, "/", it);
-            if !mine && ::file_exists(path) && !amem::within(rc, path) { amem::skip(path); }
-            else {
-                seen.append(n); seen.push('\n');
-                var text: u8[>..] = []; ::read_file(path, text);
-                var desc: u8[>..] = []; var body: u8[>..] = []; parse(text, desc, body);
-                out.append(str(n, if mine { "\tuser\t" } else { "\tproject\t" }, desc, "\n"));
-            }
+            var text: u8[>..] = [];
+            var r = tpath::AT_OK;
+            if mine { ::read_file(path, text); } else if ::file_exists(path) { r = amem::read_in(rc, path, text); }
+            guard r != tpath::AT_LINK;
+            seen.append(n); seen.push('\n');
+            var desc: u8[>..] = []; var body: u8[>..] = []; parse(text, desc, body);
+            out.append(str(n, if mine { "\tuser\t" } else { "\tproject\t" }, desc, "\n"));
         };
     };
 }
@@ -86,14 +88,14 @@ fn find_from(cfg: const jc::Config&, name: const u8[:], desc: u8[>..]&, body: u8
         guard from == 0 && it.len > 0;
         at++;
         let path = str(it, "/", name, ".md");
-        var inside = true;
-        if at != USER && ::file_exists(path) {
-            var rc: u8[>..] = []; amem::real(cfg.cwd, rc);
-            inside = amem::within(rc, path);
-            if !inside { amem::skip(path); }
-        }
         var text: u8[>..] = [];
-        if inside && ::read_file(path, text) { parse(text, desc, body); from = if at == USER { USER } else { PROJECT }; }
+        var got = false;
+        if at == USER { got = ::read_file(path, text); }
+        else if ::file_exists(path) {
+            var rc: u8[>..] = []; amem::real(cfg.cwd, rc);
+            got = amem::read_in(rc, path, text) == tpath::AT_OK;
+        }
+        if got { parse(text, desc, body); from = if at == USER { USER } else { PROJECT }; }
     };
     amem::report();
     return from;

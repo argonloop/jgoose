@@ -130,7 +130,9 @@ out=$("$bin" -p hi 2>&1 </dev/null); none; check $? "no filter or fsmonitor of a
 # ---- what must go on working
 repo needed; echo '*.dat filter=need' > .gitattributes; echo original > payload.dat; git add -A; git commit -qm files
 git config filter.need.clean "$work/p/needed"; git config filter.need.smudge "$work/p/needed"; git config filter.need.required true
-out=$(say '/try WRITE a | WRITE b' '/compare drop'); none && ! has "$out" "running 2 approaches" && has "$out" "filter" && has "$out" "failed" && has "$out" "global git config"
+# Where it fails depends on the clock: the status check needs the clean filter only when the file is as new as the
+# index (same second), else the checkout of the first worktree needs the smudge filter. Both say the same.
+out=$(say '/try WRITE a | WRITE b' '/compare drop'); none && has "$out" "filter" && has "$out" "failed" && has "$out" "global git config"
 check $? "a filter the repository requires is not skipped: the command fails and says why" "$(hits)$out"
 echo changed > payload.dat; r=$("$bin" -p hi --until true --json 2>/dev/null </dev/null | sed -n 's/.*"receipt":"\([^"]*\)".*/\1/p')
 none && grep -q '"files_known":false' "$r"; check $? "and a receipt does not claim to know the changed files" "$(hits)$(cat "$r" 2>&1)"

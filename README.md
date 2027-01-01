@@ -114,7 +114,7 @@ git diff | jgoose -p - --model anthropic/claude-sonnet-5.5@openrouter
 |---|---|
 | `--provider P` | `openrouter`, `anthropic`, `claude` (OAuth via CLI) or `openai` |
 | `--model M` | model id, or `id@provider` |
-| `-p PROMPT` | headless: print only the final answer (`-` reads stdin); in a terminal, text is shown as it arrives |
+| `-p PROMPT` | headless: print only the final answer (`-` reads stdin); in a terminal, text is shown as it arrives. `@file` is read only in a `PROMPT` you type, never in text from stdin |
 | `--json` | headless, JSON output |
 | `--stream-json` | headless, one JSON event per line while the reply arrives |
 | `--yes`, `-y` | run every tool without asking (see [injection guard](docs/unattended.md#injection-guard) for the exception) |
@@ -132,8 +132,10 @@ jgoose watch 'src/*.goose' -p "run the tests and fix failures" --yes   # rerun o
 jgoose hook install pre-commit                      # review `git diff --cached`; a reply starting with BLOCK stops the commit
 jgoose hook uninstall pre-commit                    # never touches a hook jgoose did not write (unless --force)
 jgoose ssh devbox -p "check disk usage"             # copies (same OS/arch) or installs jgoose on devbox, runs it there
-jgoose ssh --forward-keys devbox                    # also sends your API key env vars (they travel over ssh)
+jgoose ssh --forward-keys devbox                    # also gives the jgoose on devbox your API key env vars
 ```
+
+`--forward-keys` sends the keys through the ssh connection itself, never on a command line: no process list shows them, on your machine or on the host. While the session runs they are in the environment of the jgoose on the host. Just before it starts they are in a file in `~/.jgoose` there that only your account can read; the session deletes it first thing. Whoever controls the host, or your account on it, can read the keys.
 
 ## Features
 
@@ -282,7 +284,7 @@ A linked device can read new messages of the whole Signal account. Read [docs/se
 
 `max_tokens` is the reply limit a session starts with. When a reply is cut off at it, which is common with models that think first, jgoose raises the limit (up to 65,536) for the rest of the session and repeats or continues the reply.
 
-Environment variables: `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` for keys. These keys are for jgoose's own requests: commands the model runs, checks (`--until`, `/try --check`, `jgoose bench`), builds, `git`, hooks and MCP servers do not get them (an MCP server gets the variables of its own `env` block). Nor do the installer and Homebrew that `jgoose update` runs, or the `ssh` of `jgoose ssh`. A `!cmd` you type does. `JGOOSE_KEEP_KEYS=1` passes them on to all of them, for example to a check that calls a provider itself. Without the sandbox a command can still read what your account can read, such as a key in your shell profile. `JGOOSE_PROVIDER`, `JGOOSE_MODEL` and `JGOOSE_BASE_URL` override the config file, with any OpenAI-compatible endpoint accepted as the base URL. `JGOOSE_HOME` changes the data directory, which defaults to `~/.jgoose`; a relative path counts from the directory jgoose starts in. Keep it outside the projects you open: with a project's own `.jgoose` as data directory, its `hooks.json` and `mcp.json` still need `/hooks trust` and `/mcp trust`, but the trust store and `config.json` there would come with a clone too. `SSL_CERT_FILE` points to a custom CA bundle. `JGOOSE_PQ_TLS` sets the post-quantum TLS policy (see below). The `JGOOSE_SIGNAL_*` variables are described under [Signal](#signal). `NO_COLOR`, set to any non-empty value, turns colors off in the chat window and in plain mode.
+Environment variables: `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` for keys. These keys are for jgoose's own requests: commands the model runs, checks (`--until`, `/try --check`, `jgoose bench`), builds, `git`, hooks and MCP servers do not get them (an MCP server gets the variables of its own `env` block). Nor do the installer and Homebrew that `jgoose update` runs, or the `ssh` of `jgoose ssh`. A `!cmd` you type does. `JGOOSE_KEEP_KEYS=1` passes them on to all of them, for example to a check that calls a provider itself. Without the sandbox a command can still read what your account can read, such as a key in your shell profile. `JGOOSE_PROVIDER`, `JGOOSE_MODEL` and `JGOOSE_BASE_URL` override the config file, with any OpenAI-compatible endpoint accepted as the base URL. `JGOOSE_HOME` changes the data directory, which defaults to `~/.jgoose`; a relative path counts from the directory jgoose starts in. It must lie outside the project: jgoose does not start when the data directory is the directory you start in, a folder below it, or anywhere in the git repository around it, because its `config.json`, trust store, hooks, MCP servers and sessions would then come with a clone. A home directory that is itself a git repository (dotfiles) does not count as that repository, so `JGOOSE_HOME=~/.config/jgoose` works from the folders below your home. Links are followed first, and a link that leads nowhere is refused as well. The message names both folders, `jgoose doctor` reports it as a failed check, and `--version` and `--help` still answer. The default `~/.jgoose` is always accepted, also when you work in your home directory or keep it in git. `SSL_CERT_FILE` points to a custom CA bundle. `JGOOSE_PQ_TLS` sets the post-quantum TLS policy (see below). The `JGOOSE_SIGNAL_*` variables are described under [Signal](#signal). `NO_COLOR`, set to any non-empty value, turns colors off in the chat window and in plain mode.
 
 ### Local models, spend cap and model router
 

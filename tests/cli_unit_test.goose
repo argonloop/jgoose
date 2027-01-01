@@ -31,11 +31,13 @@ fn main() {
     check(c == "ssh -t 'dev box' '$HOME/.jgoose/bin/jgoose '\\''-p'\\'' '\\''fix it'\\''\\'\\'''\\''s bug'\\'''", "ssh command quotes host and args twice");
     let k: u8[..32][2] = ["jgoose", "ssh"];
     var c2: u8[>..] = [];
-    clicmd::ssh_command(c2, "h", k, 2, "OPENAI_API_KEY=sk-1\n");
-    check(c2 == "ssh -t 'h' 'OPENAI_API_KEY='\\''sk-1'\\'' $HOME/.jgoose/bin/jgoose'", "forwarded keys prefix the remote command");
-    var c3: u8[>..] = [];
-    clicmd::ssh_command(c3, "h", k, 2, "");
-    check(find(c3, "API_KEY") < 0, "no keys without --forward-keys");
+    clicmd::ssh_command(c2, "h", k, 2, "");
+    check(c2 == "ssh -t 'h' '$HOME/.jgoose/bin/jgoose'", "no key file without --forward-keys");
+    // the name of the key file is what the host answered: only mktemp's "fwd." + 8 letters or digits is one
+    check(clicmd::key_file_name("fwd.aB3dE6gH"), "a key file name as mktemp makes it");
+    for bad in ["", "fwd.", "fwd.abcdefg", "fwd.abcdefghi", "xwd.abcdefgh", "fwd.abc/efgh", "fwd.abc efgh", "fwd.abc;efgh", "fwd.$(id)xxx", "fwd.`id`xxxx", "fwd.abcdefg\n", "fwd.abc'efgh", "fwd.abcd.fgh"] {
+        check(!clicmd::key_file_name(bad), str("not a key file name: ", bad));
+    }
 
     // ---- hook script ----
     var hs: u8[>..] = []; clicmd::hook_script(hs, "/bin/jgoose", "review");

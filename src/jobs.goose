@@ -85,12 +85,13 @@ fn runner(cfg: const jc::Config&, id: const u8[:]) -> i32 {
 
 fn start(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
     var task: u8[>..] = []; var args: u8[>..] = []; var free = false;
+    var typed = true;   // a task read from a pipe (-p -) is not what the user typed: its @paths attach nothing
     var i = 0;
     while i < argv.len {
         let a = argv[i];
         if a == "-p" {
             guard i + 1 < argv.len else { out.append("missing value for -p\n"); return false; }
-            if argv[i + 1] == "-" { ::read_stdin(task); } else { task.append(argv[i + 1]); }
+            if argv[i + 1] == "-" { ::read_stdin(task); typed = false; } else { task.append(argv[i + 1]); }
             i += 2; continue;
         }
         for bad in ["--json", "--resume", "--session", "--continue", "--plain", "--print"] { if a == bad { out.append(str(a, " cannot be used with bg\n")); return false; } }
@@ -98,6 +99,7 @@ fn start(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
         args.push(' '); mcprpc::shell_quote(args, a); i++;
     }
     guard trim(task).len > 0 else { out.append("usage: jgoose bg -p TASK [--yes] [--until CMD] [--budget USD] [--model M] ...\n"); return false; }
+    if typed { args.append(str(" --stdin-typed ", task.len)); }   // for the runner's jgoose, which gets the task on stdin
     var id: u8[>..] = []; session::new_id(id);
     let d = dir_of(cfg, id);
     ::make_dir(cfg.home); ::make_dir(str(cfg.home, "/jobs")); ::make_dir(d);

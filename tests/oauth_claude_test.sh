@@ -8,8 +8,8 @@ trap 'rm -rf "$work"' EXIT
 export HOME=$work JGOOSE_HOME=$work/jgoose PATH="$work:$PATH"
 unset JGOOSE_PROVIDER JGOOSE_MODEL JGOOSE_BASE_URL CLAUDE_CODE_OAUTH_TOKEN
 export ANTHROPIC_API_KEY=dummy
-cd "$work"
-cat > claude <<'PY'
+mkdir "$work/proj"; cd "$work/proj"   # the data directory lies beside the project, never in it
+cat > "$work/claude" <<'PY'
 #!/usr/bin/env python3
 import json, os, sys, pathlib
 args = sys.argv[1:]
@@ -43,10 +43,10 @@ else:
         reply = dict(text='', tool='read', arguments=json.dumps(dict(file_path='fixture.txt')))
     print(json.dumps(dict(type='result', structured_output=reply, usage=dict(input_tokens=12, output_tokens=5))))
 PY
-chmod +x claude
+chmod +x "$work/claude"
 echo 'fixture content' > fixture.txt
 printf '/login claude\n/quit\n' | CANCEL=1 "$bin" --plain >log 2>&1
-[ ! -f signed_in ] && [ ! -f "$JGOOSE_HOME/config.json" ] || exit 1
+[ ! -f "$HOME/signed_in" ] && [ ! -f "$JGOOSE_HOME/config.json" ] || exit 1
 printf '/login claude\n/auth\n/quit\n' | "$bin" --plain >log 2>&1
 grep -q 'Signed in: claude' log
 grep -q 'claude:     signed in' log

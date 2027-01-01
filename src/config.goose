@@ -15,9 +15,12 @@ import src.inj;
 import src.proof;
 import src.pqcrypto;
 import src.tools_path;
+import src.gitinfo;
 
 // allow: comma-separated tools pre-approved for the session (--allow, used by subagents to inherit grants).
-struct Args { resume: u8[..64], allow: u8[..512] = "", list_sessions: bool, help: bool, version: bool, tls_info: bool = false, plain: bool, print: bool = false, json: bool = false, stream: bool = false, stdin_read: bool = false, session: u8[..64] = "", go_on: bool = false, prompt: u8[>..] }
+// stdin_typed: of a prompt read from stdin (-p -), the first bytes that a user typed (--stdin-typed N). Not in the help:
+// it is how a jgoose that passes on what its user typed (/try, bg) says so. Text in a pipe cannot set a flag.
+struct Args { resume: u8[..64], allow: u8[..512] = "", list_sessions: bool, help: bool, version: bool, tls_info: bool = false, plain: bool, print: bool = false, json: bool = false, stream: bool = false, stdin_read: bool = false, stdin_typed: i64 = 0, session: u8[..64] = "", go_on: bool = false, prompt: u8[>..] }
 fn new_args() -> Args { return Args { resume: [], list_sessions: false, help: false, version: false, plain: false, prompt: [] }; }
 // Context window in tokens set by the user ("context_window" in config.json or JGOOSE_CONTEXT_WINDOW), 0 = not set.
 // For models whose window jgoose cannot look up, above all local ones.
@@ -31,11 +34,66 @@ fn new_config() -> jc::Config { return jc::Config { provider: [], model: [], api
 // Links are left as they are spelled, so paths shown to the user stay the ones they set; who compares resolves.
 fn home_dir(out: u8[>..]&) {
     var raw: u8[>..] = [];
-    if !::env("JGOOSE_HOME", raw) || raw.len == 0 { raw.clear(); ::env("HOME", raw); raw.append("/.jgoose"); }
+    if ::env("JGOOSE_HOME", raw) && raw.len > 0 { absolute(raw, out); } else { default_home(out); }
+}
+
+fn default_home(out: u8[>..]&) { var h: u8[>..] = []; ::env("HOME", h); absolute(str(h, "/.jgoose"), out); }
+
+fn absolute(raw: const u8[:], out: u8[>..]&) {
     var abs: u8[>..] = [];
     if raw[0] != '/' { sys::getcwd(abs); abs.push('/'); }
     abs.append(raw);
     tpath::norm(abs, out);
+}
+
+// The physical spelling of an absolute normalized path, as far as it exists. A dangling link stays as it is spelled.
+fn real(p: const u8[:], out: u8[>..]&) { if !tpath::canon(p, out) { out.append(p); } }
+
+// True when the data directory lies inside the project: at or below the working directory, or at or below the git
+// toplevel above it. Everything in it would then come with a clone (config.json with its base_url, the trust store,
+// hooks.json, mcp.json, JGOOSE.md, commands, rules, sessions), so jgoose does not start and reads none of it: main
+// asks first, and why is what it says. The default ~/.jgoose is the user's own in every layout, also with the home
+// directory as project or as a git repository. Decided on resolved paths: a link into the project is inside it.
+// A link that leads nowhere cannot be resolved, and a tool could later create its target inside the project: that
+// counts as inside too.
+fn home_in_project(why: u8[>..]&) -> bool {
+    var set: u8[>..] = [];
+    guard ::env("JGOOSE_HOME", set) && set.len > 0 else { return false; }   // the default, and nothing to look up
+    var home: u8[>..] = []; home_dir(home);
+    var h:    u8[>..] = [];
+    let known = tpath::canon(home, h);
+    if !known { h.append(home); }
+    var dh: u8[>..] = []; default_home(dh);
+    var d:  u8[>..] = []; real(dh, d);
+    guard h != d else { return false; }
+    guard known else {
+        why.append(str("the data directory ", home, " cannot be resolved (a link on the way to it leads nowhere?), so jgoose cannot tell that it lies outside the project and does not start. ",
+                       "Set JGOOSE_HOME to a folder outside the project, or unset it to use ~/.jgoose."));
+        return true;
+    }
+    var wd:  u8[>..] = []; sys::getcwd(wd);
+    var prj: u8[>..] = []; real(wd, prj);
+    if !tpath::under(h, prj) {
+        prj.clear(); gitinfo::toplevel(wd, prj);
+        // The home directory kept in git (dotfiles) is no project that a clone brings: what lies in it is the user's own.
+        var hm: u8[>..] = []; var rh: u8[>..] = [];
+        if ::env("HOME", hm) && hm.len > 0 { var ah: u8[>..] = []; absolute(hm, ah); real(ah, rh); }
+        guard prj.len > 0 && prj != rh && tpath::under(h, prj) else { return false; }
+    }
+    why.append(str("the data directory ", home));
+    if !tpath::under(home, prj) { why.append(str(" (", h, ")")); }   // reached through a link: say where it leads
+    why.append(str(" is inside the project ", prj, ": its config.json, trust store and sessions would come with a clone of the project, so jgoose does not start. ",
+                   "Set JGOOSE_HOME to a folder outside the project, or unset it to use ~/.jgoose."));
+    return true;
+}
+
+// A relative JGOOSE_HOME counts from the directory jgoose starts in. A jgoose started from here in another directory
+// (a /try or replay worktree) would count from there and get a folder inside the project: it gets the absolute path.
+fn export_home() {
+    var raw: u8[>..] = [];
+    guard ::env("JGOOSE_HOME", raw) && raw.len > 0 && raw[0] != '/' else { return; }
+    var abs: u8[>..] = []; absolute(raw, abs);
+    sys::setenv("JGOOSE_HOME", abs);
 }
 
 // Only the jgoose home directory, for subcommands that need no provider.
@@ -114,7 +172,7 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
     var i = 1;
     while i < argv.len {
         let a = argv[i];
-        let need = a == "--provider" || a == "--model" || a == "--resume" || a == "-p" || a == "--mode" || a == "--allow" || a == "--budget" || a == "--until" || a == "--until-max" || a == "--session";
+        let need = a == "--provider" || a == "--model" || a == "--resume" || a == "-p" || a == "--mode" || a == "--allow" || a == "--budget" || a == "--until" || a == "--until-max" || a == "--session" || a == "--stdin-typed";
         if need && i + 1 >= argv.len { err.append(str("missing value for ", a)); return false; }
         if a == "--provider" { flag_provider.append(argv[i + 1]); i += 2; }
         else if a == "--model" { flag_model.append(argv[i + 1]); i += 2; }
@@ -151,6 +209,11 @@ fn load_from<A>(cfg: jc::Config&, args: Args&, argv: const A&, err: u8[>..]&) ->
         else if a == "--session" {
             guard argv[i + 1].len > 0 && argv[i + 1].len <= 64 else { err.append("bad --session id"); return false; }
             args.session.clear(); args.session.append(argv[i + 1]); i += 2;
+        }
+        else if a == "--stdin-typed" {
+            let n, ok = parse_int(argv[i + 1]);
+            guard ok && n >= 0 else { err.append(str("bad --stdin-typed: ", argv[i + 1])); return false; }
+            args.stdin_typed = n; i += 2;
         }
         else if a == "--continue" { args.go_on = true; i++; }
         else if a == "--no-guard" { inj::off = true; sys::setenv("JGOOSE_GUARD", "off"); i++; }
@@ -288,7 +351,7 @@ fn usage() {
     print("  --model M      model name");
     print("  --resume ID    continue a saved session");
     print("  --sessions     list saved sessions");
-    print("  -p PROMPT      headless: print only the final answer, live in a terminal (PROMPT '-' reads stdin; piped stdin is added as context)");
+    print("  -p PROMPT      headless: print only the final answer, live in a terminal (PROMPT '-' reads stdin; piped stdin is added as context; @file only in a typed PROMPT)");
     print("  --print        headless with the positional prompt");
     print("  --json         headless, print one JSON object {result, session, model, usage, cost_usd, is_error}");
     print("  --stream-json  headless, print one JSON event per line as the reply arrives; the last one is the result");

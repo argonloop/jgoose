@@ -211,15 +211,64 @@ fn same_platform(local_uname: const u8[:], remote_uname: const u8[:]) -> bool {
 }
 
 let KEY_VARS = "ANTHROPIC_API_KEY,OPENAI_API_KEY,OPENROUTER_API_KEY";
+// --forward-keys: a key is never part of a command line, here or on the host. The keys go through the stdin of a first
+// ssh into a private file there, and the session takes them from that file. Fixed texts for the host's sh:
+// KEY_STASH puts the "NAME=value" lines of stdin in a new file only the user can read and prints its name.
+let KEY_STASH = "umask 077; d=\"$HOME/.jgoose\"; mkdir -p \"$d\" && f=$(mktemp \"$d/fwd.XXXXXXXX\") || exit 1; cat > \"$f\" || { rm -f \"$f\"; exit 1; }; printf \"%s\\n\" \"${f##*/}\"";
+// KEY_LOAD ($1: that name, then the arguments of jgoose) deletes the file before anything else, then puts its lines in
+// the environment as they are, nothing in them is evaluated, and becomes jgoose.
+let KEY_LOAD = "f=\"$HOME/.jgoose/$1\"; shift; exec 3< \"$f\" || exit 1; rm -f \"$f\"; while IFS= read -r l <&3; do export \"$l\"; done; exec 3<&-; exec \"$HOME/.jgoose/bin/jgoose\" \"$@\"";
+let KEY_DROP = "rm \"$HOME/.jgoose/$1\"";   // fails if the file is gone: the session took it
 
-// The final interactive command: ssh -t host '[K=V ...] ~/.jgoose/bin/jgoose args...'. keys: "K=V\n" lines.
-fn ssh_command<A>(out: u8[>..]&, host: const u8[:], args: const A&, from: i64, keys: const u8[:]) {
+// The host's login shell can be any shell: the texts above run in sh.
+fn remote_sh(script: const u8[:]) -> u8[>..] {
+    var r: u8[>..] = []; r.append("exec sh -c "); sq(r, script);
+    return r;
+}
+
+// Is s a name KEY_STASH can print? It comes from the host: only what mktemp makes of "fwd.XXXXXXXX" gets near a shell.
+fn key_file_name(s: const u8[:]) -> bool {
+    guard s.len == 12 && starts_with(s, "fwd.") else { return false; }
+    for c in s[4..] {
+        guard (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') else { return false; }
+    }
+    return true;
+}
+
+// The first connection of --forward-keys. keys: "NAME=value\n" lines. name: the file in ~/.jgoose on host that holds them now.
+fn stash_keys(host: const u8[:], keys: const u8[:], name: u8[>..]&) -> bool {
+    var c: u8[>..] = []; c.append("exec ssh -o BatchMode=yes "); sq(c, host); c.push(' '); sq(c, remote_sh(KEY_STASH));
+    let h = sys::proc_open(c, "", 1);   // without the keys in its environment, like every ssh here
+    guard h >= 0 else { err("cannot start ssh"); return false; }
+    let sent = sys::proc_write(h, keys); sys::proc_close_stdin(h);
+    var o: u8[>..] = [];
+    while sys::proc_read(h, 200, o) == 1 {}
+    let code = sys::proc_exit_code(h); sys::proc_close(h);
+    guard sent == 0 && code == 0 else { err(str("cannot send the keys to ", host, ", nothing was started: ", trim(o))); return false; }
+    each_split(o, '\n') { if key_file_name(it) { name.clear(); name.append(it); } };   // ssh may print lines of its own
+    guard name.len > 0 else {
+        err(str("unexpected answer from ", host, " when it stored the keys, nothing was started. A file ~/.jgoose/fwd.* there may hold them: remove it"));
+        return false;
+    }
+    return true;
+}
+
+// The session ended with ssh's own error code, 255: a key file that is still there means it never started. One try
+// to remove it. A session that was cut off later, or ended with 255 itself, has deleted the file: nothing to say then.
+fn drop_keys(host: const u8[:], name: const u8[:]) {
+    var r = remote_sh(KEY_DROP); r.append(" sh "); sq(r, name);
+    var c: u8[>..] = []; c.append("ssh -o BatchMode=yes -o ConnectTimeout=10 "); sq(c, host); c.push(' '); sq(c, r);
+    var o: u8[>..] = [];
+    let code = capture(c, o);
+    if code == 0 { err(str("the session did not start; removed the key file from ", host)); }
+    else if code == 255 { err(str(host, " cannot be reached. If the session never started, your keys may still be in ~/.jgoose/", name, " there: remove that file")); }
+}
+
+// The final interactive command: ssh -t host '~/.jgoose/bin/jgoose args...'. keyfile: the name stash_keys gave, "" without keys.
+fn ssh_command<A>(out: u8[>..]&, host: const u8[:], args: const A&, from: i64, keyfile: const u8[:]) {
     var remote: u8[>..] = [];
-    each_split(keys, '\n') {
-        let eq = find(it, "=");
-        if eq > 0 { remote.append(it[0..eq]); remote.push('='); sq(remote, it[eq + 1..]); remote.push(' '); }
-    };
-    remote.append("$HOME/.jgoose/bin/jgoose");
+    if keyfile.len > 0 { remote.append(remote_sh(KEY_LOAD)); remote.append(" sh "); sq(remote, keyfile); }
+    else { remote.append("$HOME/.jgoose/bin/jgoose"); }
     var i = from;
     while i < args.len { remote.push(' '); sq(remote, args[i]); i++; }
     out.append("ssh -t "); sq(out, host); out.push(' '); sq(out, remote);
@@ -271,15 +320,22 @@ fn ssh<A>(argv: const A&) -> i32 {
     }
     guard host.len > 0 else { err("usage: jgoose ssh [--forward-keys] <host> [jgoose args...]"); return 2; }
     guard ensure_remote(host) else { return 1; }
-    var keys: u8[>..] = [];
+    var name: u8[>..] = [];
     if fwd {
+        var keys: u8[>..] = [];
         each_split(KEY_VARS, ',') {
             var v: u8[>..] = [];
-            if ::env(it, v) && v.len > 0 { keys.append(it); keys.push('='); keys.append(v); keys.push('\n'); }
+            if ::env(it, v) && v.len > 0 {
+                if find(v, "\n") >= 0 { err(str(it, " has a line break in it and is not forwarded")); }
+                else { keys.append(it); keys.push('='); keys.append(v); keys.push('\n'); }
+            }
         };
-        ::write_stderr("jgoose: warning: forwarding API keys over ssh (visible to the remote host and its process list)\n");
+        ::write_stderr(str("jgoose: warning: forwarding API keys over ssh: ", host, " gets them (in the environment of the jgoose it runs, and for a moment in a private file in ~/.jgoose there)\n"));
+        guard keys.len == 0 || stash_keys(host, keys, name) else { return 1; }
     }
     var cmd: u8[>..] = [];
-    ssh_command(cmd, host, argv, i, keys);
-    return shell(cmd);
+    ssh_command(cmd, host, argv, i, name);
+    let code = shell(cmd);
+    if name.len > 0 && code == 255 { drop_keys(host, name); }
+    return code;
 }

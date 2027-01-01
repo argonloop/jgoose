@@ -322,24 +322,19 @@ fn main() {
     ::write_file(PF, "{\"hooks\":{} }");
     tw = hooks::trust_text(cfg, "{\"hooks\":{} }");
     check(tw && !hooks::project_trusted(cfg), "an untagged line from an older version no longer trusts project hooks");
-    // whose file: decided on resolved paths. A data directory that is the project's .jgoose holds project files.
+    // whose file: decided on resolved paths. The home directory as project: its .jgoose is the default data directory,
+    // so the one file is the user's own under every spelling, and listed once. (No other data directory may lie in
+    // the project: jgoose does not start with one, see trust_test.sh.)
     ::write_file(PF, "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"ls\",\"hooks\":[{\"command\":\"exit 2\"}]}]}}");
     sh(str("mkdir ", D, "/w/x && ln -s ", D, "/w ", D, "/wl"));
     for sp in ["/w/.jgoose", "/w/x/../.jgoose/", "/wl/.jgoose"] {
         let spelling = str(D, sp);
         var ci = jc::Config { provider: "anthropic", model: "fake", api_key: "k", base_url: "", max_tokens: 100, cwd: [], home: [], session_id: "s1", auto_approve: false, mode: jc::MODE_NORMAL, verbose: false };
         ci.cwd.append(str(D, "/w")); ci.home.append(spelling);
-        var f1: u8[>..] = []; hooks::files(ci, f1);
-        var u1: u8[>..] = []; hooks::untrusted_notice(ci, u1);
-        var r1: u8[>..] = [];
-        check(f1 == str(PF, "\n") && hooks::is_project(ci, PF) && hooks::overlap(ci, "mcp.json") == hooks::PROJECT && find(u1, "are not trusted") >= 0 && hooks::pre_tool(ci, "ls", "{}", r1),
-              str("a data directory in the project does not make its hooks.json the user's own: ", spelling, " -> ", f1));
-        // the one layout where it is: the project is the home directory and the data directory the default ~/.jgoose
-        var hm0: u8[>..] = []; ::env("HOME", hm0);
-        sys::setenv("HOME", str(D, "/wl"));
         var f2: u8[>..] = []; hooks::files(ci, f2);
-        check(f2 == str(spelling, "/hooks.json\n") && !hooks::is_project(ci, PF) && hooks::overlap(ci, "mcp.json") == hooks::OWN && !hooks::pre_tool(ci, "ls", "{}", r1), str("the home directory as project: ~/.jgoose is the user's own: ", f2));
-        sys::setenv("HOME", hm0);
+        var u2: u8[>..] = []; hooks::untrusted_notice(ci, u2);
+        var r1: u8[>..] = [];
+        check(f2 == str(spelling, "/hooks.json\n") && u2 == "" && !hooks::is_project(ci, PF) && hooks::overlap(ci, "mcp.json") == hooks::OWN && !hooks::pre_tool(ci, "ls", "{}", r1), str("the home directory as project: ~/.jgoose is the user's own: ", f2));
     }
     // a link in the project to the user's own file is still the user's own, and listed once
     ::delete_file(PF);

@@ -293,12 +293,13 @@ fn run_try(cfg: const jc::Config&, history: const jc::Msg[:], arg0: const u8[:])
         let gp = trim(o); gds.push(GitDir { p: if gp.len <= 1024 { gp } else { "" } });
         var p: u8[>..] = [];
         p.append(str("Implement this approach: ", a));
+        let typed = p.len;   // the approach is what the user typed: its @files are attached. Not the goal, a message as it was sent
         if g.len > 0 { p.append(str("\n\nGoal: ", g)); }
         p.append("\n\nWork only in the current directory. If the project has tests, run them and report the result in one line starting with \"Tests:\".");
         ::write_file(str(d, "/", i, ".prompt"), p);
         ::write_file(str(d, "/", i, ".prompt.approach"), a);
         var cmd: u8[>..] = [];
-        cmd.append("exec "); sq(exe, cmd); cmd.append(" -p - --json --yes --model "); sq(cfg.model, cmd);
+        cmd.append("exec "); sq(exe, cmd); cmd.append(str(" -p - --stdin-typed ", typed, " --json --yes --model ")); sq(cfg.model, cmd);
         // Nobody is asked before a child's commands run, so they are sandboxed unless the user chose otherwise.
         if sandbox::mode == sandbox::OFF && !sandbox::chosen { cmd.append(" --sandbox"); }
         cmd.append(str(" < ../", i, ".prompt > ../", i, ".json 2> ../", i, ".err"));

@@ -12,7 +12,9 @@ All notable changes to this project are documented here. The format follows [Kee
 - `/git` and the clean-worktree checks of `/try`, `/compare keep`, `/shed` and `jgoose fleet` no longer report uncommitted changes inside submodules.
 - `/try` and `jgoose replay` commit a run that read untrusted content when the only filter is in the repository's own config, because it is not run. They still refuse when a filter of your own config is not plain git-lfs.
 - `/hooks trust` and `/mcp trust` refuse a file that is not a JSON configuration and say why.
-- A relative `JGOOSE_HOME` counts from the directory jgoose starts in.
+- A relative `JGOOSE_HOME` counts from the directory jgoose starts in, also for the jgoose that `/try`, `jgoose replay` and `jgoose improve` start in a worktree. Before, they used a folder inside the project.
+- `jgoose ssh --forward-keys` makes one more ssh connection before the session. If the session cannot start, it removes the key file from the host and says so, or tells you which file to remove when the host cannot be reached. A key whose value contains a line break is left out, with a message.
+- `jgoose replay`, `jgoose bench`, `jgoose improve` and the agent fallback of `jgoose run` no longer scan their task text for `@file`.
 - A receipt says `files_known: false` when git could not list the changed files.
 
 ### Security
@@ -22,11 +24,12 @@ All notable changes to this project are documented here. The format follows [Kee
 - `write`, `edit` and `multiedit` write the file that was checked. A folder swapped for a symbolic link between the check and the write is no longer followed: the call is refused.
 - `edit` and `multiedit` no longer read a file they may not write. A target outside the working directory gets the same refusal whatever it contains. Before, the answer told whether `old_string` occurred in it.
 - `/undo` checks every path again before it restores or deletes a file. A file that is no longer inside the working directory, or whose folder became a symbolic link to elsewhere, is left alone and listed.
-- A data directory placed inside the project (`JGOOSE_HOME=$PWD/.jgoose`, `.jgoose` or another spelling of that folder) no longer makes the project's `hooks.json` and `mcp.json` count as your own: they need `/hooks trust` and `/mcp trust`. With a relative `JGOOSE_HOME`, file tools can no longer write the trust store, `config.json` or sessions.
+- jgoose no longer starts when its data directory (`JGOOSE_HOME`) lies inside the project: the directory you start in, a folder below it, or anywhere in the git repository around it, links followed. Its `config.json`, trust store, hooks, MCP servers and sessions would come with a clone. It exits with code 2 and names both folders, `jgoose doctor` shows it as a failed check, and `--version` and `--help` still answer. The default `~/.jgoose` is not affected, and a home directory that is itself a git repository does not count as the project. A `JGOOSE_HOME` that is a link leading nowhere is refused as well.
 - `/hooks trust` and `/mcp trust` are recorded separately, so trusting a hooks file can no longer trust an MCP configuration. Project hooks trusted with an older version need `/hooks trust` once more.
 - `jgoose update` no longer passes your provider API keys to the installer or to Homebrew. The same holds for the `ssh` that `jgoose ssh` starts, `jgoose signal link`, the Claude sign-in and the program checks of `jgoose doctor`. `JGOOSE_KEEP_KEYS=1` passes them on as before.
 - A project `AGENTS.md`, `CLAUDE.md`, `JGOOSE.md` or custom command file that is a symbolic link to a file outside the project is no longer read. jgoose says once that it skipped it.
-- `@path` mentions in text piped into `jgoose -p` no longer attach files. Only the task you type is scanned for `@file`.
+- `@path` mentions in text piped into `jgoose -p`, or in a prompt read from stdin (`jgoose -p -`, `jgoose bg -p -`), no longer attach files. Only the task you type is scanned for `@file`, which includes a `/try` approach and the task after `jgoose bg -p`.
+- `jgoose ssh --forward-keys` no longer puts your API keys on a command line, where the process list of your machine and of the host showed them for the whole session. They go through the ssh connection into a file on the host that only your account can read, and the session deletes it before it starts.
 
 ## [0.10.0] - 2026-12-30
 

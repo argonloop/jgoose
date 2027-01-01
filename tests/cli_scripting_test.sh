@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e for the scripting surface: piped stdin context, `jgoose watch`, `jgoose hook`, `jgoose ssh` (offline parts).
+# e2e for the scripting surface: piped stdin context, `jgoose watch`, `jgoose hook`, `jgoose ssh` (offline parts, and against a stand-in for ssh).
 # Real ./jgoose against tests/fixtures/fake_provider.py. Run from repo root after `goose build jgoose.goose`.
 set -u
 . "$(dirname "$0")/fixtures/clean_env.sh"
@@ -43,6 +43,24 @@ grep -q '<stdin>\\nnote: see @link/id and @notes.txt\\nalso @' "$work/requests.l
 out=$(echo "piped @link/id" | "$bin" -p "look at @notes.txt" --json 2>/dev/null)
 [ "$(grep -o '<file path=' "$work/requests.log" | wc -l | tr -d ' ')" = 1 ] && grep -q '<file path=\\"notes.txt\\">\\nINPROJ_0014' "$work/requests.log"; check $? "@file typed after -p still attaches" "$out"
 grep -q '<stdin>\\npiped @link/id' "$work/requests.log"; check $? "next to the piped <stdin> block" "$out"
+# -p - reads the whole prompt from the pipe (git diff | jgoose -p -): it is piped text too, and attaches nothing
+for form in "" --json --stream-json; do
+    : > "$work/requests.log"
+    out=$(printf 'diff --git a/x b/x\n+see @notes.txt and @link/id\n+also @%s\n' "$work/outside/id" | "$bin" -p - $form 2>/dev/null)
+    ! grep -q '<file path=' "$work/requests.log"; check $? "-p - $form: @path in the piped prompt attaches no file" "$out"
+    ! grep -q 'OUTSIDE_KEY_0014' "$work/requests.log"; check $? "-p - $form: a file outside the project (absolute path, link) is not read from the piped prompt"
+    grep -q '"content": "diff --git a/x b/x\\n+see @notes.txt and @link/id\\n+also @[^"]*/outside/id\\n"}' "$work/requests.log"; check $? "-p - $form: the piped prompt reaches the model unchanged" "$out"
+done
+# --stdin-typed N (internal, for a jgoose that /try or bg starts): the first N bytes of the prompt on stdin are what the
+# user typed there and are scanned, the rest is not. It says nothing about the <stdin> block that comes with -p "task".
+: > "$work/requests.log"
+out=$(printf 'typed @notes.txt piped @link/id\n' | "$bin" -p - --stdin-typed 16 --json 2>/dev/null)
+[ "$(grep -o '<file path=' "$work/requests.log" | wc -l | tr -d ' ')" = 1 ] && grep -q '"content": "typed @notes.txt piped @link/id\\n\\n\\n<file path=\\"notes.txt\\">\\nINPROJ_0014' "$work/requests.log" && ! grep -q 'OUTSIDE_KEY_0014' "$work/requests.log"
+check $? "--stdin-typed N: only the first N bytes of the stdin prompt are scanned, and the text stays in order" "$out"
+: > "$work/requests.log"
+out=$(printf 'see @link/id and @notes.txt\n' | "$bin" -p "review this" --stdin-typed 999 --json 2>/dev/null)
+! grep -q '<file path=' "$work/requests.log" && grep -q '<stdin>\\nsee @link/id and @notes.txt' "$work/requests.log"; check $? "--stdin-typed does not make the piped <stdin> block of -p \"task\" scanned" "$out"
+out=$(printf 'x @notes.txt\n' | "$bin" -p - --stdin-typed some 2>&1); rc=$?; [ $rc = 2 ] && has "$out" "bad --stdin-typed"; check $? "--stdin-typed needs a byte count" "rc=$rc $out"
 
 # ---- watch ----
 mkdir -p w; echo one > w/a.txt
@@ -93,5 +111,103 @@ if ssh -o BatchMode=yes -o ConnectTimeout=3 localhost true 2>/dev/null; then
 else
     echo "skip ssh localhost (no non-interactive ssh)"
 fi
+
+# ---- ssh --forward-keys ----
+# A stand-in for ssh: the host "devbox" is a directory used as the remote home, and the remote command runs here with
+# sh -c. It records the argument vector and the names of the environment variables of every start.
+mkdir -p "$work/fakebin"
+cat > "$work/fakebin/ssh" <<'SH'
+#!/bin/bash
+{ printf 'argv:'; printf ' [%s]' "$@"; echo; } >> "$FAKE_SSH/calls"
+compgen -e >> "$FAKE_SSH/envnames"
+tty=0
+while [ $# -gt 0 ]; do case "$1" in -o) shift 2;; -t) tty=1; shift;; -*) shift;; *) break;; esac; done
+host=$1; shift
+[ ! -e "$FAKE_SSH/dead" ] || { echo "connection refused" >&2; exit 255; }
+mode=$(cat "$FAKE_SSH/mode" 2>/dev/null)
+mkdir -p "$FAKE_SSH/$host"; cd "$FAKE_SSH/$host" || exit 255; export HOME="$PWD"
+# setup: what ensure_remote asks. session: the interactive run. keys: any other connection, before or after the session.
+case "$*" in
+    "uname -sm") echo "Plan9 mips"; exit 0;;   # another platform: jgoose keeps the stub that is the host's jgoose
+    *"test -x"*) kind=setup;;
+    *) if [ $tty = 1 ]; then kind=session; else kind=keys; fi;;
+esac
+if [ $kind = keys ] && [ ! -e "$FAKE_SSH/session_seen" ]; then
+    case "$mode" in
+        fail1) echo "connection lost" >&2; exit 255;;
+        reply) cat > /dev/null; cat "$FAKE_SSH/reply"; exit 0;;
+    esac
+fi
+if [ $kind = session ]; then
+    touch "$FAKE_SSH/session_seen"
+    [ "$mode" != drop ] || touch "$FAKE_SSH/dead"   # the host took the keys and cannot be reached since
+    [ "$mode" != fail2 ] && [ "$mode" != drop ] || { echo "connection lost" >&2; exit 255; }
+fi
+/bin/sh -c "$*"   # not exec: like ssh, this process and its arguments stay for the whole session
+SH
+chmod +x "$work/fakebin/ssh"
+export FAKE_SSH="$work/hosts"
+# new_host [MODE]: a fresh devbox whose jgoose is a stub. It records what it was started with and what can be seen meanwhile.
+new_host() {
+    rm -rf "$FAKE_SSH" "$work"/pwn*; mkdir -p "$FAKE_SSH/devbox/.jgoose/bin"
+    cat > "$FAKE_SSH/devbox/.jgoose/bin/jgoose" <<'SH'
+#!/bin/sh
+s="$FAKE_SSH/session"; mkdir -p "$s"
+for a in "$@"; do printf '%s\n' "$a"; done > "$s/args"
+printf '%s' "${ANTHROPIC_API_KEY-unset}" > "$s/anthropic"; printf '%s' "${OPENAI_API_KEY-unset}" > "$s/openai"
+printf '%s' "${OPENROUTER_API_KEY-unset}" > "$s/openrouter"; printf '%s' "${ANTHROPIC_AUTH_TOKEN-unset}" > "$s/token"
+printf '%s' "${FWD_EXTRA-unset}" > "$s/extra"
+ls -A "$HOME/.jgoose" > "$s/ls"
+ps -A -ww -o args= > "$s/ps" 2>/dev/null
+if ( : <&3 ) 2>/dev/null; then echo open; else echo closed; fi > "$s/fd3"
+exit "$(cat "$FAKE_SSH/rc" 2>/dev/null || echo 0)"
+SH
+    chmod +x "$FAKE_SSH/devbox/.jgoose/bin/jgoose"
+    [ $# = 0 ] || echo "$1" > "$FAKE_SSH/mode"
+}
+K1='sk-ant-MARK1-0002'; K2='sk-MARK2-0002'
+# spaces at both ends, both quotes, expansions, command substitutions, separators, backslashes, patterns
+K3=$' MARK3-0002 \'sq\' "dq" $HOME ${x} `touch '"$work"$'/pwn1` $(touch '"$work"$'/pwn2); touch '"$work"$'/pwn3 & \\\\ \\n *?[a]~ #!|<>(){}=%s '
+jssh() { PATH="$work/fakebin:$PATH" HOME="$work/fakehome" ANTHROPIC_API_KEY="$K1" OPENAI_API_KEY="$K2" OPENROUTER_API_KEY="$K3" ANTHROPIC_AUTH_TOKEN=tok-MARK4-0002 "$bin" ssh "$@" </dev/null 3<&- 2>&1; }
+leaked() { grep -E 'MARK[1-4]-0002' "$@"; }
+left() { ls -A "$FAKE_SSH/devbox/.jgoose" | grep -v '^bin$'; }
+s="$FAKE_SSH/session"
+
+new_host; echo 7 > "$FAKE_SSH/rc"
+out=$(jssh --forward-keys devbox -p "it's a \"task\""); rc=$?
+[ -s "$FAKE_SSH/calls" ] && ! leaked "$FAKE_SSH/calls" >/dev/null; check $? "forwarded keys are in no argument vector of ssh" "$(leaked "$FAKE_SSH/calls" | cut -c1-300)"
+[ -s "$s/ps" ] && ! leaked "$s/ps" >/dev/null; check $? "nor in any command line while the session runs" "$(leaked "$s/ps" | cut -c1-300)"
+keyvars='ANTHROPIC_API_KEY|OPENAI_API_KEY|OPENROUTER_API_KEY|ANTHROPIC_AUTH_TOKEN'
+[ -s "$FAKE_SSH/envnames" ] && ! grep -qxE "$keyvars" "$FAKE_SSH/envnames"; check $? "ssh is started without the keys in its environment" "$(sort -u "$FAKE_SSH/envnames" | grep -xE "$keyvars")"
+[ "$(cat "$s/anthropic" 2>/dev/null)" = "$K1" ] && [ "$(cat "$s/openai")" = "$K2" ]; check $? "the jgoose on the host gets the forwarded keys" "$out"
+printf '%s' "$K3" | cmp -s - "$s/openrouter"; check $? "a key value full of shell syntax arrives unchanged" "$(cat "$s/openrouter" 2>&1)"
+[ -z "$(ls "$work"/pwn* 2>/dev/null)" ]; check $? "and no part of it is run, here or on the host" "$(ls "$work"/pwn* 2>&1)"
+[ "$(cat "$s/token" 2>/dev/null)" = unset ]; check $? "only the provider keys are forwarded"
+[ "$(cat "$s/ls" 2>/dev/null)" = bin ] && [ "$(cat "$s/fd3")" = closed ]; check $? "the key file is gone, and closed, when the session starts" "$(cat "$s/ls" "$s/fd3" 2>&1)"
+[ -z "$(left)" ]; check $? "nothing is left on the host afterwards" "$(left)"
+[ $rc = 7 ] && [ "$(cat "$s/args" 2>/dev/null)" = "$(printf '%s\n' -p "it's a \"task\"")" ]; check $? "arguments and the exit code pass through as before" "rc=$rc $(cat "$s/args" 2>&1)"
+has "$out" "warning: forwarding API keys" && ! has "$out" "process list"; check $? "the warning no longer speaks of a process list" "$out"
+
+new_host; out=$(jssh devbox -p x); rc=$?
+[ $rc = 0 ] && [ "$(cat "$s/anthropic" 2>/dev/null)$(cat "$s/openai")$(cat "$s/openrouter")" = unsetunsetunset ]; check $? "no key is sent without --forward-keys" "rc=$rc $out"
+[ "$(grep -c . "$FAKE_SSH/calls")" = 3 ] && [ "$(tail -1 "$FAKE_SSH/calls")" = "argv: [-t] [devbox] [\$HOME/.jgoose/bin/jgoose '-p' 'x']" ] && [ -z "$(left)" ]; check $? "and the connections are the ones of before: no key file" "$(cat "$FAKE_SSH/calls")"
+
+new_host fail1; out=$(jssh --forward-keys devbox); rc=$?
+[ $rc = 1 ] && has "$out" "cannot send the keys" && [ ! -e "$s" ] && ! grep -qF '[-t]' "$FAKE_SSH/calls"; check $? "keys that cannot be sent: nothing is started" "rc=$rc $out"
+new_host fail2; out=$(jssh --forward-keys devbox); rc=$?
+[ $rc = 255 ] && has "$out" "removed the key file" && [ ! -e "$s" ] && [ -z "$(left)" ]; check $? "a session that cannot be started: the key file is removed" "rc=$rc $out [$(left)]"
+new_host drop; out=$(jssh --forward-keys devbox); rc=$?
+[ $rc = 255 ] && has "$out" "may still be in ~/.jgoose/$(left)" && ! leaked <<<"$out" >/dev/null; check $? "a host that went away says which file still holds the keys" "rc=$rc $out [$(left)]"
+new_host; echo 255 > "$FAKE_SSH/rc"; out=$(jssh --forward-keys devbox); rc=$?
+[ $rc = 255 ] && ! has "$out" "key file" && [ -z "$(left)" ]; check $? "a session that ends with 255 itself is not taken for one that did not start" "rc=$rc $out"
+new_host; out=$(K2=$'sk-two\nFWD_EXTRA=1' jssh --forward-keys devbox); rc=$?
+[ $rc = 0 ] && has "$out" "OPENAI_API_KEY has a line break" && [ "$(cat "$s/openai")$(cat "$s/extra")" = unsetunset ] && [ "$(cat "$s/anthropic")" = "$K1" ]; check $? "a key with a line break is left out: it cannot set another variable on the host" "rc=$rc $out"
+# the name of the key file comes from the host: anything but what mktemp makes is refused before a shell sees it
+n=0
+for reply in "; touch $work/pwn4" "fwd.\$(touch $work/pwn5)" "../fwd.abcdefgh" "sub/fwd.abcdefgh" "/tmp/fwd.abcdefgh" "fwd.abcdefgh; touch $work/pwn6" ""; do
+    n=$((n+1)); new_host reply; printf '%s\n' "$reply" > "$FAKE_SSH/reply"
+    out=$(jssh --forward-keys devbox); rc=$?
+    [ $rc = 1 ] && has "$out" "unexpected answer" && [ ! -e "$s" ] && ! grep -qF '[-t]' "$FAKE_SSH/calls" && [ -z "$(ls "$work"/pwn* 2>/dev/null)" ]; check $? "a hostile key file name from the host is refused ($n)" "rc=$rc $out $(ls "$work"/pwn* 2>&1)"
+done
 
 if [ $fails = 0 ]; then echo "ALL PASS"; else echo "$fails FAILED"; exit 1; fi

@@ -167,8 +167,12 @@ fn report(out: u8[>..]&) -> i32 {
     check_env(envrow);
     var cfg = config::new_config(); var args = config::new_args(); var err: u8[>..] = [];
     let av = ["jgoose"];
-    let loaded = config::load_from(cfg, args, av, err);
-    if !loaded {
+    // A data directory inside the project stops every other command: said here, and nothing of it is read or checked.
+    var inside: u8[>..] = [];
+    if config::home_in_project(inside) {
+        var e: u8[>..] = []; tilde(inside, e);
+        row(out, "FAIL", "home", e);
+    } else if !config::load_from(cfg, args, av, err) {
         var e: u8[>..] = []; tilde(err, e);
         row(out, "FAIL", "config", e);
     } else {

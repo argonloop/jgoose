@@ -48,4 +48,16 @@ has "$out" "branched at message 1"; check $? "/branch 1" "$out"
 has "$out" "return with: /resume"; check $? "/branch prints how to return" "$out"
 has "$out" "(forked at message 1)"; check $? "/branch list shows tree" "$out"
 
+# an @file in an approach is what the user typed: the jgoose that runs the approach attaches it, images too. The goal is
+# the last message as it was sent, with the content of its files: it is not scanned again.
+mkdir -p "$work/outside"; echo OUTSIDE_0031 > "$work/outside/id"
+echo TRYNOTE_0031 > trynote.txt; printf 'PNGDATA_0031' > shot.png; printf 'more in @%s here\n' "$work/outside/id" > bait.txt
+git add -A && git commit -q -m files
+: > "$work/requests.log"
+out=$(printf 'the goal @bait.txt\n/try WRITE per @trynote.txt and @shot.png | WRITE second way\n/compare drop\n/quit\n' | "$bin" --plain --yes 2>&1)
+has "$out" "dropped 2 approaches" && grep -q 'Implement this approach: WRITE per @trynote.txt and @shot.png\\n\\nGoal: the goal @bait.txt.*<file path=\\"trynote.txt\\">\\nTRYNOTE_0031' "$work/requests.log"
+check $? "/try: an @file in an approach is attached for its run" "$out"
+grep -q "data:image/png;base64,$(printf 'PNGDATA_0031' | base64)" "$work/requests.log"; check $? "/try: an @image in an approach is attached for its run"
+grep -q 'Goal: the goal @bait.txt\\n\\n<file path=\\"bait.txt\\">' "$work/requests.log" && ! grep -q OUTSIDE_0031 "$work/requests.log"; check $? "/try: an @path inside the goal's file content attaches nothing"
+
 [ $fails = 0 ]

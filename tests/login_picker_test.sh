@@ -7,7 +7,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export HOME=$work JGOOSE_HOME=$work/jgoose
 unset JGOOSE_PROVIDER JGOOSE_MODEL JGOOSE_BASE_URL JGOOSE_OAUTH_CLIENT_ID JGOOSE_AZURE_CLIENT_ID
-cd "$work"
+mkdir "$work/proj"; cd "$work/proj"   # the data directory lies beside the project, never in it
 # The picker lists every provider.
 printf '/login\n\n/quit\n' | "$bin" --plain >log 2>&1
 grep -q 'Sign in with' log

@@ -243,6 +243,13 @@ if on jobs; then
     t0=$SECONDS; out=$( (ulimit -n 1024; exec 300>&1; "$bin" bg -p 'SEQ: [["bash",{"command":"sleep 5"}]]' --yes) 2>&1); [ $((SECONDS-t0)) -lt 4 ] && has "$out" "jobs"; check $? "a background run lets go of every open file of its caller" "$out"
     t0=$SECONDS; out=$( (ulimit -n 1024; exec 300>&1; ulimit -n 128; "$bin" bg -p 'SEQ: [["bash",{"command":"sleep 5"}]]' --yes) 2>&1); [ $((SECONDS-t0)) -lt 4 ] && has "$out" "jobs"; check $? "also one opened before the caller lowered its limit" "$out"
     id=$(new -p "it's; touch injected" --yes); until_state "$id" "done"; [ ! -e injected ]; check $? "the task text is never run by a shell"
+    # the task typed after bg -p is the user's, so its @file is attached; a task read from a pipe (bg -p -) is not scanned
+    echo BGNOTE_0031 > bgnote.txt; : > "$work/requests.log"
+    id=$(new -p 'look at @bgnote.txt' --yes); until_state "$id" "done"
+    grep -q '"content": "look at @bgnote.txt\\n\\n<file path=\\"bgnote.txt\\">\\nBGNOTE_0031' "$work/requests.log"; check $? "bg -p: an @file in the typed task is attached" "$("$bin" jobs log "$id")"
+    : > "$work/requests.log"
+    id=$(printf 'look at @bgnote.txt' | new -p - --yes); until_state "$id" "done"
+    grep -q '"content": "look at @bgnote.txt"' "$work/requests.log" && ! grep -q '<file path=' "$work/requests.log"; check $? "bg -p -: an @file in a piped task attaches nothing" "$("$bin" jobs log "$id")"
     "$bin" jobs remove "$id" >/dev/null && [ -z "$(state "$id")" ]; check $? "jobs remove"
 fi
 

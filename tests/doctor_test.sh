@@ -36,6 +36,13 @@ echo "$out" | grep -q "^FAIL .*home.*is not a folder" && ! has "$out" "does not 
 mkdir -p "$work/home2"; echo x > "$work/home2/sessions"
 out=$(JGOOSE_HOME="$work/home2" "$bin" doctor 2>&1); rc=$?
 echo "$out" | grep -q "^FAIL .*sessions is not a folder" && [ $rc = 1 ]; check $? "a sessions entry that is a file is a FAIL line" "rc=$rc $out"
+# a data directory inside the project stops jgoose: doctor says so as a failed check and reads nothing of it
+mkdir -p "$work/proj/.data"; echo '{"provider": "openai", ' > "$work/proj/.data/config.json"
+out=$(JGOOSE_HOME="$work/proj/.data" "$bin" doctor 2>&1); rc=$?
+echo "$out" | grep -q "^FAIL home: the data directory .*/proj/\.data.* is inside the project .*/proj: .*Set JGOOSE_HOME to a folder outside the project" && ! echo "$out" | grep -q "^FAIL config" \
+    && has "$out" "1 problem found" && [ $rc = 1 ] && [ ! -e "$work/proj/.data/sessions" ]
+check $? "a data directory inside the project is a FAIL line, exit 1, and its config.json is not read" "rc=$rc $out"
+rm -rf "$work/proj/.data"
 
 out=$(OPENAI_API_KEY= "$bin" doctor 2>&1); rc=$?
 echo "$out" | grep -q "^FAIL .*API key" && has "$out" "OPENAI_API_KEY" && [ $rc = 1 ]; check $? "a missing key is a FAIL line that names the variable, exit 1" "rc=$rc $out"

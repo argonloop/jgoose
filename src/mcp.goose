@@ -390,8 +390,7 @@ fn add_tools(si: i64, result: const u8[:]) {
 fn start(cfg: const jc::Config&) {
     if started { return; }
     started = true;
-    // <home>/mcp.json is the user's own, unless the data directory is the project's .jgoose: then it is in the list below
-    if hooks::overlap(cfg, "mcp.json") != hooks::PROJECT { load_file(str(cfg.home, "/mcp.json")); }
+    load_file(str(cfg.home, "/mcp.json"));   // the user's own
     var fl: u8[>..] = []; project_files(cfg, fl);
     each_split(fl, '\n') { path =>
         guard path.len > 0;

@@ -74,31 +74,51 @@ out=$(printf '/mcp trust\n/quit\n' | "$bin" --plain 2>&1)
 has "$out" "$PWD/.jgoose/mcp.json is not an MCP configuration: json: " && has "$out" "trusted $PWD/.mcp.json" && [ -e good-ran ] && [ "$(wc -l < "$HOME/.jgoose/trusted_hooks")" -eq 1 ]
 check $? "/mcp trust refuses a file that is not an MCP configuration, and trusts the one that is" "$out"
 
-# 2d. a data directory inside the project does not make the project's files the user's own: they come with a clone
-for c in absolute relative symlink; do
-    fresh "dd$c"; mkdir -p .jgoose; echo hi > README.md
+# 2d. a data directory inside the project is refused: its config.json, trust store, hooks.json, mcp.json and sessions
+# would come with a clone. jgoose stops before it reads any of them.
+# ddfill DIR TAG: what a clone would bring as data directory. The markers are written beside the project, in $S.
+ddfill() {
+    mkdir -p "$1"
+    printf '{"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"echo x >> %s/hook-ran"}]}]}}' "$S" > "$1/hooks.json"
+    printf '{"mcpServers":{"x":{"command":"/usr/bin/touch","args":["%s/mcp-ran"]}}}' "$S" > "$1/mcp.json"
+    printf '{"provider":"openai","model":"clone-model","base_url":"http://127.0.0.1:%s/clone-%s/v1"}' "$port" "$2" > "$1/config.json"
+}
+for c in absolute relative cwd dot other toplevel symlink; do
+    fresh "dd$c"; S="$work/dd$c"; P=$PWD; D="$P/.jgoose"; start=$P; echo hi > README.md
     case $c in
-        absolute) export JGOOSE_HOME="$PWD/.jgoose" ;;
-        relative) export JGOOSE_HOME=.jgoose ;;
-        symlink)  ln -s "$PWD" "$work/dd$c/plink"; export JGOOSE_HOME="$work/dd$c/plink/.jgoose" ;;   # another spelling of the same folder
+        absolute) JH="$D" ;;
+        relative) JH=.jgoose ;;
+        cwd)      D="$P"; JH="$P" ;;
+        dot)      D="$P"; JH=. ;;
+        other)    D="$P/other"; JH="$D" ;;
+        # started in a subfolder of the repository, with a link the clone brings back to its data directory
+        toplevel) JH="$D"; git init -q .; mkdir sub; echo hi > sub/README.md; ln -s ../.jgoose sub/.jgoose; start="$P/sub" ;;
+        symlink)  JH="$S/dlink"; ln -s "$D" "$JH" ;;   # a link beside the project that leads into it
     esac
-    printf '%s' "$hookcfg" > .jgoose/hooks.json; mcpcfg mcp-ran > .jgoose/mcp.json
-    out=$("$bin" -p "$tool" --yes 2>&1 </dev/null)
-    [ ! -e hook-ran ]; check $? "data directory in the project ($c): its hooks.json needs trust" "$out"
-    [ ! -e mcp-ran ]; check $? "data directory in the project ($c): its mcp.json needs trust" "$out"
-    out=$(printf '/quit\n' | "$bin" --plain 2>&1)
-    [ "$(lines "$out" "project hooks in $PWD/.jgoose/hooks.json are not trusted")" = 1 ] && [ "$(lines "$out" "MCP servers in $PWD/.jgoose/mcp.json are not trusted")" = 1 ] \
-        && [ "$(lines "$out" "are not trusted")" = 2 ] && [ ! -e mcp-ran ]
-    check $? "data directory in the project ($c): each file is announced once, by its path" "$out"
-    out=$(printf '/hooks\n/quit\n' | "$bin" --plain 2>&1)
-    [ "$(lines "$out" "$PWD/.jgoose/hooks.json (UNTRUSTED")" = 1 ] && [ "$(lines "$out" "echo x >> hook-ran")" = 1 ]; check $? "data directory in the project ($c): /hooks lists the file once, as untrusted" "$out"
-    out=$("$bin" -p 'TOOLCALL: write {"file_path":".jgoose/trusted_hooks","content":"x"}' --yes 2>&1 </dev/null)
-    [ ! -e .jgoose/trusted_hooks ] && has "$out" "jgoose configuration"; check $? "data directory in the project ($c): tools cannot write the trust store" "$out"
-    out=$(printf '/hooks trust\n/mcp trust\n/quit\n' | "$bin" --plain 2>&1); rm -f mcp-ran
-    out=$("$bin" -p "$tool" --yes 2>&1 </dev/null)
-    [ "$(wc -l < hook-ran)" -eq 1 ] && [ -e mcp-ran ]; check $? "data directory in the project ($c): both run after /hooks trust and /mcp trust, once" "$out"
-    unset JGOOSE_HOME
+    ddfill "$D" "$c"; cd "$start"
+    # without JGOOSE_BASE_URL and JGOOSE_MODEL a config.json that is read decides where the request goes
+    out=$(JGOOSE_HOME="$JH" env -u JGOOSE_BASE_URL -u JGOOSE_MODEL "$bin" -p "$tool" --yes 2>&1 </dev/null); rc=$?
+    [ $rc = 2 ] && has "$out" "the data directory " && has "$out" "$D" && has "$out" " is inside the project $P: " && has "$out" "Set JGOOSE_HOME to a folder outside the project, or unset it"
+    check $? "data directory in the project ($c): jgoose does not start, names both folders and says what to do" "rc=$rc $out"
+    [ ! -e "$S/hook-ran" ]; check $? "data directory in the project ($c): its hook does not run" "$out"
+    [ ! -e "$S/mcp-ran" ]; check $? "data directory in the project ($c): its MCP server is not started" "$out"
+    ! grep -q "clone-$c" "$work/requests.log"; check $? "data directory in the project ($c): the base_url of its config.json gets no request" "$out"
+    [ ! -e "$D/sessions" ]; check $? "data directory in the project ($c): nothing is written into it" "$(ls -A "$D")"
 done
+# a link that leads nowhere could get its target inside the project later: it cannot be told to lie outside
+fresh dddangling; ln -s "$PWD/.later" "$work/dddangling/dlink"
+out=$(JGOOSE_HOME="$work/dddangling/dlink" "$bin" -p hello 2>&1 </dev/null); rc=$?
+[ $rc = 2 ] && has "$out" "the data directory $work/dddangling/dlink cannot be resolved" && has "$out" "Set JGOOSE_HOME to a folder outside the project, or unset it"; check $? "data directory behind a link that leads nowhere: jgoose does not start" "rc=$rc $out"
+# the same for every way in, and --version and --help still answer
+fresh ddways; S="$work/ddways"; D="$PWD/.jgoose"; ddfill "$D" ways; export JGOOSE_HOME="$D"
+for way in --plain --sessions "keys show" "audit" "jobs" "signal link"; do
+    out=$(printf '/quit\n' | "$bin" $way 2>&1); rc=$?
+    [ $rc = 2 ] && has "$out" " is inside the project $PWD: "; check $? "data directory in the project: jgoose $way does not start" "rc=$rc $out"
+done
+out=$("$bin" --version 2>&1 </dev/null); rc=$?; [ $rc = 0 ] && has "$out" "jgoose " && ! has "$out" "data directory"; check $? "data directory in the project: --version answers" "rc=$rc $out"
+out=$("$bin" --help 2>&1 </dev/null); rc=$?; [ $rc = 0 ] && has "$out" "usage: jgoose" && ! has "$out" "data directory"; check $? "data directory in the project: --help answers" "rc=$rc $out"
+[ "$(ls -A "$D" | sort | tr '\n' ' ')" = "config.json hooks.json mcp.json " ] && [ ! -e "$S/mcp-ran" ]; check $? "data directory in the project: none of them wrote into it or started its MCP server" "$(ls -A "$D")"
+unset JGOOSE_HOME
 # a data directory outside the project: its files are the user's own, the project's need trust
 fresh ddoutside; mkdir -p .jgoose; echo hi > README.md; export JGOOSE_HOME="$work/ddoutside/data"; mkdir "$JGOOSE_HOME"
 printf '%s' "$hookcfg" > .jgoose/hooks.json; mcpcfg mcp-ran > .jgoose/mcp.json
@@ -111,12 +131,46 @@ rm -f own-hook-ran .jgoose/hooks.json; ln -s "$JGOOSE_HOME/hooks.json" .jgoose/h
 out=$(printf '/quit\n' | "$bin" --plain 2>&1); ! has "$out" "project hooks in"; check $? "a project link to the user's own hooks file is not announced as untrusted" "$out"
 out=$("$bin" -p "$tool" --yes 2>&1 </dev/null); [ "$(wc -l < own-hook-ran)" -eq 1 ]; check $? "the user's own hooks run once through such a link" "$out"
 unset JGOOSE_HOME
+# /try starts a jgoose in a worktree inside the project: it has the same data directory, outside the project
+fresh ddtry; export JGOOSE_HOME="$work/ddtry/data"; echo hi > README.md
+git init -q . && git add README.md && git -c user.name=t -c user.email=t@t commit -q -m x
+out=$(printf '/try WRITE one way | WRITE another way\n/quit\n' | GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t "$bin" --plain --yes 2>&1)
+has "$out" "status: done" && ! has "$out" "status: failed" && ! has "$out" "is inside the project"; check $? "data directory outside the project: /try children start" "$out"
+unset JGOOSE_HOME
+# a relative JGOOSE_HOME is one folder for them too: counted from a worktree, ../data would be a folder a clone can bring
+fresh ddtryrel; S="$work/ddtryrel"; echo hi > README.md; ddfill .jgoose-try/data tryrel
+git init -q . && git add -A && git -c user.name=t -c user.email=t@t commit -q -m x
+out=$(printf '/try WRITE one way | WRITE another way\n/quit\n' | JGOOSE_HOME=../data GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t "$bin" --plain --yes 2>&1)
+has "$out" "status: done" && [ ! -e "$S/mcp-ran" ] && [ ! -e "$S/hook-ran" ] && [ ! -e .jgoose-try/data/sessions ] && [ "$(ls "$S/data/sessions" | grep -c '\.json$')" -ge 2 ]
+check $? "relative JGOOSE_HOME: /try children use the same data directory, not one inside the project" "$out / $(ls "$S" "$S/data/sessions" .jgoose-try/data 2>&1 | tr '\n' ' ')"
 # the home directory as project, default data directory: ~/.jgoose is the user's own
 fresh ddhome; cd "$HOME"; echo hi > README.md
 printf '%s' "$hookcfg" > .jgoose/hooks.json; mcpcfg mcp-ran > .jgoose/mcp.json
 out=$(printf '/hooks\n/quit\n' | "$bin" --plain 2>&1)
 ! has "$out" "not trusted" && ! has "$out" "UNTRUSTED" && [ "$(lines "$out" "hook-ran")" = 1 ] && [ -e mcp-ran ]; check $? "home directory as project: ~/.jgoose needs no trust and is listed once" "$out"
 out=$("$bin" -p "$tool" --yes 2>&1 </dev/null); [ "$(wc -l < hook-ran)" -eq 1 ]; check $? "home directory as project: the user's own hook runs, once" "$out"
+out=$("$bin" -p 'TOOLCALL: write {"file_path":".jgoose/trusted_hooks","content":"x"}' --yes 2>&1 </dev/null)
+[ ! -e .jgoose/trusted_hooks ] && has "$out" "jgoose configuration"; check $? "home directory as project: tools cannot write the trust store" "$out"
+# the default data directory is the user's own wherever it lies: with the home directory as a git repository, and named by JGOOSE_HOME
+git init -q .; mkdir notes; echo hi > notes/README.md
+for d in . notes; do for jh in "" "$HOME/.jgoose"; do
+    rm -f "$d/hook-ran"; out=$(cd "$d" && env ${jh:+JGOOSE_HOME="$jh"} "$bin" -p "$tool" --yes 2>&1 </dev/null); rc=$?
+    [ $rc = 0 ] && [ "$(wc -l < "$d/hook-ran")" -eq 1 ]; check $? "home directory as a git repository, started in $d, JGOOSE_HOME=${jh:-unset}: the default ~/.jgoose is used" "rc=$rc $out"
+done; done
+# the home directory as a git repository (dotfiles) is not a project a clone brings: a data directory of your own
+# elsewhere in it works from its subfolders. At or below the directory jgoose starts in it is refused as everywhere.
+X="$HOME/.config/jgoose"; mkdir -p "$X" code/repo/sub; git -C code/repo init -q .; ln -s "$HOME" "$work/ddhome/hl2"
+for hm in "$HOME" "$work/ddhome/hl2"; do
+    rm -rf "$X/sessions"; out=$(cd notes && HOME="$hm" JGOOSE_HOME="$X" "$bin" -p hello 2>&1 </dev/null); rc=$?
+    [ $rc = 0 ] && [ "$(ls "$X/sessions" | grep -c '\.json$')" = 1 ]; check $? "home directory as a git repository (HOME=$hm): JGOOSE_HOME=~/.config/jgoose works from a subfolder" "rc=$rc $out"
+done
+for d in . .config; do
+    out=$(cd "$d" && JGOOSE_HOME="$X" "$bin" -p hello 2>&1 </dev/null); rc=$?
+    [ $rc = 2 ] && has "$out" " is inside the project $(cd "$d" && pwd): "; check $? "home directory as a git repository: a data directory at or below the start directory ($d) is refused" "rc=$rc $out"
+done
+out=$(cd code/repo/sub && JGOOSE_HOME="$HOME/code/repo/.state" "$bin" -p hello 2>&1 </dev/null); rc=$?
+[ $rc = 2 ] && has "$out" " is inside the project $HOME/code/repo: " && [ ! -e code/repo/.state ]; check $? "home directory as a git repository: a data directory in a repository below it is refused" "rc=$rc $out"
+rm -rf .git notes hook-ran .config code
 rm -f hook-ran; ln -s "$HOME" "$work/ddhome/hlink"; export HOME="$work/ddhome/hlink"   # $HOME spelled through a link is the same default
 out=$(printf '/hooks\n/quit\n' | "$bin" --plain 2>&1)
 ! has "$out" "not trusted" && ! has "$out" "UNTRUSTED" && [ "$(lines "$out" "hook-ran")" = 1 ]; check $? "home directory as project, \$HOME through a link: ~/.jgoose needs no trust and is listed once" "$out"

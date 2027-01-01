@@ -25,8 +25,18 @@ import src.doctor;
 
 fn main() {
     sys::hide_keys();
-    let dc = doctor::cli();
+    let dc = doctor::cli();   // reports a refused data directory as a failed check
     if dc >= 0 { exit(dc); }
+    // A data directory inside the project: nothing reads it, no subcommand either. --version and --help need none.
+    var why: u8[>..] = [];
+    if config::home_in_project(why) {
+        let a = ::args();
+        let one = if a.len == 2 { a[1] } else { "" };
+        if one == "--version" || one == "-V" { print("jgoose ", jc::VERSION); return; }
+        if one == "--help" || one == "-h" { config::usage(); return; }
+        ui::error(why); exit(2);
+    }
+    config::export_home();
     let rc = clicmd::maybe_run();
     if rc >= 0 { exit(rc); }
     let kc = cmdau::cli();
@@ -70,8 +80,11 @@ fn main() {
         var mn: u8[>..] = []; mcp::untrusted_notice(cfg, mn);
         if mn.len > 0 { ui::error(mn); }
         guard args.prompt.len > 0 else { ui::error("no prompt (use -p \"task\" or -p - to read stdin)"); mcp::stop(); exit(2); }
-        var ctx: u8[>..] = [];   // piped stdin: kept apart from the typed task, which alone is scanned for @file
-        if args.print && !args.stdin_read && !args.go_on {
+        var ctx: u8[>..] = [];   // text from stdin: kept apart from the typed task, which alone is scanned for @file
+        if args.stdin_read {   // -p -: the whole prompt was piped, but for what the jgoose that started this one says its user typed
+            let typed = min(args.stdin_typed, args.prompt.len);
+            ctx.append(args.prompt[typed..]); args.prompt.resize(typed);
+        } else if args.print && !args.go_on {
             var piped: u8[>..] = [];
             let tr = clipipe::read(piped, 1000);
             clipipe::attach(ctx, piped, tr);

@@ -18,7 +18,7 @@ var timeout_ms: i64     = 60000; // a variable for the tests
 var warn:       u8[>..] = [];    // hooks that failed in the last pre_tool/post_tool; the caller shows and clears it
 
 // ---- whose file: the user's own <home>/<name> needs no trust, the project's <cwd>/.jgoose/<name> does ----
-// Decided on resolved paths, never on the strings: with JGOOSE_HOME=.jgoose or <cwd>/.jgoose both name one file.
+// Decided on resolved paths, never on the strings: a link makes two spellings one file.
 
 // The physical absolute spelling of p, as far as it exists (tpath::canon). A relative p counts from the working directory.
 fn real(cfg: const jc::Config&, p: const u8[:], out: u8[>..]&) {
@@ -29,31 +29,24 @@ fn real(cfg: const jc::Config&, p: const u8[:], out: u8[>..]&) {
     if !tpath::canon(n, out) { out.append(n); }   // a dangling link: nothing to read there, the lexical path will do
 }
 
-let APART:   i64 = 0; // two files
-let OWN:     i64 = 1; // one file, the user's own: listed once, no trust
-let PROJECT: i64 = 2; // one file, the project's: listed once, needs trust
+let APART: i64 = 0; // two files
+let OWN:   i64 = 1; // one file, the user's own: listed once, no trust
 
-// How <home>/<name> and <cwd>/.jgoose/<name> relate (also for mcp.json). One file is the user's own when the project
-// is the home directory (the default data directory, ~/.jgoose), and when the data directory lies outside the project
-// and a link in the project leads to it: a clone must not be able to put the user's own hooks behind a trust question.
-// A data directory that JGOOSE_HOME puts into the project holds what came with the clone.
+// How <home>/<name> and <cwd>/.jgoose/<name> relate (also for mcp.json). One file is the user's own: the project is
+// the home directory (the default data directory, ~/.jgoose), or the data directory lies outside the project and a
+// link in the project leads to it. A clone must not be able to put the user's own hooks behind a trust question.
+// A data directory that a clone could bring, one inside the project, never gets here: jgoose does not start with it
+// (config::home_in_project).
 fn overlap(cfg: const jc::Config&, name: const u8[:]) -> i64 {
     var own: u8[>..] = []; real(cfg, str(cfg.home, "/", name), own);
     var prj: u8[>..] = []; real(cfg, str(cfg.cwd, "/.jgoose/", name), prj);
-    guard own == prj else { return APART; }
-    var home: u8[>..] = []; real(cfg, cfg.home, home);
-    var cwd:  u8[>..] = []; real(cfg, cfg.cwd, cwd);
-    guard tpath::under(home, cwd) else { return OWN; }
-    var h:    u8[>..] = []; ::env("HOME", h);
-    var dflt: u8[>..] = []; real(cfg, str(h, "/.jgoose"), dflt);
-    return if home == dflt { OWN } else { PROJECT };
+    return if own == prj { OWN } else { APART };
 }
 
 // F(path, project) for every hooks file, each file once. project: it needs trust.
 fn each_file<F>(cfg: const jc::Config&) {
-    let o = overlap(cfg, "hooks.json");
-    if o != PROJECT { F(str(cfg.home, "/hooks.json"), false); }
-    if o != OWN { F(str(cfg.cwd, "/.jgoose/hooks.json"), true); }
+    F(str(cfg.home, "/hooks.json"), false);
+    if overlap(cfg, "hooks.json") != OWN { F(str(cfg.cwd, "/.jgoose/hooks.json"), true); }
 }
 
 fn files(cfg: const jc::Config&, out: u8[>..]&) {

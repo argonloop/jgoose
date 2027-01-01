@@ -43,7 +43,7 @@ The log never holds headers, keys, prompts or answers. A user name, password or 
 |---|---|
 | 0 | Done. In headless mode (`-p`, `--json`, `--stream-json`): the turn finished with an answer. |
 | 1 | The turn or the command failed: a provider error, an empty answer, a spent budget, a session that could not be found. `jgoose doctor` found a problem. |
-| 2 | Wrong usage or configuration: an unknown flag, a missing prompt, a `config.json` that does not parse. |
+| 2 | Wrong usage or configuration: an unknown flag, a missing prompt, a `config.json` that does not parse, a data directory (`JGOOSE_HOME`) inside the project. |
 
 Two commands give their own meaning to these numbers:
 

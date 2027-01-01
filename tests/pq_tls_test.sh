@@ -21,8 +21,8 @@ has() { case "$1" in *"$2"*) return 0;; *) return 1;; esac; }
 
 export JGOOSE_HOME="$work/home" JGOOSE_PROVIDER=openai OPENAI_API_KEY=sk-test JGOOSE_MODEL=fake-model
 unset ANTHROPIC_API_KEY OPENROUTER_API_KEY JGOOSE_PQ_TLS
-mkdir -p "$JGOOSE_HOME"
-cd "$work"
+mkdir -p "$JGOOSE_HOME" "$work/proj"
+cd "$work/proj"   # the data directory lies beside the project, never in it
 
 # Policy checks that need no TLS stack and no network.
 info=$("$bin" --tls-info); check $? "--tls-info exits 0"
@@ -54,7 +54,7 @@ for c in /opt/homebrew/opt/openssl@3/bin/openssl /usr/local/opt/openssl@3/bin/op
 printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\n' > ext.cnf
 "$osl" x509 -req -in srv.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 1 -extfile ext.cnf -out srv.pem >/dev/null 2>&1
 [ -s srv.pem ]; check $? "test certificate created"
-export SSL_CERT_FILE="$work/ca.pem"
+export SSL_CERT_FILE="$PWD/ca.pem"
 
 serve() {  # serve <groups or ""> -> sets port
     FAKE_TLS_CERT=srv.pem FAKE_TLS_KEY=srv.key FAKE_TLS_GROUPS="$1" \

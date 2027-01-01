@@ -4,6 +4,7 @@ namespace shed;
 import std;
 import src.sys;
 import src.branch_try;
+import src.gitinfo;
 
 // Parts of names of libraries for cryptography, TLS, keys or sign-in: home-made versions of those are a security hole.
 let PARTS = ["crypt", "nacl", "ssl", "tls", "sodium", "dalek", "secp256", "25519", "chacha", "poly1305", "blake2", "blake3", "argon", "jsonwebtoken", "jwt", "kyber",
@@ -39,7 +40,7 @@ fn ready(cwd: const u8[:], dep: const u8[:], why: u8[>..]&) -> bool {
     var top: u8[>..] = [];
     if !brtry::toplevel(cwd, top) { why.append("/shed needs a git repository, so that a failed attempt can be undone"); return false; }
     var o: u8[>..] = [];
-    if brtry::git(top, "status --porcelain --untracked-files=no", o) != 0 { why.append("git status failed"); return false; }
+    if brtry::git(top, str(gitinfo::STATUS, "--porcelain --untracked-files=no"), o) != 0 { why.append("git status failed"); return false; }
     if trim(o).len > 0 { why.append(str("/shed needs a clean worktree; commit or stash these first:\n", trim_end(o))); return false; }
     return true;
 }

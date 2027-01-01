@@ -40,7 +40,7 @@ fn snapshot(out: u8[>..]&) {
     let g = str(gitinfo::cmd(top), "-c core.quotePath=false ");
     var h: u8[>..] = []; mcprpc::shell_quote(h, start_head);   // an argument, whatever it holds
     // git can fail, for one when a filter that the repository requires is off (gitinfo::cmd): the receipt says so
-    if sys::run(str("n=$({ ", g, "diff --no-ext-diff --no-textconv --name-only ", h, " && ", g, "ls-files --others --exclude-standard; } 2>/dev/null) || exit 1; printf '%s\\n' \"$n\" | sort -u | head -1000"), top, 30000, names) != 0 {
+    if sys::run(str("n=$({ ", g, gitinfo::DIFF, "--name-only ", h, " && ", g, "ls-files --others --exclude-standard; } 2>/dev/null) || exit 1; printf '%s\\n' \"$n\" | sort -u | head -1000"), top, 30000, names) != 0 {
         blind = true; return;
     }
     each_split(names, '\n') { if it.len > 0 { state_line(it, out); } };

@@ -23,13 +23,15 @@ prog() { printf '#!/bin/sh\necho %s >> "%s/hits"\n' "$1" "$work" > "$work/p/$1";
 filt() { prog "$1"; echo cat >> "$work/p/$1"; }
 for n in fsmonitor post-checkout pre-merge-commit commit-msg post-merge driver extdiff textconv diffcmd gpg editor; do prog $n; done
 for n in clean smudge process subclean wtclean incclean eqclean needed mine; do filt $n; done
+for n in nestfsmon nestdiff nestupload nestssh nestupdate upload; do prog $n; done
+for n in nestclean nestsmudge; do filt $n; done
 hits() { sort -u "$work/hits" 2>/dev/null | tr '\n' ' '; }
 ran() { grep -qx "$1" "$work/hits" 2>/dev/null; }
 none() { [ ! -s "$work/hits" ]; }
 new() { rm -f "$work/hits"; mkdir -p "$work/$1"; cd "$work/$1"; }
 repo() { new "$1"; git init -q -b main . && echo base > README && git add README && git commit -q -m base; }
 # A copy does not keep the file times the index remembers, so git has to read the files again to know if they changed.
-stale() { tick=$((tick+1)); find . -path ./.git -prune -o -type f -exec touch -t "2020010100$(printf %02d $tick)" {} +; rm -f "$work/hits"; }
+stale() { tick=$((tick+1)); find . -path ./.git -prune -o -type f -exec touch -t "20200101$(printf '%02d%02d' $((tick / 60)) $((tick % 60)))" {} +; rm -f "$work/hits"; }
 copied() { rm -rf "$work/$2"; cp -R "$work/$1" "$work/$2"; new "$2"; stale; }
 tick=0
 say() { printf '%s\n' "$@" /quit | "$bin" --plain --yes 2>&1; }
@@ -148,5 +150,86 @@ git config filter.lfs.clean 'git-lfs clean -- %f'; git config filter.lfs.smudge 
 out=$(PATH="$work/lfs:$PATH" "$bin" -p hi 2>&1 </dev/null); ran git-lfs; check $? "git-lfs installed in the repository still runs" "$(hits)$out"
 stale; git config lfs.extension.x.clean "$work/p/clean"
 out=$(PATH="$work/lfs:$PATH" "$bin" -p hi 2>&1 </dev/null); none; check $? "but not with an extension program for it in .git/config" "$(hits)$out"
+
+# ---- a nested repository: it has a config of its own, which jgoose never looks at, so no git may start in there
+# inner/ is a repository inside the project, recorded as a submodule. Its own config names the programs. git starts a
+# git of its own in a submodule for many things, and says so in GIT_TRACE: "run_command: cd inner; ... git status".
+new nsrc; git init -q -b main . && echo '*.dat filter=nest' > .gitattributes && echo one > payload.dat && git add -A && git commit -qm n1 && echo two > payload.dat && git commit -qam n2
+n1=$(git rev-parse HEAD~1); n2=$(git rev-parse HEAD)
+repo nest0; echo '*.dat filter=mine' > .gitattributes; echo original > outer.dat; git clone -q "$work/nsrc" inner
+printf '[submodule "inner"]\n\tpath = inner\n\turl = ./inner\n' > .gitmodules; git add -A 2>/dev/null; git commit -qm inner
+inside() { grep -qE 'run_command: cd [^;]*inner' "$work/trace" 2>/dev/null; }
+quiet() { none && ! inside; }   # no program of the nested repository, and no git started in it
+seen() { echo "$(hits)$(grep -E 'run_command: cd [^;]*inner' "$work/trace" 2>/dev/null | sed 's/.*run_command: //' | sort -u | head -3)"; }
+again() { stale; rm -f "$work/trace"; }
+J() { GIT_TRACE="$work/trace" "$bin" "$@"; }
+tell() { printf '%s\n' "$@" /quit | GIT_TRACE="$work/trace" "$bin" --plain --yes 2>&1; }
+# approach 1 of a /try left behind moved inner to its first commit and changed f.txt; main moved on, and changed f.txt too when $1 is "conflict"
+repo_nested() {
+    copied nest0 "$1"; echo base > f.txt; git add -A; git commit -qm files; base=$(git rev-parse HEAD)
+    git checkout -q -b jgoose-try/1; git -C inner checkout -q "$n1"; echo side > f.txt; git add -A; git commit -qm side
+    git checkout -q main; git -C inner checkout -q "$n2"; echo more > main.txt; [ "${2:-}" != conflict ] || echo ours > f.txt; git add -A; git commit -qm main
+    mkdir .jgoose-try; printf 'base %s\nn 1\n' "$base" > .jgoose-try/state; echo '.jgoose-try/' >> .git/info/exclude
+    arm
+}
+# the nested repository's own config names the programs; its files are as stale as everything in a copy
+arm() {
+    git -C inner config filter.nest.clean "$work/p/nestclean"; git -C inner config filter.nest.smudge "$work/p/nestsmudge"; git -C inner config core.fsmonitor "$work/p/nestfsmon"
+    git -C inner config diff.external "$work/p/nestdiff"; git -C inner config remote.origin.uploadpack "$work/p/nestupload"; git -C inner config core.sshCommand "$work/p/nestssh"
+    again
+}
+# everything the project's own config can say about submodules
+hostile() {
+    git config submodule.inner.ignore none; git config diff.ignoreSubmodules none; git config submodule.recurse true; git config status.submoduleSummary true
+    git config diff.submodule diff; git config fetch.recurseSubmodules true; git config push.recurseSubmodules on-demand; git config submodule.active .
+    git config submodule.inner.update "!$work/p/nestupdate"; git config submodule.inner.fetchRecurseSubmodules true
+}
+repo_nested n-none; git config submodule.inner.ignore none
+out=$(J -p hi 2>&1 </dev/null); quiet; check $? "submodule.<name>.ignore=none in .git/config: a turn starts no git in the nested repository" "$(seen)$out"
+repo_nested n-untracked; git config submodule.inner.ignore untracked
+out=$(J -p hi 2>&1 </dev/null); quiet; check $? "nor with ignore=untracked" "$(seen)$out"
+repo_nested n-modules; git config -f .gitmodules submodule.inner.ignore none; git commit -qam ignore; again
+out=$(J -p hi 2>&1 </dev/null); quiet; check $? "nor with ignore=none in .gitmodules" "$(seen)$out"
+again; out=$(tell '/compare keep 1'); quiet && has "$out" "kept approach 1"; check $? "and /compare keep merges there, where only .gitmodules names the key" "$(seen)$out"
+
+repo_nested n-all; hostile
+out=$(J -p hi 2>&1 </dev/null); quiet; check $? "every submodule key set against it: a turn" "$(seen)$out"
+again; echo changed >> outer.dat; out=$(J --until true -p hi 2>&1 </dev/null); quiet; check $? "the --until snapshot" "$(seen)$out"
+git checkout -q outer.dat; again; out=$(tell /git); quiet && has "$out" "## main"; check $? "/git" "$(seen)$out"
+again; out=$(tell '/shed lodash'); quiet && ! has "$out" "/shed needs"; check $? "/shed" "$(seen)$out"
+again; id=$(J -p hi --json 2>/dev/null </dev/null | sed -n 's/.*"session":"\([^"]*\)".*/\1/p'); again
+out=$(J bench collect --make "$id" n1 --tasks "$work/tasks" 2>&1); quiet && [ -f "$work/tasks/n1/repo/outer.dat" ]; check $? "bench collect" "$(seen)$out"
+again; out=$(tell '/compare 1'); quiet && has "$out" "+side" && has "$out" "+Subproject commit $n1"; check $? "/compare <n>, which shows the other commit of the submodule as a line" "$(seen)$out"
+again; out=$(tell '/compare keep 1'); quiet && has "$out" "kept approach 1" && [ "$(cat f.txt)" = side ]; check $? "/compare keep" "$(seen)$out"
+git -C inner checkout -q "$n1" 2>/dev/null; again   # the merge moved the submodule on: the tree has to be clean for /try
+out=$(tell '/try WRITE a | WRITE b' '/compare drop'); quiet && has "$out" "status: done" && has "$out" "dropped 2"; check $? "/try" "$(seen)$out"
+
+# one key at a time, where another command is the one that goes in
+repo_nested n-diff; git config diff.submodule diff
+out=$(tell '/compare 1'); quiet && has "$out" "+Subproject commit $n1"; check $? "diff.submodule=diff: /compare <n> starts no diff in the nested repository" "$(seen)$out"
+repo_nested n-abort conflict; git config submodule.recurse true; git config submodule.inner.url ./inner; tip=$(git rev-parse HEAD)
+out=$(tell '/compare keep 1'); quiet && has "$out" "merge failed" && [ "$(git rev-parse HEAD)" = "$tip" ] && [ -z "$(git status --porcelain --ignore-submodules=all)" ]
+check $? "submodule.recurse=true: a merge that is taken back does not check out in the nested repository" "$(seen)$out"
+copied nest0 n-add; arm; src="$work/n-add/inner"
+out=$(printf '/try SEQ: [["bash",{"command":"cp -R %s/. inner/ && echo new > n.txt"}]] | WRITE b\n/compare 1\n/compare drop\n/quit\n' "$src" | GIT_TRACE="$work/trace" "$bin" --plain --yes --no-sandbox 2>&1)
+quiet && has "$out" "n.txt" && has "$out" "+new"; check $? "/try commits an approach that put a repository where the submodule goes, and starts no git in it" "$(seen)$out"
+
+# a missing object is not fetched with a program of the repository's config
+repo lazy; echo first > big.txt; git add -A; git commit -qm big; blob=$(git rev-parse HEAD:big.txt); git init -q --bare "$work/origin.git"
+git config remote.origin.url ssh://localhost/x; git config remote.origin.promisor true; git config remote.origin.partialclonefilter blob:none; git config core.sshCommand "$work/p/nestssh"
+rm -f ".git/objects/$(echo "$blob" | cut -c1-2)/$(echo "$blob" | cut -c3-)"
+out=$(tell '/try WRITE a | WRITE b' '/compare drop'); none && has "$out" "git worktree add failed"; check $? "a repository that says it is a partial clone: /try fetches nothing with its ssh command, and fails" "$(hits)$out"
+git config remote.origin.url "$work/origin.git"; git config remote.origin.uploadpack "$work/p/upload"; rm -rf "$work/hits" .jgoose-try; git worktree prune; git branch -q -D jgoose-try/1 jgoose-try/2 2>/dev/null
+out=$(tell '/try WRITE a | WRITE b' '/compare drop' /git); none && ! has "$out" "running 2 approaches" && has "$out" "fetches missing objects"
+check $? "with a program to fetch them, jgoose runs no git there and says why" "$(hits)$out"
+
+# ---- what must go on working with a submodule
+copied nest0 n-plain
+out=$(tell /git '/shed lodash' '/try WRITE a | WRITE b' '/compare 1' '/compare keep 1'); ! has "$out" " M " && ! has "$out" "/shed needs" && has "$out" "status: done" && has "$out" "kept approach 1" && [ -f out.txt ] && [ ! -e .jgoose-try ]
+check $? "  (control: with an ordinary submodule the tree counts as clean and /try, /compare and keep work)" "$out"
+git -C inner checkout -q "$n1"; out=$(tell /git '/try WRITE a | WRITE b'); has "$out" " M inner" && has "$out" "clean worktree"; check $? "  (control: a submodule at another commit still counts as a change)" "$out"
+git -C inner checkout -q "$n2"; export GIT_CONFIG_GLOBAL="$work/global2.cfg"; git config --global filter.mine.clean "$work/p/mine"; again; git config submodule.inner.ignore none
+out=$(J -p hi 2>&1 </dev/null); ran mine && ! ran nestclean && ! inside; check $? "  (control: a filter of your global git config still runs on the project's own files)" "$(seen)$out"
+unset GIT_CONFIG_GLOBAL
 
 [ $fails = 0 ]

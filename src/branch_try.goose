@@ -36,6 +36,10 @@ fn git(cwd: const u8[:], args: const u8[:], out: u8[>..]&) -> i32 {
 fn git_in(gd: const u8[:], wt: const u8[:], args: const u8[:], out: u8[>..]&) -> i32 {
     return sys::run(str(gitinfo::cmd_in(gd, wt), args), wt, 120000, out);
 }
+// Stages every change there, without `git add -A` (gitinfo::add_all).
+fn add_all(gd: const u8[:], wt: const u8[:], out: u8[>..]&) -> i32 {
+    return sys::run(gitinfo::add_all(gitinfo::cmd_in(gd, wt)), wt, 120000, out);
+}
 // Git runs filter programs when it adds files. The ones of the repository's own config are off (gitinfo::cmd), but one of
 // the user's config like "sh ./clean.sh" is still a project file that the run could have edited. name = the first filter
 // that is left. Only the exact commands that git-lfs installs are known to be safe, and only without extensions, which
@@ -66,7 +70,7 @@ fn toplevel(cwd: const u8[:], top: u8[>..]&) -> bool {
 
 fn dirty(top: const u8[:], what: u8[>..]&) -> bool {
     var o: u8[>..] = [];
-    if git(top, "status --porcelain", o) != 0 { what.append(str("git status failed: ", trim(o))); gitinfo::why(top, what); return true; }
+    if git(top, str(gitinfo::STATUS, "--porcelain"), o) != 0 { what.append(str("git status failed: ", trim(o))); gitinfo::why(top, what); return true; }
     if trim(o).len > 0 { what.append(trim(o)); return true; }
     return false;
 }
@@ -200,7 +204,7 @@ fn run_checks(cfg: const jc::Config&, d: const u8[:], gds: const GitDir[:], chec
         // from the repository, so this part runs outside it.
         sandbox::apply(cfg, sandbox::OFF, w);
         var ch: u8[>..] = []; var tip: u8[>..] = []; var saved = true;
-        git_in(gd.p, wt, "status --porcelain --untracked-files=no --ignore-submodules=dirty", ch);
+        git_in(gd.p, wt, str(gitinfo::STATUS, "--porcelain --untracked-files=no"), ch);
         if trim(ch).len > 0 {
             ch.clear();
             saved = git_in(gd.p, wt, str(AS_JGOOSE, "commit -q -a --no-verify -m 'jgoose try ", i, ": changes made by the check'"), ch) == 0;
@@ -230,7 +234,7 @@ fn summary(top: const u8[:], st: const State&, out: u8[>..]&) {
         out.append(str("[", i, "] ")); ui::oneline(out, ap, 70); out.append(str("\n    status: ", status, "  cost: $"));
         format_flt(out, r.cost, 4);
         var stat: u8[>..] = [];
-        git(top, str("diff --no-ext-diff --no-textconv --stat ", st.base, " jgoose-try/", i), stat);
+        git(top, str(gitinfo::DIFF, "--stat ", st.base, " jgoose-try/", i), stat);
         let lines = split(trim(stat), '\n');
         out.append("\n    changes: ");
         if refused(top, i) { out.append(str("not committed, see ", DIR, "/", i)); }
@@ -336,8 +340,8 @@ fn run_try(cfg: const jc::Config&, history: const jc::Msg[:], arg0: const u8[:])
             ui::error(str("approach ", k, " was not committed or checked: it may have read untrusted content, and git would run a program of this repository on its files (", fl, "). They are in ", DIR, "/", k, " until /compare drop"));
             gd.p.clear(); continue;
         }
-        var saved = git_in(gd.p, wt, "add -A", o) == 0;
-        if saved && git_in(gd.p, wt, "diff --cached --quiet --no-ext-diff --no-textconv", o) != 0 { saved = git_in(gd.p, wt, str(AS_JGOOSE, "commit -q --no-verify -m 'jgoose try ", k, "'"), o) == 0; }
+        var saved = add_all(gd.p, wt, o) == 0;
+        if saved && git_in(gd.p, wt, str(gitinfo::DIFF, "--cached --quiet"), o) != 0 { saved = git_in(gd.p, wt, str(AS_JGOOSE, "commit -q --no-verify -m 'jgoose try ", k, "'"), o) == 0; }
         if !saved {
             ::write_file(str(wt, ".refused"), "");
             gitinfo::why(top, o);
@@ -388,7 +392,7 @@ fn run_compare(cfg: const jc::Config&, arg: const u8[:]) {
     if keep && ::file_exists(str(top, "/", DIR, "/", n, ".unsaved")) { ui::error(str("the check changed files of approach ", n, " and they could not be committed. They are in ", DIR, "/", n, ": copy what you want from there, then /compare drop")); return; }
     if !keep {
         var o: u8[>..] = [];
-        git(top, str("diff --no-ext-diff --no-textconv ", st.base, " jgoose-try/", n), o);
+        git(top, str(gitinfo::DIFF, st.base, " jgoose-try/", n), o);
         if o.len == 0 { ui::info(str("approach ", n, ": no changes")); return; }
         if o.len > 60000 { o.resize(60000); o.append("\n... (diff truncated)"); }
         ui::info(o); return;
@@ -397,7 +401,8 @@ fn run_compare(cfg: const jc::Config&, arg: const u8[:]) {
     guard !dirty(top, why) else { ui::error(str("refusing to merge: the worktree has uncommitted changes:\n", why)); return; }
     var o: u8[>..] = [];
     if id.len == 0 { id.append(str("jgoose-try/", n)); }
-    if git(top, str("merge --no-edit --no-verify -m 'Merge approach ", n, " of jgoose try' ", id), o) != 0 {
+    var mods: u8[>..] = []; gitinfo::modules(top, id, mods);
+    if git(top, str(mods, "merge --no-edit --no-verify -m 'Merge approach ", n, " of jgoose try' ", id), o) != 0 {
         var x: u8[>..] = []; git(top, "merge --abort", x);
         gitinfo::why(top, o);
         ui::error(str("merge failed (aborted, nothing changed, try worktrees kept):\n", trim(o))); return;

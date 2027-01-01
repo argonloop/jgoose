@@ -16,10 +16,11 @@ import src.inj;
 import src.cli_cmds;
 
 let MAX_TASKS: i64 = 32;
-// git reaches a host as host:path, which is ssh. The repository's config could turn that address into "ext::<command>"
-// (url.<base>.insteadOf with protocol.ext.allow), so that transport is off, and ssh is the one named here.
+// git reaches a host as host:path, which is ssh, and ssh is the one named here. (The repository's config could turn that
+// address into "ext::<command>" with url.<base>.insteadOf: gitinfo::cmd turns that transport off.) The push and the fetch
+// say --no-recurse-submodules: with push.recurseSubmodules or fetch.recurseSubmodules git would push and fetch inside
+// every submodule, with the remotes and programs of that repository's own config.
 let SSH = "GIT_SSH_COMMAND='ssh -o BatchMode=yes' ";
-let NO_EXT = "-c protocol.ext.allow=never ";
 struct Task { text: u8[..32768], host: i64, h: i32, state: i32, t0: f64, secs: f64, cost: f64, ok: bool, note: u8[..400] }
 struct Host { name: u8[..256], busy: bool, up: bool, keep: bool, dir: u8[..96] }
 
@@ -115,7 +116,7 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
         if sys::run(str("ssh -o BatchMode=yes ", qh, " 'mkdir -p ", h.dir, " && git init -q ", h.dir, "/repo'"), top, 60000, o) != 0 { ::write_stderr(str(h.name, ": ", trim(o), "\n")); continue; }
         var url: u8[>..] = []; mcprpc::shell_quote(url, str(h.name, ":", h.dir, "/repo"));
         o.clear();
-        if sys::run(str(SSH, gitinfo::cmd(top), NO_EXT, "push -q --no-verify ", url, " ", base, ":refs/heads/jgoose-base"), top, 600000, o) != 0 { ::write_stderr(str(h.name, ": ", trim(o), "\n")); continue; }
+        if sys::run(str(SSH, gitinfo::cmd(top), "push -q --no-verify --no-recurse-submodules ", url, " ", base, ":refs/heads/jgoose-base"), top, 600000, o) != 0 { ::write_stderr(str(h.name, ": ", trim(o), "\n")); continue; }
         h.up = true; up++;
     }
     guard up > 0 else { out.append("no host could be used\n"); return false; }
@@ -157,7 +158,7 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
                     s.append("  git config -z --get-regexp '^(filter[.].*[.](clean|process)|lfs[.]extension[.].*)$' | tr '\\n\\000' '?\\n' > ../filters\n");
                     s.append("  grep -vE '^filter[.][^ ?]*[.](clean|process)[?]git-lfs (clean -- %f|filter-process|filter-process --skip)$' ../filters >/dev/null && exit 7\nfi\n");
                 }
-                s.append(str("git -c core.fsmonitor=false -c core.hooksPath=/dev/null add -A && git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c user.name=jgoose -c user.email=jgoose@localhost -c commit.gpgsign=false commit -q --allow-empty --no-verify -m 'jgoose fleet task ", n, "' >/dev/null || exit 8\n"));
+                s.append(str(gitinfo::add_all("git -c core.fsmonitor=false -c core.hooksPath=/dev/null "), " && git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c user.name=jgoose -c user.email=jgoose@localhost -c commit.gpgsign=false commit -q --allow-empty --no-verify -m 'jgoose fleet task ", n, "' >/dev/null || exit 8\n"));
                 t.h = sys::proc_open(str("ssh -o BatchMode=yes ", qh, " 'sh -s' > ", out_file(cfg, run, n, true), " 2>&1"), top, 1);
                 if t.h < 0 { t.state = 2; left--; hosts[hi].busy = false; t.note.append("cannot start ssh"); continue; }
                 sys::proc_write(t.h, s); sys::proc_close_stdin(t.h);
@@ -210,8 +211,8 @@ fn finish(cfg: const jc::Config&, t: Task&, n: i64, host: const u8[:], rdir: con
     let br = str("jgoose-fleet/", run, "/", n);
     var url: u8[>..] = []; mcprpc::shell_quote(url, str(host, ":", rdir, "/repo"));
     var o:   u8[>..] = [];
-    if sys::run(str(SSH, gitinfo::cmd(top), NO_EXT, "fetch -q --no-tags ", url, " task-", n, ":refs/heads/", br), top, 600000, o) != 0 { note(t, str("cannot fetch the result: ", trim(o))); return false; }
-    o.clear(); brtry::git(top, str("diff --no-ext-diff --no-textconv --shortstat ", base, " ", br), o);
+    if sys::run(str(SSH, gitinfo::cmd(top), "fetch -q --no-tags --no-recurse-submodules ", url, " task-", n, ":refs/heads/", br), top, 600000, o) != 0 { note(t, str("cannot fetch the result: ", trim(o))); return false; }
+    o.clear(); brtry::git(top, str(gitinfo::DIFF, "--shortstat ", base, " ", br), o);
     t.ok = !r.is_error;
     var why: u8[>..] = []; if r.is_error { why.append(str(" (the run reported an error: ", trim(r.text), ")")); }
     note(t, str(br, ": ", if trim(o).len > 0 { trim(o) } else { "no changes" }, why));

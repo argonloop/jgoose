@@ -315,6 +315,19 @@ SH
     out=$("$bin" fleet --hosts alpha --forward-keys --task 'SEQ: [["write",{"file_path":"s1","content":"1"}]]' 2>&1); [ ! -e "$work/gitran" ] && has "$out" "1 of 1 done"; check $? "fleet runs no hook or program of the project's .git when it pushes and fetches" "$(cat "$work/gitran" 2>&1)$out"
     rm -f "$work/gitran"; git config protocol.ext.allow always; git config "url.ext::$work/sshcommand .insteadOf" alpha:
     out=$("$bin" fleet --hosts alpha --forward-keys --task 'SEQ: [["write",{"file_path":"s2","content":"2"}]]' 2>&1); [ ! -e "$work/gitran" ] && has "$out" "no host could be used"; check $? "nor lets its config turn the address of a host into a command" "$(cat "$work/gitran" 2>&1)$out"
+    # a repository inside the project, recorded as a submodule: nobody looks at its own config, so no git may start in it.
+    # git says in GIT_TRACE when it starts one there ("run_command: cd inner; ... git ...").
+    mkdir ../nsrc; (cd ../nsrc && git init -q -b main . && echo '* filter=nest' > .gitattributes && echo two > n && git add -A && git commit -qm n)
+    mkdir ../outer; cd ../outer; repo; git clone -q ../nsrc inner; printf '[submodule "inner"]\n\tpath = inner\n\turl = ./inner\n' > .gitmodules; git add -A 2>/dev/null; git commit -qm inner
+    for n in nestupload nestclean; do printf '#!/bin/sh\necho %s >> %s/gitran\n' $n "$work" > "$work/$n"; chmod +x "$work/$n"; done; echo cat >> "$work/nestclean"
+    git -C inner config remote.origin.uploadpack "$work/nestupload"; git -C inner config filter.nest.clean "$work/nestclean"
+    git config push.recurseSubmodules on-demand; git config fetch.recurseSubmodules true; git config submodule.active .; rm -f "$work/gitran" "$work/trace"
+    went_in() { grep -E 'run_command: cd [^;]*inner' "$work/trace" 2>/dev/null | sed 's/.*run_command: //' | sort -u | head -3; cat "$work/gitran" 2>/dev/null; }
+    out=$(GIT_TRACE="$work/trace" "$bin" fleet --hosts alpha --forward-keys --task 'SEQ: [["write",{"file_path":"n1","content":"1"}]]' 2>&1); [ -z "$(went_in)" ] && has "$out" "1 of 1 done"
+    check $? "fleet does not push or fetch inside a submodule, whatever the project's config says" "$(went_in)$out"
+    git config --unset push.recurseSubmodules; git config --unset fetch.recurseSubmodules; rm -f "$work/gitran" "$work/trace"
+    out=$(GIT_TRACE="$work/trace" "$bin" fleet --hosts alpha --forward-keys --no-sandbox --task "SEQ: [[\"bash\",{\"command\":\"cp -R $PWD/inner/. inner/ && echo t > t9\"}]]" 2>&1); [ -z "$(went_in)" ] && has "$out" "1 of 1 done" && has "$out" "1 file changed"
+    check $? "nor does the commit on the host start git in a repository the task put where the submodule goes" "$(went_in)$out"
     cd "$here"
     echo x > dirty; out=$("$bin" fleet --hosts alpha --task hi 2>&1); [ $? = 1 ] && has "$out" "commit or stash"; check $? "uncommitted work is refused" "$out"; rm dirty
     out=$("$bin" fleet --hosts -oProxyCommand=x --task hi 2>&1); [ $? = 1 ] && has "$out" "bad host"; check $? "a host cannot be an ssh option" "$out"

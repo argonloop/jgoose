@@ -4,6 +4,7 @@ import std;
 import os;
 import src.types;
 import src.sys;
+import src.gitinfo;
 
 // Lexically normalizes an absolute path: collapses "//", "." and "..". Appends to out.
 fn norm(p: const u8[:], out: u8[>..]&) {
@@ -88,6 +89,50 @@ fn inside_cwd(cfg: const jc::Config&, p: const u8[:], out: u8[>..]&) -> bool {
     return canon(cw0, cw) && under(cp, cw);
 }
 
+// under(), with letters compared whatever their case: a volume may ignore it, and then two spellings are one file.
+// On a volume that does not, a name that differs only in case is refused along with it, which is no loss.
+fn under_any_case(p: const u8[:], dir: const u8[:]) -> bool {
+    if dir == "/" { return true; }
+    guard p.len == dir.len || (p.len > dir.len && p[dir.len] == '/') else { return false; }
+    for i in 0..dir.len {
+        let a = p[i]; let b = dir[i];
+        if (if a >= 'A' && a <= 'Z' { a + 32 } else { a }) != (if b >= 'A' && b <= 'Z' { b + 32 } else { b }) { return false; }
+    }
+    return true;
+}
+
+// The physical spelling of p (absolute, normalized) as far as it exists. What is not there, or lies behind a link
+// that leads nowhere, keeps its name. For a place that jgoose or git reads: this is the file a read of p ends at.
+// known: that many leading bytes of p are a folder that is there and physical already, and are not looked up again.
+fn physical(p: const u8[:], known: i64, out: u8[>..]&) {
+    var cut = p.len;
+    while cut > known && !real_existing(p[..cut], out) { cut = rfind(p[..cut], "/"); }
+    if cut <= known { out.append(p[..known]); cut = known; }
+    if out == "/" && cut < p.len && p[cut] == '/' { out.clear(); }
+    out.append(p[cut..]);
+}
+
+// The files of .jgoose that are the project's own jgoose configuration, beside .mcp.json: hooks and MCP servers,
+// which run once the user has trusted their content.
+let CONFIG_IN_JGOOSE = ["/hooks.json", "/mcp.json"];
+// True if cp (physical) is one of them, in the project at cw (physical): the file jgoose would read, whatever name,
+// link or letter case leads to it (.jgoose can be a link to an ordinary folder), also where it does not exist yet.
+fn project_config(cp: const u8[:], cw: const u8[:]) -> bool {
+    var mn: u8[>..] = []; norm(str(cw, "/.mcp.json"), mn);
+    var mp: u8[>..] = []; physical(mn, cw.len, mp);
+    if mp.len == cp.len && under_any_case(cp, mp) { return true; }
+    var dn: u8[>..] = []; norm(str(cw, "/.jgoose"), dn);
+    var dj: u8[>..] = []; physical(dn, cw.len, dj);
+    let there = ::is_dir(dj);
+    var hit = false;
+    for name in CONFIG_IN_JGOOSE {
+        var pc: u8[>..] = [];
+        if there { physical(str(dj, name), dj.len, pc); } else { pc.append(dj); pc.append(name); }
+        if pc.len == cp.len && under_any_case(cp, pc) { hit = true; }
+    }
+    return hit;
+}
+
 // True if a component of p is ".git" in any letter case (macOS file systems ignore case).
 fn in_git_dir(p: const u8[:]) -> bool {
     var hit = false;
@@ -95,6 +140,17 @@ fn in_git_dir(p: const u8[:]) -> bool {
         if s.len == 4 && s[0] == '.' && (s[1] | 32) == 'g' && (s[2] | 32) == 'i' && (s[3] | 32) == 't' { hit = true; }
     };
     return hit;
+}
+
+// True if cp (physical) lies in the git directory g, as gitinfo names it; hit gets the physical spelling of g then.
+// A g that is not there yet counts as well: a tool must not be the one to write its config.
+fn in_git(cp: const u8[:], g: const u8[:], hit: u8[>..]&) -> bool {
+    var gp: u8[>..] = [];
+    if ::is_dir(g) { gp.append(g); }   // there: gitinfo has resolved it
+    else { var gn: u8[>..] = []; norm(g, gn); physical(gn, 0, gp); }
+    guard under_any_case(cp, gp) else { return false; }
+    hit.append(gp);
+    return true;
 }
 
 // Results of sys::at_read, at_write and at_unlink.
@@ -136,6 +192,18 @@ fn check_write_at(cfg: const jc::Config&, path: const u8[:], root: u8[>..]&, rel
         err.append(str("refused: '", path, "' is inside a .git directory; use git commands instead"));
         return false;
     }
+    // The name is not all: .git can be a link to a folder of the project, or a file that names one, and a linked
+    // worktree has a second folder with the config and the hooks (the common directory). So the folders git would
+    // use here are looked up, and a write into them is refused under any name. No process: the .git entry is read.
+    var top: u8[>..] = []; var gd: u8[>..] = []; var cm: u8[>..] = [];
+    if gitinfo::repo_of(cw, top, gd, cm) {
+        var hit: u8[>..] = [];
+        if !in_git(cp, gd, hit) && cm != gd { in_git(cp, cm, hit); }
+        if hit.len > 0 {
+            err.append(str("refused: '", path, "' is inside the git directory of this repository (", hit, "); use git commands instead"));
+            return false;
+        }
+    }
     var h:              u8[>..] = []; ::env("HOME", h);
     var protected_dirs: u8[>..] = [];
     if h.len > 0 { protected_dirs.append(str(h, "/.jgoose\n")); }
@@ -150,8 +218,8 @@ fn check_write_at(cfg: const jc::Config&, path: const u8[:], root: u8[>..]&, rel
             if under(path, dn) { bad = true; }
         }
     };
-    if bad || ends_with(cp, "/.jgoose/hooks.json") || ends_with(path, "/.jgoose/hooks.json") {
-        err.append(str("refused: '", path, "' is jgoose configuration (hooks/trust/config) and cannot be written by tools"));
+    if bad || project_config(cp, cw) || ends_with(cp, "/.jgoose/hooks.json") || ends_with(path, "/.jgoose/hooks.json") {
+        err.append(str("refused: '", path, "' is jgoose configuration (hooks/MCP servers/trust/config) and cannot be written by tools"));
         return false;
     }
     root.append(cw);

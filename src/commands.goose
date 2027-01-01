@@ -710,7 +710,7 @@ fn dispatch(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, line: c
     if cmd == "git" {
         guard arg.len == 0 || arg == "status" else { ui::error("usage: /git [status]"); return NONE; }
         var out: u8[>..] = [];
-        let code = sys::run(str(gitinfo::cmd(cfg.cwd), "status --short --branch"), cfg.cwd, 10000, out);
+        let code = sys::run(str(gitinfo::cmd(cfg.cwd), gitinfo::STATUS, "--short --branch"), cfg.cwd, 10000, out);
         if code != 0 { gitinfo::why(cfg.cwd, out); ui::error(str("git failed (exit ", code, "): ", trim(out))); } else { ui::info(trim_end(out)); }
         return NONE;
     }

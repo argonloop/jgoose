@@ -148,11 +148,11 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
                     gitinfo::forget();   // the run may have changed the config
                     var fl: u8[>..] = []; if wary && !inj::off { brtry::own_filter(r.gd, w, fl); }
                     if fl.len > 0 { ::write_stderr(str("run ", n, " read untrusted content, and git would run a program of this repository on its files (", fl, ")\n")); }
-                    o.clear(); var saved = r.gd.len > 0 && fl.len == 0 && brtry::git_in(r.gd, w, "add -A", o) == 0;
-                    o.clear(); if saved { brtry::git_in(r.gd, w, str("diff --cached --no-ext-diff --no-textconv --shortstat ", base), o); }
+                    o.clear(); var saved = r.gd.len > 0 && fl.len == 0 && brtry::add_all(r.gd, w, o) == 0;
+                    o.clear(); if saved { brtry::git_in(r.gd, w, str(gitinfo::DIFF, "--cached --shortstat ", base), o); }
                     var st: u8[>..] = []; ui::oneline(st, trim(o), 160); r.stat.append(st); if r.stat.len == 0 { r.stat.append("no changes"); }
                     var pq: u8[>..] = []; mcprpc::shell_quote(pq, str(keep, "/", tag, "-", n, ".patch"));
-                    o.clear(); if !saved || brtry::git_in(r.gd, w, str("diff --cached --no-ext-diff --no-textconv --binary ", base, " > ", pq), o) != 0 {
+                    o.clear(); if !saved || brtry::git_in(r.gd, w, str(gitinfo::DIFF, "--cached --binary ", base, " > ", pq), o) != 0 {
                         r.ok = false; r.kept = true; r.stat.clear(); r.stat.append("patch not saved");
                     }
                     ::write_stderr(str("run ", n, " (", r.model, ") ", if r.ok { "finished" } else { "failed" }, "\n"));

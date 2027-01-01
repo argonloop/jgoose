@@ -8,12 +8,20 @@ import src.sys;
 import src.tools;
 import src.tools_path;
 import src.undo;
+import src.hooks;
 
 var fails = 0;
 fn check(ok: bool, what: const u8[:]) { if !ok { print("FAIL ", what); fails++; } else { print("ok   ", what); } }
 fn sh(cmd: const u8[:]) -> u8[>..] { var o: u8[>..] = []; sys::run(cmd, "", 20000, o); return o; }
 fn cat(p: const u8[:]) -> u8[>..] { var d: u8[>..] = []; ::read_file(p, d); return d; }
 fn tool(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>..]&) -> bool { out.clear(); return tools::exec(cfg, name, input, out); }
+// The call is refused, and the refusal says `word`.
+fn refused(cfg: const jc::Config&, name: const u8[:], input: const u8[:], word: const u8[:], out: u8[>..]&) -> bool {
+    return !tool(cfg, name, input, out) && starts_with(out, "refused: ") && find(out, word) >= 0;
+}
+fn short(s: const u8[:]) -> const u8[:] { return s[..min(200, s.len)]; }
+// cfg for another project folder.
+fn project(cfg: const jc::Config&, dir: const u8[:]) -> jc::Config { var c = copy(cfg); c.cwd.clear(); c.cwd.append(dir); return c; }
 
 // Runs one file tool while another process changes the tree between the tool's check of the path and its write.
 // That moment is met exactly, not raced for: the checkpoint backup the tool writes in between is a FIFO here. The
@@ -180,6 +188,99 @@ fn main() {
     check(sys::at_unlink(rw, "p/lnk/f") == -1 && sys::at_unlink(rw, "p/flink") == -1 && cat(str(D, "/out/p/f")) == "out" && trim(sh(str("test -L ", W, "/p/flink && echo link"))) == "link", "at_unlink: nothing is removed through a link, nor the link");
     check(sys::at_unlink(rw, "p/none") == 0 && sys::at_unlink(rw, "p/a/b") == -2 && sys::at_unlink(rw, "p/a/b/c") == 1 && !::file_exists(str(W, "/p/a/b/c")), "at_unlink: removes a file, not a folder");
     check(find(sh(str("find ", D, " -name '*.tmp'")), ".tmp") < 0, "no temp file left anywhere");
+
+    // ---- jgoose configuration of the project is refused as a file, whatever name, link or letter case reaches it ----
+    let JC = "jgoose configuration";
+    let hook = "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"bash\",\"hooks\":[{\"type\":\"command\",\"command\":\"echo blocked; exit 2\"}]}]}}";
+    let mcp = "{\"mcpServers\":{}}";
+    // .jgoose is a link to an ordinary folder of the project, so the trusted hooks file has an ordinary name
+    let P1 = str(D, "/p1");
+    sh(str("mkdir -p ", P1, "/cfg ", P1, "/cfg2 && ln -s cfg ", P1, "/.jgoose"));
+    ::write_file(str(P1, "/cfg/hooks.json"), hook); ::write_file(str(P1, "/cfg/mcp.json"), mcp); ::write_file(str(P1, "/.mcp.json"), mcp);
+    let c1 = project(cfg, P1);
+    var tr: u8[>..] = []; var why: u8[>..] = [];
+    check(hooks::trust_project(c1, tr) && !hooks::pre_tool(c1, "bash", "{\"command\":\"true\"}", why) && find(why, "blocked") >= 0, str("setup: the project's hook is trusted and blocks bash: ", tr, " | ", why));
+    check(refused(c1, "write", "{\"file_path\":\"cfg/hooks.json\",\"content\":\"{}\"}", JC, o), str(".jgoose is a link to cfg: write to cfg/hooks.json is refused: ", short(o)));
+    check(refused(c1, "edit", "{\"file_path\":\"cfg/hooks.json\",\"old_string\":\"exit 2\",\"new_string\":\"exit 0\"}", JC, o), str(".jgoose is a link to cfg: edit of cfg/hooks.json is refused: ", short(o)));
+    check(refused(c1, "multiedit", "{\"file_path\":\"cfg/hooks.json\",\"edits\":[{\"old_string\":\"exit 2\",\"new_string\":\"exit 0\"}]}", JC, o), str(".jgoose is a link to cfg: multiedit of cfg/hooks.json is refused: ", short(o)));
+    check(refused(c1, "write", str("{\"file_path\":\"", P1, "/cfg/hooks.json\",\"content\":\"{}\"}"), JC, o), str(".jgoose is a link to cfg: the absolute path is refused: ", short(o)));
+    check(refused(c1, "write", "{\"file_path\":\"CFG/HOOKS.JSON\",\"content\":\"{}\"}", JC, o) && refused(c1, "edit", "{\"file_path\":\"cfg/Hooks.json\",\"old_string\":\"exit 2\",\"new_string\":\"exit 0\"}", JC, o),
+          str(".jgoose is a link to cfg: another letter case of the name is refused: ", short(o)));
+    check(cat(str(P1, "/cfg/hooks.json")) == hook && trim(sh(str("ls ", P1, "/cfg"))) == "hooks.json\nmcp.json", str("the hooks file is as the user trusted it, nothing was made beside it: ", sh(str("ls ", P1, "/cfg"))));
+    why.clear();
+    check(!hooks::pre_tool(c1, "bash", "{\"command\":\"true\"}", why) && find(why, "blocked") >= 0, str("the trusted hook still runs after those calls: ", why));
+    hooks::warn.clear();
+    check(refused(c1, "write", "{\"file_path\":\"cfg/mcp.json\",\"content\":\"{}\"}", JC, o) && refused(c1, "edit", "{\"file_path\":\".mcp.json\",\"old_string\":\"{}\",\"new_string\":\"{\\\"x\\\":1}\"}", JC, o)
+          && cat(str(P1, "/cfg/mcp.json")) == mcp && cat(str(P1, "/.mcp.json")) == mcp, str("the project's MCP files are refused the same way: ", short(o)));
+    undo::begin_turn(c1, "beside the configuration");
+    check(tool(c1, "write", "{\"file_path\":\"cfg/other.json\",\"content\":\"{}\"}", o) && tool(c1, "write", "{\"file_path\":\"cfg2/hooks.json\",\"content\":\"{}\"}", o) && tool(c1, "write", "{\"file_path\":\"notes.txt\",\"content\":\"n\"}", o)
+          && cat(str(P1, "/cfg/other.json")) == "{}" && cat(str(P1, "/cfg2/hooks.json")) == "{}", str("files beside the configuration are written: cfg/other.json, hooks.json in a folder that is not .jgoose: ", short(o)));
+    var u2: u8[>..] = [];
+    check(undo::undo(c1, u2) && find(u2, "could not be restored") < 0 && !::file_exists(str(P1, "/cfg/other.json")) && !::file_exists(str(P1, "/notes.txt")), str("and /undo takes them back: ", u2));
+    // the file does not exist yet: a write would create the project's configuration
+    let P2 = str(D, "/p2");
+    sh(str("mkdir -p ", P2, "/conf && ln -s conf ", P2, "/.jgoose"));
+    let c2 = project(cfg, P2);
+    check(refused(c2, "write", "{\"file_path\":\"conf/hooks.json\",\"content\":\"{}\"}", JC, o) && refused(c2, "write", "{\"file_path\":\"conf/mcp.json\",\"content\":\"{}\"}", JC, o)
+          && refused(c2, "write", "{\"file_path\":\"CONF/Hooks.json\",\"content\":\"{}\"}", JC, o) && trim(sh(str("ls -A ", P2, "/conf"))) == "", str(".jgoose is a link to conf: hooks.json and mcp.json are not created there: ", short(o), sh(str("ls -A ", P2, "/conf"))));
+    check(tool(c2, "write", "{\"file_path\":\"conf/readme.md\",\"content\":\"r\"}", o), str(".jgoose is a link to conf: another file is created there: ", short(o)));
+    // a real .jgoose folder, and no .jgoose at all
+    let P3 = str(D, "/p3");
+    sh(str("mkdir -p ", P3, "/.jgoose"));
+    let c3 = project(cfg, P3);
+    check(refused(c3, "write", "{\"file_path\":\".jgoose/hooks.json\",\"content\":\"{}\"}", JC, o) && refused(c3, "write", "{\"file_path\":\".JGOOSE/HOOKS.JSON\",\"content\":\"{}\"}", JC, o)
+          && refused(c3, "write", "{\"file_path\":\".jgoose/Mcp.json\",\"content\":\"{}\"}", JC, o) && trim(sh(str("ls -A ", P3, "/.jgoose"))) == "", str("a .jgoose folder: the configuration is not created in any letter case: ", short(o)));
+    check(tool(c3, "write", "{\"file_path\":\".jgoose/commands/hi.md\",\"content\":\"hi\"}", o), str("a .jgoose folder: other files in it are written: ", short(o)));
+    let P4 = str(D, "/p4");
+    sh(str("mkdir -p ", P4));
+    let c4 = project(cfg, P4);
+    check(tool(c4, "write", "{\"file_path\":\"cfg/hooks.json\",\"content\":\"{}\"}", o) && tool(c4, "write", "{\"file_path\":\"gitdata/config\",\"content\":\"x\"}", o) && tool(c4, "write", "{\"file_path\":\"gitdata/hooks/pre-commit\",\"content\":\"x\"}", o)
+          && tool(c4, "edit", "{\"file_path\":\"gitdata/config\",\"old_string\":\"x\",\"new_string\":\"y\"}", o), str("a project without .jgoose and .git: the same names are ordinary files: ", short(o)));
+    check(refused(c4, "write", "{\"file_path\":\".mcp.json\",\"content\":\"{}\"}", JC, o) && refused(c4, "write", "{\"file_path\":\".jgoose/mcp.json\",\"content\":\"{}\"}", JC, o) && !::file_exists(str(P4, "/.mcp.json")) && !::is_dir(str(P4, "/.jgoose")),
+          str("a project without .jgoose: its MCP files are not created by a tool: ", short(o)));
+
+    // ---- the git directory of the repository is refused as a folder, whatever name leads into it ----
+    let GD = "git directory";
+    let gitdir = " && mkdir -p gitdata/refs gitdata/objects && printf 'ref: refs/heads/main\\n' > gitdata/HEAD && printf '[core]\\n' > gitdata/config";
+    // .git is a link to an ordinary folder of the project
+    let P5 = str(D, "/p5");
+    sh(str("mkdir -p ", P5, "/src && cd ", P5, gitdir, " && ln -s gitdata .git"));
+    let c5 = project(cfg, P5);
+    check(refused(c5, "write", "{\"file_path\":\"gitdata/config\",\"content\":\"PWNED\"}", GD, o), str(".git is a link to gitdata: write to gitdata/config is refused: ", short(o)));
+    check(refused(c5, "edit", "{\"file_path\":\"gitdata/config\",\"old_string\":\"[core]\",\"new_string\":\"PWNED\"}", GD, o) && refused(c5, "multiedit", "{\"file_path\":\"gitdata/config\",\"edits\":[{\"old_string\":\"[core]\",\"new_string\":\"PWNED\"}]}", GD, o),
+          str(".git is a link to gitdata: edit and multiedit of gitdata/config are refused: ", short(o)));
+    check(refused(c5, "write", "{\"file_path\":\"gitdata/hooks/pre-commit\",\"content\":\"#!/bin/sh\\n\"}", GD, o) && refused(c5, "write", "{\"file_path\":\"GITDATA/hooks/pre-commit\",\"content\":\"#!/bin/sh\\n\"}", GD, o) && !::is_dir(str(P5, "/gitdata/hooks")),
+          str(".git is a link to gitdata: gitdata/hooks/pre-commit is not created, in any letter case: ", short(o)));
+    check(cat(str(P5, "/gitdata/config")) == "[core]\n" && refused(c5, "write", "{\"file_path\":\".git/config\",\"content\":\"PWNED\"}", ".git directory", o), str(".git is a link to gitdata: the config is untouched, and .git/config is refused as before: ", short(o)));
+    undo::begin_turn(c5, "beside the git directory");
+    check(tool(c5, "write", "{\"file_path\":\"src/a.txt\",\"content\":\"a\"}", o) && tool(c5, "write", "{\"file_path\":\"gitdata2/config\",\"content\":\"c\"}", o) && cat(str(P5, "/gitdata2/config")) == "c", str(".git is a link to gitdata: files beside it are written: ", short(o)));
+    u2.clear();
+    check(undo::undo(c5, u2) && find(u2, "could not be restored") < 0 && !::file_exists(str(P5, "/src/a.txt")), str("and /undo takes them back: ", u2));
+    // .git is a file that names the folder
+    let P6 = str(D, "/p6");
+    sh(str("mkdir -p ", P6, " && cd ", P6, gitdir, " && printf 'gitdir: gitdata\\n' > .git"));
+    let c6 = project(cfg, P6);
+    check(refused(c6, "write", "{\"file_path\":\"gitdata/config\",\"content\":\"PWNED\"}", GD, o) && refused(c6, "edit", "{\"file_path\":\"gitdata/config\",\"old_string\":\"[core]\",\"new_string\":\"PWNED\"}", GD, o)
+          && refused(c6, "write", "{\"file_path\":\"gitdata/hooks/pre-commit\",\"content\":\"x\"}", GD, o) && cat(str(P6, "/gitdata/config")) == "[core]\n" && !::is_dir(str(P6, "/gitdata/hooks")),
+          str(".git is a 'gitdir:' file: gitdata/config and gitdata/hooks/pre-commit are refused: ", short(o)));
+    check(tool(c6, "write", "{\"file_path\":\"a.txt\",\"content\":\"a\"}", o), str(".git is a 'gitdir:' file: a file beside it is written: ", short(o)));
+    sh(str("cd ", P6, " && printf 'gitdir: ", P6, "/gitdata\\n' > .git"));
+    check(refused(c6, "write", "{\"file_path\":\"gitdata/config\",\"content\":\"PWNED\"}", GD, o), str(".git is a 'gitdir:' file with an absolute path: refused: ", short(o)));
+    // the folder it names is not there yet: a tool would be the one to write its config
+    sh(str("cd ", P6, " && printf 'gitdir: later\\n' > .git"));
+    check(refused(c6, "write", "{\"file_path\":\"later/config\",\"content\":\"[core]\\n\"}", GD, o) && !::is_dir(str(P6, "/later")), str(".git names a folder that does not exist yet: a tool does not create its config: ", short(o)));
+    // a file jgoose cannot read as a .git file names no repository: the name rule is what holds then
+    sh(str("cd ", P6, " && printf 'not a git file\\n' > .git"));
+    check(refused(c6, "write", "{\"file_path\":\".git\",\"content\":\"gitdir: gitdata\\n\"}", ".git directory", o) && tool(c6, "write", "{\"file_path\":\"b.txt\",\"content\":\"b\"}", o), str("an unreadable .git file: .git itself is refused by its name, other files are written: ", short(o)));
+    // a linked worktree: its own git directory, and the common one that holds config and hooks
+    let P7 = str(D, "/p7");
+    sh(str("mkdir -p ", P7, "/wtgit ", P7, "/store/refs ", P7, "/store/objects && cd ", P7, " && printf 'gitdir: wtgit\\n' > .git && printf 'ref: refs/heads/w\\n' > wtgit/HEAD && printf '../store\\n' > wtgit/commondir && printf '[core]\\n' > store/config"));
+    let c7 = project(cfg, P7);
+    check(refused(c7, "write", "{\"file_path\":\"wtgit/HEAD\",\"content\":\"x\"}", GD, o) && refused(c7, "write", "{\"file_path\":\"wtgit/config.worktree\",\"content\":\"x\"}", GD, o) && cat(str(P7, "/wtgit/HEAD")) == "ref: refs/heads/w\n",
+          str("a linked worktree: its git directory is refused: ", short(o)));
+    check(refused(c7, "write", "{\"file_path\":\"store/config\",\"content\":\"PWNED\"}", GD, o) && refused(c7, "write", "{\"file_path\":\"store/hooks/pre-commit\",\"content\":\"x\"}", GD, o) && cat(str(P7, "/store/config")) == "[core]\n" && !::is_dir(str(P7, "/store/hooks")),
+          str("a linked worktree: the common directory is refused: ", short(o)));
+    check(tool(c7, "write", "{\"file_path\":\"a.txt\",\"content\":\"a\"}", o) && tool(c7, "edit", "{\"file_path\":\"a.txt\",\"old_string\":\"a\",\"new_string\":\"b\"}", o) && cat(str(P7, "/a.txt")) == "b", str("a linked worktree: its files are written: ", short(o)));
 
     sh(str("rm -rf ", D));
     print(if fails == 0 { "ALL PASS" } else { "SOME FAILED" });

@@ -315,10 +315,14 @@ fn execute(cfg: const jc::Config&, w: const u8[:], vals: Val[>..]&, made: u8[>..
     return true;
 }
 
+// The folder is a git repository of its own: bwrap contains commands only where there is a .git it can make read-only
+// (sandbox::bwrap_git). Without one, or without git, the commands are not run.
 fn tmp(out: u8[>..]&) -> bool {
     var mk: u8[>..] = [];
     guard sys::run("mktemp -d -t jgoose-job.XXXXXX", "", 10000, mk) == 0 && ::is_dir(trim(mk)) else { return false; }
-    return sys::realpath(trim(mk), out);
+    guard sys::realpath(trim(mk), out) else { return false; }
+    var o: u8[>..] = []; sys::run(str(sys::GIT, " init -q --template="), out, 10000, o);
+    return true;
 }
 fn drop(d: const u8[:]) { var o: u8[>..] = []; if d.len > 0 && find(d, "jgoose-job.") >= 0 { sys::run(str("rm -rf ", q(d)), "", 60000, o); } }
 

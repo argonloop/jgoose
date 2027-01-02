@@ -18,7 +18,7 @@ fails=0
 check() { if [ "$1" = 0 ]; then echo "ok   $2"; else echo "FAIL $2"; [ $# -gt 2 ] && echo "  got: $3"; fails=$((fails+1)); fi; }
 has() { case "$1" in *"$2"*) return 0;; *) return 1;; esac; }
 js() { python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1"; }   # a string as JSON
-mode() { stat -f %Lp "$1" 2>/dev/null || stat -c %a "$1"; }
+mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }   # GNU first: its -f prints the file system before it fails
 
 export HOME="$work/uhome"
 export JGOOSE_HOME="$HOME/.jgoose" JGOOSE_PROVIDER=openai OPENAI_API_KEY=sk-test JGOOSE_BASE_URL="http://127.0.0.1:$port/v1" JGOOSE_MODEL=fake-model

@@ -20,6 +20,7 @@ var enforced = false;   // a backend that restricts both writes and network is i
 var strict = false;     // set by the injection guard: also protect .git, and cut local sockets and other apps
 var git_safe = false;   // the strict profile that was built keeps commands out of every place git takes programs from (see git_places)
 var git_ro: u8[>..] = [];   // what it makes read-only for that besides .git, one path a line
+var script: u8[>..] = [];   // real path of the file the next command runs, set by bench::run_check: readable in bwrap's empty /tmp
 var warned = false;
 var chosen = false;   // the user picked the mode (flag, env or /sandbox); false = it is only the default
 
@@ -119,6 +120,7 @@ fn bwrap_strict(cfg: const jc::Config&, dirs: const u8[:], prot: const u8[:], ou
         arg(out, "--tmpfs"); arg(out, "/tmp");
         each_split(dirs, '\n') { if it != "/tmp" && it != cwd && below(it, "/tmp") { arg(out, "--dir"); arg(out, it); } };
         if below(cwd, "/tmp") { arg(out, "--bind"); arg(out, cwd); arg(out, cwd); }
+        if below(script, "/tmp") && !below(script, cwd) { arg(out, "--ro-bind-try"); arg(out, script); arg(out, script); }
         bwrap_protect(prot, out);
     }
     bwrap_protect(str(cwd, "/.git\n"), out);

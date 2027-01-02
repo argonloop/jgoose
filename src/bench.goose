@@ -221,11 +221,15 @@ fn run_check(cfg: const jc::Config&, check: const u8[:], w: const u8[:], wary: b
     var c2 = copy(cfg); c2.cwd.clear(); c2.cwd.append(w);
     var warn: u8[>..] = [];
     sandbox::strict = old_strict || wary;
+    var file: u8[>..] = [];
+    if !sys::realpath(check, file) { file.clear(); file.append(check); }
+    sandbox::script.clear(); sandbox::script.append(file);
     sandbox::apply(c2, m, warn);
+    sandbox::script.clear();
     var state = CHECK_NOT_RUN;
     if !wary || inj::contained(c2) {
         var o: u8[>..] = [];
-        let code = sys::run(str("sh ", q(check)), w, CHECK_MS, o);
+        let code = sys::run(str("sh ", q(file)), w, CHECK_MS, o);
         state = if sys::run_cancelled() != 0 { CHECK_STOPPED } else if code == 0 { CHECK_PASS } else { CHECK_FAIL };
         out.append(o);
     } else {

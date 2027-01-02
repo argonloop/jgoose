@@ -190,7 +190,7 @@ fn run_checks(cfg: const jc::Config&, d: const u8[:], gds: const GitDir[:], chec
         var c2 = copy(cfg); c2.cwd.clear(); c2.cwd.append(wt);
         sandbox::strict = old_strict || wary;
         sandbox::apply(c2, m, w);
-        if wary && !(sandbox::mode == sandbox::ON && sandbox::enforced && (sandbox::backend() != "bwrap" || !sandbox::host_socket(c2))) {
+        if wary && !inj::contained(c2) {
             if ui::choose(str("Approach ", i, " may have read untrusted content and the check is not contained by the sandbox. Run it?"), "Yes, run the check\nNo, skip it") != 0 { ui::info(str("approach ", i, ": check skipped")); continue; }
         }
         ui::info(str("checking approach ", i, ": ", check));

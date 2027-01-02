@@ -1118,7 +1118,9 @@ let SETTLE_MS: i32 = 350;
 // numbered: 1-9 pick directly. filter: typed text narrows the list (substring match).
 // body: text shown in full above the options; it also gives the box the warning colour of an approval.
 fn pick(title: const u8[:], items: const u8[:], sep: u8, filter: bool, numbered: bool, body: const u8[:] = "") -> i64 {
-    pk_on = true; pk_title.clear(); pk_title.append(title);
+    // the title is one row of the frame: nothing in it moves the cursor or starts another row
+    var t1: u8[>..] = []; sanitize(title, t1);
+    pk_on = true; pk_title.clear(); for c in t1 { pk_title.push(if c == '\n' || c == 0x1f { ' ' } else { c }); }
     pk_body.clear(); pk_body.append(body); pk_off = 0;
     pk_items.clear(); pk_items.append(items); pk_sep = sep; pk_filter = filter; pk_q.clear();
     pk_sel = if pk_preview { max(look::workspace - 1, 0) } else { 0 };
@@ -1307,7 +1309,10 @@ fn draw_picker(f: u8[>..]&, h: i64, w: i64) -> i64 {
         var bi = 0;
         each_split(bl, '\n') { if bi >= pk_off && bi < pk_off + fit { body_row(f, r + bi - pk_off, w, edge, it, false); } bi++; };
         if total > room {
-            var more: u8[>..] = []; trunc_dots(more, str("… rows ", pk_off + 1, "-", pk_off + fit, " of ", total, " · PgUp/PgDn shows the rest"), w - 6);
+            // how much there is comes before the keys: it is what a narrow window must not cut
+            var lines = 1; for c in pk_body { if c == '\n' { lines++; } }
+            var more: u8[>..] = [];
+            trunc_dots(more, str("… rows ", pk_off + 1, "-", pk_off + fit, " of ", total, " · ", pk_body.len, " bytes in ", lines, if lines == 1 { " line" } else { " lines" }, " · PgUp/PgDn shows the rest"), w - 6);
             body_row(f, r + fit, w, edge, more, true);
         }
         body_row(f, r + room, w, edge, "", false);

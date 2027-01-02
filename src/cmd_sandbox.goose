@@ -25,6 +25,6 @@ fn run(cfg: jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&, cmd: const u
 
 fn help(name: const u8[:], out: u8[>..]&) -> bool {
     guard name == "sandbox" else { return false; }
-    out.append("/sandbox on|off|net|status\n  on: shell commands may write only under the project dir and temp dirs (never the jgoose home), no network\n  net: same, network allowed   off: no sandbox   status: show mode and backend\n  Default: on with --yes, else off. Flags --sandbox/--no-sandbox, env JGOOSE_SANDBOX=on|off|net (inherited by subagents).");
+    out.append("/sandbox on|off|net|status\n  on: shell commands may write only under the project dir and temp dirs (never the jgoose home), no network\n  net: same, network allowed   off: no sandbox   status: show mode and backend\n  After untrusted content was read (/guard): also no write to any .git, the git hooks folder or a git config file, no local sockets\n  Default: on with --yes, else off. Flags --sandbox/--no-sandbox, env JGOOSE_SANDBOX=on|off|net (inherited by subagents).");
     return true;
 }

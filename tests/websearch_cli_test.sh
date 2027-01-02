@@ -35,7 +35,7 @@ T="TOOLCALL: websearch {\"query\":\"$SECRET\"}"
 # The search was let through: the tool got as far as its request. How often, in what a run printed.
 ran() { has "$1" "search failed (status"; }
 runs() { printf '%s\n' "$1" | grep -c '^tool said: .*search failed (status'; }
-asked() { printf '%s\n' "$1" | grep -c "Allow a web search: $SECRET?"; }
+asked() { printf '%s\n' "$1" | grep -x -A1 "Allow a web search?" | grep -c -x -F -- "$SECRET"; }   # questions with the query on the line under them
 went() { grep -q '^{"connect": "html.duckduckgo.com:443"}' "$log"; }   # a request for the search engine got as far as the stand-in
 refused() { ! ran "$1" && has "$1" "refused: 'websearch'" && has "$1" "--allow websearch" && ! went; }
 ask() { : > "$log"; printf "$@" | "$bin" --plain 2>&1; }   # lines typed into the plain REPL

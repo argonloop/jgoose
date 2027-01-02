@@ -406,12 +406,19 @@ fn start(cfg: const jc::Config&) {
 // Appends ",{tool}" entries (Anthropic tool shape, names "mcp__<server>__<tool>") for every connected tool.
 // Appends nothing when there are none. The caller already wrote the leading tools.
 fn schema_json(out: u8[>..]&) { out.append(schema_buf); }
-// True if `name` is an MCP tool.
+// True if `name` is the name of an MCP tool by its form. Whether there is such a tool is has().
 fn owns(name: const u8[:]) -> bool { return starts_with(name, "mcp__"); }
-// Calls the tool; appends its text output. False on error.
-fn exec(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>..]&) -> bool {
+// Where in mtools the tool is that a server listed under this name, or -1.
+fn tool_at(name: const u8[:]) -> i64 {
     var ti: i64 = -1;
     for i in 0..mtools.len { if mtools[i].full == name { ti = i; } }
+    return ti;
+}
+// True if a server that was started lists a tool of this name. The model can write any name that begins like one.
+fn has(name: const u8[:]) -> bool { return tool_at(name) >= 0; }
+// Calls the tool; appends its text output. False on error.
+fn exec(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>..]&) -> bool {
+    let ti = tool_at(name);
     if ti < 0 { out.append("unknown MCP tool: "); out.append(name); return false; }
     let si = mtools[ti].srv;
     if !servers[si].ok { out.append(str("MCP server '", servers[si].name, "' is not connected: ", servers[si].err)); return false; }

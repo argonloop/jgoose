@@ -274,4 +274,68 @@ rm .git/hooks/pre-commit; mv .git/hooks .git/hooks-real; ln -s hooks-real .git/h
 out=$("$bin" hook install pre-commit 2>&1); [ -x .git/hooks-real/pre-commit ] && grep -q jgoose .git/hooks-real/pre-commit; check $? "  (control: a hooks folder that is a link to a folder still gets the hook)" "$(ls -l .git/hooks-real)$out"
 chmod 600 "$work/locked.txt"
 
+# ---- git-lfs: the server it asks for a file, and the program git runs when that server wants a password
+# The repository's config, a committed .lfsconfig or the address of its remote says where git-lfs gets a file it does not
+# have, and a server that answers 401 makes git-lfs ask git for a credential, which runs credential.helper or
+# core.askPass. git-lfs is not needed here: the script below stands in for it, and from here on it is first on PATH.
+# Like git-lfs 3.8 it keeps a file in the repository's store and commits a pointer to it; takes lfs.url of the git
+# config, even an empty one, before .lfsconfig and before the remote; writes the file when the object is in the store
+# and the pointer when it is not; and fails for a file it could not get unless GIT_LFS_SKIP_DOWNLOAD_ERRORS=1. Unlike
+# it, it asks git for a credential for every file it does not have, server or not: so the credential programs are
+# tested apart from the endpoint. (Its object names are git's, not sha256.)
+mkdir "$work/lfsbin"; cat > "$work/lfsbin/git-lfs" <<'EOF'
+#!/bin/sh
+log=$(dirname "$0")/log; store=$(git rev-parse --git-common-dir)/lfs/objects; t=$(mktemp); cat > "$t"; ptr=$(cat "$t")
+oid=$(printf '%s\n' "$ptr" | sed -n 's/^oid sha256://p')
+if [ "$1" = clean ]; then
+    [ -n "$oid" ] || { oid=$(git hash-object --no-filters "$t"); mkdir -p "$store"; cp "$t" "$store/$oid"; ptr=$(printf 'version https://git-lfs.github.com/spec/v1\noid sha256:%s' "$oid"); }
+    rm -f "$t"; printf '%s\n' "$ptr"; exit 0
+fi
+rm -f "$t"; [ -f "$store/$oid" ] && { echo "local $3" >> "$log"; exec cat "$store/$oid"; }
+printf 'protocol=https\nhost=lfs.test\n\n' | GIT_TERMINAL_PROMPT=0 git credential fill >/dev/null 2>&1
+ep() { git config --get "$1" || git config --blob HEAD:.lfsconfig --get "$1" 2>/dev/null; }
+url=$(ep lfs.url) || url=$(ep remote.origin.lfsurl) || url=$(git config --get remote.origin.url)
+[ -n "$url" ] && echo "request $url" >> "$log"
+echo "pointer $3" >> "$log"; printf '%s\n' "$ptr"
+[ "${GIT_LFS_SKIP_DOWNLOAD_ERRORS:-}" = 1 ]
+EOF
+chmod +x "$work/lfsbin/git-lfs"; PATH="$work/lfsbin:$PATH"
+export GIT_CONFIG_NOSYSTEM=1; unset GIT_ASKPASS SSH_ASKPASS   # the system config of a Mac names the keychain helper
+# lfsrepo NAME: the filters `git lfs install` writes, have.dat in the repository's store, and gone.dat not in it, so
+# a pointer file in the work tree
+lfsrepo() {
+    repo "$1"; git config filter.lfs.clean 'git-lfs clean -- %f'; git config filter.lfs.smudge 'git-lfs smudge -- %f'; git config filter.lfs.required true
+    echo '*.dat filter=lfs' > .gitattributes; echo 'a large file' > have.dat; echo 'another one' > gone.dat; git add -A; git commit -qm files
+    git cat-file -p HEAD:gone.dat > gone.dat; git add gone.dat; rm ".git/lfs/objects/$(sed -n 's/^oid sha256://p' gone.dat)"
+}
+quiet() { rm -f "$work/hits" "$work/lfsbin/log"; }
+lfslog() { sort -u "$work/lfsbin/log" 2>/dev/null | tr '\n' ' '; }
+asked() { grep -q '^request ' "$work/lfsbin/log" 2>/dev/null; }
+offline() { ! asked && grep -qx 'local have.dat' "$work/lfsbin/log" && grep -qx 'pointer gone.dat' "$work/lfsbin/log"; }
+helper="!echo helper >> $work/hits;:"; prog askpass; echo 'echo x' >> "$work/p/askpass"
+lfsrepo lfs-plain; git config lfs.url https://lfs.test/there; git config credential.helper "$helper"; quiet
+git worktree add -q --detach "$work/lfs-plain-wt" HEAD >/dev/null 2>&1; asked && ran helper; check $? "  (control: with plain git the stand-in asks the server of lfs.url, and git runs the helper)" "$(lfslog)$(hits)"
+n=0
+for where in lfs.url remote.origin.lfsurl .lfsconfig remote.origin.url; do
+    n=$((n+1)); lfsrepo "lfs-$n"
+    if [ $where = .lfsconfig ]; then printf '[lfs]\n\turl = https://lfs.test/there\n' > .lfsconfig; git add .lfsconfig; git commit -qm lfsconfig; else git config $where https://lfs.test/there; fi
+    key=$(printf '%s\n' credential.helper credential.https://lfs.test.helper 'credential.https://*.test.helper' core.askPass | sed -n "${n}p")
+    if [ "$key" = core.askPass ]; then git config "$key" "$work/p/askpass"; else git config "$key" "$helper"; fi
+    # -c cannot name a key with '=' in it. Git matches such a helper to no address (it compares a%3Db), and the one
+    # option that clears the helpers clears it too: the repository is not refused for it.
+    [ $n != 3 ] || git config 'credential.https://lfs.test/a=b.helper' "$helper"
+    quiet; out=$(say '/try WRITE a | WRITE b' '/compare drop'); offline && has "$out" "dropped 2"
+    check $? "/try: git-lfs is not sent to the server that $where names: a file it has is checked out, one it lacks stays a pointer" "$(lfslog)$out"
+    none; check $? "  and git does not run the repository's $key for it" "$(hits)$out"
+done
+lfsrepo lfs-replay; git config lfs.url https://lfs.test/there; git config credential.helper "$helper"
+id=$("$bin" -p WRITE --yes --json 2>/dev/null </dev/null | sed -n 's/.*"session":"\([^"]*\)".*/\1/p'); git add -A; git commit -qm later; quiet
+out=$("$bin" replay "$id" --model m-one 2>&1); offline && none && has "$out" "done"; check $? "replay: the same" "$(lfslog)$(hits)$out"
+mkdir "$work/lfstasks"; quiet; out=$("$bin" bench collect --make "$id" l1 --tasks "$work/lfstasks" 2>&1); offline && none && [ "$(cat "$work/lfstasks/l1/repo/have.dat" 2>&1)" = 'a large file' ]
+check $? "bench collect: the same for the files it copies" "$(lfslog)$(hits)$out"
+quiet; out=$("$bin" improve --tasks "$work/itasks" --build-cmd true --goal hi 2>&1); offline && none && has "$out" "proposed no change"; check $? "improve: the same" "$(lfslog)$(hits)$out"
+lfsrepo lfs-yours; git config --global credential.helper "!echo yours >> $work/hits;:"; quiet
+out=$(say '/try WRITE a | WRITE b' '/compare drop'); ran yours && offline && has "$out" "dropped 2"; check $? "  (control: the helper of your global git config still answers in a repository that names none)" "$(lfslog)$(hits)$out"
+git config --global --unset credential.helper
+
 [ $fails = 0 ]

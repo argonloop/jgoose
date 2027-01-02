@@ -25,17 +25,26 @@ import src.mcp_rpc;
 // `diff.submodule=diff` (DIFF) and for a merge (give it modules()). It also fetches a missing object by itself in a
 // repository that says it is a partial clone, with the transport programs of that config: sys::GIT, the start of every
 // git there is, turns that off in the environment, which no config can take back.
+// git-lfs is the user's own program, so a repository may keep its plain filter commands (LFS below). But for a file
+// that is not in the repository's store it asks a server, and the repository says which: lfs.url, remote.<name>.lfsurl,
+// a committed .lfsconfig, the address of a remote. A server that answers 401 makes it ask git for a credential, which
+// runs credential.helper or core.askPass. So SAFE gives it an empty lfs.url: that one is looked at first, the command
+// line has the last word on it, and no url.<base>.insteadOf can rewrite nothing into an address (a dead address it
+// can: `file:` starts the transfer program of git-lfs, a host name is looked up and goes to http.proxy). git-lfs then
+// writes a file it has and fails for one it lacks, and with GIT_LFS_SKIP_DOWNLOAD_ERRORS (sys::GIT) that failure
+// leaves the pointer file and the checkout goes on: `git lfs pull` gets it. The credential programs of the
+// repository's config are emptied as well (PROGRAMS), for whatever else asks git for a password.
 // Two places run sys::GIT as it is, and both only read config files, which runs nothing: own_config(), on which
 // everything else here is built, and `jgoose hook install`, which asks where the hooks folder is (cmd() turns that
 // folder off). Any other git goes through cmd() or cmd_in().
 // What stays: for an entry of a submodule that is checked out, git reads its HEAD, and for that the repository format
 // in its config file, inside the same process. No option stops that, and nothing named there is run.
-let SAFE = " -c core.fsmonitor=false -c core.hooksPath=/dev/null -c diff.ignoreSubmodules=dirty -c submodule.recurse=false -c protocol.ext.allow=never";
+let SAFE = " -c core.fsmonitor=false -c core.hooksPath=/dev/null -c diff.ignoreSubmodules=dirty -c submodule.recurse=false -c protocol.ext.allow=never -c lfs.url=";
 // `dirty`: a submodule at another commit than the recorded one still counts as a change, what is in it does not.
 let STATUS = "status --ignore-submodules=dirty ";
 let DIFF = "diff --no-ext-diff --no-textconv --ignore-submodules=dirty --submodule=short ";
 // The keys that name a program for something jgoose asks git to do, and the ones that say where else to look.
-let PROGRAMS = "'^(filter[.].*[.](clean|smudge|process)|merge[.].*[.]driver|diff[.](external|.*[.](textconv|command))|gpg[.](program|.*[.](program|defaultkeycommand))|core[.](alternaterefscommand|sshcommand|gitproxy)|lfs[.](extension|customtransfer)[.].*|extensions[.](worktreeconfig|partialclone)|includeif[.].*[.]path|submodule[.].*[.]ignore|remote[.].*[.](promisor|uploadpack))$'";
+let PROGRAMS = "'^(filter[.].*[.](clean|smudge|process)|merge[.].*[.]driver|diff[.](external|.*[.](textconv|command))|gpg[.](program|.*[.](program|defaultkeycommand))|core[.](alternaterefscommand|sshcommand|gitproxy|askpass)|credential[.](.*[.])?helper|lfs[.](extension|customtransfer)[.].*|extensions[.](worktreeconfig|partialclone)|includeif[.].*[.]path|submodule[.].*[.]ignore|remote[.].*[.](promisor|uploadpack))$'";
 let REFUSED = " -c '='";
 // The filter commands `git lfs install` writes. They run the user's git-lfs, so a repository's config may keep them,
 // unless it also names a program for git-lfs to run (lfs.extension.*, lfs.customtransfer.*).
@@ -95,7 +104,9 @@ fn overrides(sel: const u8[:], cwd: const u8[:], out: u8[>..]&) {
         // A conditional include can hold for the worktree or branch a command ends up in and not for this one, so what
         // it brings is not in this list. And -c cuts at the first '=', so it cannot name a key that has one.
         var q: u8[>..] = [];
-        if starts_with(key, "includeif.") || find(key, "=") >= 0 { q.append(REFUSED); }
+        // The helpers are one list, for every address, and an empty entry clears it: the user's own helpers go with it.
+        if starts_with(key, "credential.") { q.append(" -c credential.helper="); }
+        else if starts_with(key, "includeif.") || find(key, "=") >= 0 { q.append(REFUSED); }
         else { q.append(" -c "); mcprpc::shell_quote(q, str(key, if starts_with(key, "submodule.") { "=dirty" } else { "=" })); }
         if find(a, q) < 0 { a.append(q); }
     };

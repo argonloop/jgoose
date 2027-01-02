@@ -228,9 +228,11 @@ let KEY_VARS = "ANTHROPIC_API_KEY,OPENAI_API_KEY,OPENROUTER_API_KEY";
 // with nothing of the connection open, looks once a second and is gone soon after the session took the file, or
 // removes it after $1 seconds.
 let KEY_STASH = "umask 077; d=\"$HOME/.jgoose\"; mkdir -p \"$d\" && f=$(mktemp \"$d/fwd.XXXXXXXX\") || exit 1; cat > \"$f\" || { rm -f \"$f\"; exit 1; }; (trap \"\" HUP; n=0; while [ -e \"$f\" ] && [ $n -lt \"$1\" ]; do sleep 1; n=$((n + 1)); done; rm -f \"$f\") < /dev/null > /dev/null 2>&1 & printf \"%s\\n\" \"${f##*/}\"";
-// KEY_LOAD ($1: that name, then the arguments of jgoose) deletes the file before anything else, then puts its lines in
-// the environment as they are, nothing in them is evaluated, and becomes jgoose.
-let KEY_LOAD = "f=\"$HOME/.jgoose/$1\"; shift; [ -f \"$f\" ] || { echo \"jgoose: the forwarded keys expired before the session started, nothing was started. Run the command again\" >&2; exit 1; }; exec 3< \"$f\" || exit 1; rm -f \"$f\"; while IFS= read -r l <&3; do export \"$l\"; done; exec 3<&-; exec \"$HOME/.jgoose/bin/jgoose\" \"$@\"";
+// KEY_LOAD ($1: that name, then the arguments of jgoose) opens the file, deletes it before anything else, and becomes
+// jgoose with the open file as JGOOSE_KEY_FD: jgoose takes the keys from it before its main() runs. They are in no
+// environment on the host, where other programs of the user could read them while jgoose starts, and nothing in them
+// is evaluated. A jgoose from before JGOOSE_KEY_FD would run without the keys: it is not started.
+let KEY_LOAD = "f=\"$HOME/.jgoose/$1\"; shift; [ -f \"$f\" ] || { echo \"jgoose: the forwarded keys expired before the session started, nothing was started. Run the command again\" >&2; exit 1; }; exec 3< \"$f\" || exit 1; rm -f \"$f\"; LC_ALL=C grep -q JGOOSE_KEY_FD \"$HOME/.jgoose/bin/jgoose\" 3<&- || { echo \"jgoose: the jgoose on this host is too old to take forwarded keys, nothing was started. Update it there\" >&2; exit 1; }; JGOOSE_KEY_FD=3; export JGOOSE_KEY_FD; exec \"$HOME/.jgoose/bin/jgoose\" \"$@\"";
 let KEY_DROP = "rm \"$HOME/.jgoose/$1\"";   // fails if the file is gone: the session took it, or it expired
 // How long the host keeps a key file no session took. Long enough for a slow login on the second connection (a
 // passphrase, a key to touch, a jump host), short enough that keys nobody came for are not lying there for long:
@@ -355,7 +357,7 @@ fn ssh<A>(argv: const A&) -> i32 {
                 else { keys.append(it); keys.push('='); keys.append(v); keys.push('\n'); }
             }
         };
-        ::write_stderr(str("jgoose: warning: forwarding API keys over ssh: ", host, " gets them (in the environment of the jgoose it runs, and until the session starts, ", KEY_TTL_S / 60, " minutes at most, in a private file in ~/.jgoose there)\n"));
+        ::write_stderr(str("jgoose: warning: forwarding API keys over ssh: ", host, " gets them (the jgoose it runs takes them from a private file in ~/.jgoose there, which is gone once the session starts, ", KEY_TTL_S / 60, " minutes at most)\n"));
         guard keys.len == 0 || stash_keys(host, keys, name) else { return 1; }
     }
     var cmd: u8[>..] = [];

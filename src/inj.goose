@@ -22,9 +22,15 @@ fn init() {
 }
 fn active() -> bool { return !off && !trusted && source.len > 0; }
 
-// True when a real sandbox keeps commands off the network and local services, inside the project and out of .git.
+// True when a real sandbox keeps commands off the network: what one prints cannot come from there.
+fn offline(cfg: const jc::Config&) -> bool {
+    return sandbox::mode == sandbox::ON && sandbox::enforced && (sandbox::backend() != "bwrap" || !sandbox::host_socket(cfg));
+}
+// True when it also keeps them off local services and out of every place git takes programs from, so that nothing a
+// command leaves behind runs later outside the sandbox. Only the strict profile does that, and git_safe is its word on
+// git (sandbox::git_places). The checks of /try and bench ask this too: there is one rule for "contained".
 fn contained(cfg: const jc::Config&) -> bool {
-    return sandbox::mode == sandbox::ON && sandbox::enforced && sandbox::git_safe && (sandbox::backend() != "bwrap" || !sandbox::host_socket(cfg));
+    return offline(cfg) && sandbox::strict && sandbox::git_safe;
 }
 
 // --yes and remembered tool names do not cover this mutating tool right now. Edits stay inside the project and can be undone.

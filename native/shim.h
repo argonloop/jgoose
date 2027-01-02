@@ -666,12 +666,19 @@ static int jc_sb_denied(const char *o, size_t n) {
 #ifdef __linux__
 #include <sys/prctl.h>
 #endif
-/* Provider API keys are for jgoose's own requests. Children started by jc_run_start and jc_proc_open get an environment
-   without them, whatever they are: even a git command can run a program the model has set up. Only while jc_env_keys(1)
-   is set, for another jgoose or a command the user typed, do they get the keys. JGOOSE_KEEP_KEYS=1 passes them to all.
+#include <sys/socket.h>
+/* Provider API keys are for jgoose's own requests. A child gets an environment without them, whatever it is: even a
+   git command can run a program the model has set up. jc_env_keys says when the next child is one of two others:
+   1, a command the user typed: the keys are in its environment. JGOOSE_KEEP_KEYS=1 does the same for every child
+      but a jgoose.
+   2, another jgoose: no key in its environment either, where other programs of the user could read them until that
+      jgoose has hidden them. It inherits a descriptor that holds them as "NAME=value" lines, its number in
+      JGOOSE_KEY_FD, and takes them from there before its main() runs (jc_keys_start).
    The list is built before fork(), because the child may only make async-signal-safe calls. */
 extern char **environ;
 static int jc_pass_keys;
+static int jc_key_fd = -1;       /* that descriptor, open here from jc_child_env to jc_child_env_free */
+static char jc_key_fd_var[40];   /* "JGOOSE_KEY_FD=<its number>", the last entry of such a child's environment */
 static void jc_env_keys(int32_t on) { jc_pass_keys = on; }
 static int jc_env_secret(const char *e) {
     static const char *names[] = { "ANTHROPIC_API_KEY=", "OPENAI_API_KEY=", "OPENROUTER_API_KEY=", "ANTHROPIC_AUTH_TOKEN=", NULL };
@@ -682,8 +689,15 @@ static int jc_env_secret(const char *e) {
    sandbox cannot look them up in its parent. The system shows the environment block a process was started with
    (/proc/PID/environ, `ps eww`): the keys move to the heap, where getenv() and children still find them, and the
    block is overwritten. Linux can also close /proc/PID to others, memory included; that ends with exec, so children
-   are not affected. Call it first in main(). */
-static void jc_hide_keys(void) {
+   are not affected.
+   A constructor: it runs before main() and before the Goose runtime, as early as code of the program can. Keys in
+   the environment can be read from the start of the program until here; a jgoose started by jgoose has none there.
+   Its keys are on the descriptor JGOOSE_KEY_FD names: read to the end once /proc/PID is closed, and closed, so that
+   no command started later inherits it. Only provider keys are taken from it. */
+__attribute__((constructor)) static void jc_keys_start(void) {
+#ifdef __linux__
+    prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
+#endif
     for (char **e = environ; e && *e; e++) {
         if (!jc_env_secret(*e)) continue;
         char *c = strdup(*e);
@@ -692,25 +706,79 @@ static void jc_hide_keys(void) {
         *e = c;
         while (*p) *p++ = 0;
     }
-#ifdef __linux__
-    prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
-#endif
+    const char *v = getenv("JGOOSE_KEY_FD");
+    if (!v) return;
+    char *end; long fd = strtol(v, &end, 10);
+    int bad = end == v || *end || fd < 3 || fd > INT_MAX;
+    unsetenv("JGOOSE_KEY_FD");
+    char buf[32768]; size_t n = 0; ssize_t r = 0;
+    while (!bad && n < sizeof buf && (r = read((int)fd, buf + n, sizeof buf - n)) != 0) {
+        if (r > 0) n += (size_t)r; else if (errno != EINTR) bad = 1;
+    }
+    if (n == sizeof buf) bad = 1;   /* more than any keys: the last line would be cut */
+    if (bad) {
+        dprintf(2, "jgoose: JGOOSE_KEY_FD must be the number of an open descriptor, 3 or above, with NAME=value lines; no key was taken from it\n");
+        return;
+    }
+    close((int)fd);
+    for (char *l = buf, *nl; l < buf + n; l = nl + 1) {
+        nl = (char *)memchr(l, '\n', (size_t)(buf + n - l));
+        if (!nl) break;   /* every line ends with a line break */
+        *nl = 0;
+        char *eq = strchr(l, '=');
+        if (jc_env_secret(l)) { *eq = 0; setenv(l, eq + 1, 1); }
+    }
+    for (volatile char *p = buf; p < buf + n; p++) *p = 0;
 }
-/* The environment for a child: environ itself, or a malloc'd copy of its pointers without the keys (jc_child_env_free).
-   *fail is set when that copy cannot be made: the caller then starts no child, not one that gets the keys after all. */
+/* The keys as lines in a socket for a child that is another jgoose: jc_key_fd is the end the child inherits, the
+   other end is closed again, so the child reads to the end without anybody writing. A socket and not a pipe or a
+   file: those another program of the user can open through /proc/PID/fd while the child has not yet closed /proc/PID.
+   len: the length of the lines. 0, or -1 when there is no such socket now. */
+static int jc_key_socket(size_t len) {
+    int sv[2];
+    char *buf = (char *)malloc(len);
+    if (!buf) return -1;
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) { free(buf); return -1; }
+    size_t n = 0;
+    for (char **e = environ; *e; e++) {
+        if (!jc_env_secret(*e) || strchr(*e, '\n')) continue;   /* a value with a line break is no key: not sent, as with ssh */
+        size_t l = strlen(*e);
+        memcpy(buf + n, *e, l); buf[n + l] = '\n'; n += l + 1;
+    }
+    /* 10 or above: a shell script has the numbers below for files of its own (bench ties a run to descriptor 3) */
+    int fd = fcntl(sv[0], F_DUPFD, 10);
+    fcntl(sv[1], F_SETFL, O_NONBLOCK);   /* nobody reads yet: lines that do not fit in the socket are an error, not a wait */
+    ssize_t w = write(sv[1], buf, n);
+    close(sv[0]); close(sv[1]); free(buf);
+    if (fd < 0 || w != (ssize_t)n) { if (fd >= 0) close(fd); return -1; }
+    jc_key_fd = fd;
+    snprintf(jc_key_fd_var, sizeof jc_key_fd_var, "JGOOSE_KEY_FD=%d", fd);
+    return 0;
+}
+/* The environment for a child: environ itself, or a malloc'd copy of its pointers without the keys (jc_child_env_free),
+   for another jgoose with the descriptor of jc_key_socket named at its end.
+   *fail is set when that cannot be made: the caller then starts no child, not one that gets the keys after all. */
 static char **jc_child_env(int *fail) {
     *fail = 0;
     const char *keep = getenv("JGOOSE_KEEP_KEYS");
-    if (jc_pass_keys || (keep && !strcmp(keep, "1")) || !environ) return environ;
-    size_t n = 0; while (environ[n]) n++;
-    char **e = (char **)malloc((n + 1) * sizeof *e);
+    if (!environ || jc_pass_keys == 1 || (!jc_pass_keys && keep && !strcmp(keep, "1"))) return environ;
+    size_t n = 0, len = 0;
+    for (; environ[n]; n++) if (jc_env_secret(environ[n])) len += strlen(environ[n]) + 1;
+    char **e = (char **)malloc((n + 2) * sizeof *e);
     if (!e) { *fail = 1; return NULL; }
     size_t k = 0;
     for (size_t i = 0; i < n; i++) if (!jc_env_secret(environ[i])) e[k++] = environ[i];
+    if (jc_pass_keys == 2 && len > 0) {
+        if (jc_key_socket(len) != 0) { free(e); *fail = 1; return NULL; }
+        e[k++] = jc_key_fd_var;
+    }
     e[k] = NULL;
     return e;
 }
-static void jc_child_env_free(char **e) { if (e != environ) free(e); }
+static void jc_child_env_free(char **e) {
+    if (e != environ) free(e);
+    if (jc_key_fd >= 0) { close(jc_key_fd); jc_key_fd = -1; }
+}
 
 /* Kills the command's process group, or the process itself if it has not made its own group yet. */
 static void jc_run_kill(pid_t pid) { if (kill(-pid, SIGKILL) != 0) kill(pid, SIGKILL); }
@@ -1011,24 +1079,31 @@ static void jc_term_write(sl_u8 s) {
 #ifdef __linux__
 #include <sys/syscall.h>
 #endif
-static void jc_close_from(int lo) {
+/* Closes every descriptor from lo up, except keep (-1: none). */
+static void jc_close_from(int lo, int keep) {
 #ifdef SYS_close_range
-    if (syscall(SYS_close_range, (unsigned)lo, ~0u, 0u) == 0) return;
+    if ((keep <= lo || syscall(SYS_close_range, (unsigned)lo, (unsigned)keep - 1, 0u) == 0) &&
+        syscall(SYS_close_range, (unsigned)(keep < lo ? lo : keep + 1), ~0u, 0u) == 0) return;
 #endif
     /* A file opened before the limit was lowered stays open above it, so the limit alone is not enough. */
     long max = sysconf(_SC_OPEN_MAX);
     if (max < 65536) max = 65536;
     if (max > 1 << 20) max = 1 << 20;
-    for (int i = lo; i < max; i++) close(i);
+    for (int i = lo; i < max; i++) if (i != keep) close(i);
 }
 /* Starts `/bin/sh -c cmd` in its own session, so it outlives this process and its terminal.
-   It keeps the provider API keys: the one caller starts the jgoose of a background job with it.
+   The one caller starts the jgoose of a background job with it: it gets the provider API keys as every jgoose does.
    Returns its pid, or -1 when the shell could not be started. */
 static int32_t jc_spawn_detached(sl_u8 cmd, sl_u8 cwd, sl_u8 log) {
     char *c = jc_cstr(cmd), *d = jc_cstr(cwd), *l = jc_cstr(log);
     int p[2];   /* closed by exec, so the parent reads a byte only when the child failed before that */
     if (jc_pipe(p) != 0) { free(c); free(d); free(l); return -1; }
-    pid_t pid = fork();
+    int was = jc_pass_keys, nokeys;
+    jc_pass_keys = 2;
+    char **envp = jc_child_env(&nokeys);
+    jc_pass_keys = was;
+    int keys = jc_key_fd;
+    pid_t pid = nokeys ? -1 : fork();
     if (pid == 0) {
         int up = p[1];
         if (up < 3) { int n = fcntl(up, F_DUPFD, 3); if (n < 0) _exit(127); up = n; }   /* stdin/out/err are replaced below */
@@ -1039,13 +1114,14 @@ static int32_t jc_spawn_detached(sl_u8 cmd, sl_u8 cwd, sl_u8 log) {
         dup2(in, 0); dup2(out, 1); dup2(out, 2);
         if (up != 3) { if (dup2(up, 3) < 0) goto fail; up = 3; }
         fcntl(up, F_SETFD, FD_CLOEXEC);
-        jc_close_from(4);
-        execl("/bin/sh", "sh", "-c", c, (char *)NULL);
+        jc_close_from(4, keys);
+        execle("/bin/sh", "sh", "-c", c, (char *)NULL, envp);
     fail:
         if (write(up, "x", 1) < 0) {}
         _exit(127);
     }
     free(c); free(d); free(l);
+    if (!nokeys) jc_child_env_free(envp);
     close(p[1]);
     char b; ssize_t n = -1;
     if (pid > 0) do n = read(p[0], &b, 1); while (n < 0 && errno == EINTR);

@@ -222,9 +222,8 @@ fn run_check(cfg: const jc::Config&, check: const u8[:], w: const u8[:], wary: b
     var warn: u8[>..] = [];
     sandbox::strict = old_strict || wary;
     sandbox::apply(c2, m, warn);
-    let contained = sandbox::mode == sandbox::ON && sandbox::enforced && (sandbox::backend() != "bwrap" || !sandbox::host_socket(c2));
     var state = CHECK_NOT_RUN;
-    if !wary || contained {
+    if !wary || inj::contained(c2) {
         var o: u8[>..] = [];
         let code = sys::run(str("sh ", q(check)), w, CHECK_MS, o);
         state = if sys::run_cancelled() != 0 { CHECK_STOPPED } else if code == 0 { CHECK_PASS } else { CHECK_FAIL };

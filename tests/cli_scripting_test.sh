@@ -211,12 +211,18 @@ new_host() {
 #!/bin/sh
 s="$FAKE_SSH/session"; mkdir -p "$s"
 for a in "$@"; do printf '%s\n' "$a"; done > "$s/args"
-printf '%s' "${ANTHROPIC_API_KEY-unset}" > "$s/anthropic"; printf '%s' "${OPENAI_API_KEY-unset}" > "$s/openai"
-printf '%s' "${OPENROUTER_API_KEY-unset}" > "$s/openrouter"; printf '%s' "${ANTHROPIC_AUTH_TOKEN-unset}" > "$s/token"
-printf '%s' "${FWD_EXTRA-unset}" > "$s/extra"
+# The keys are not in the environment of the session. They are the lines of the descriptor JGOOSE_KEY_FD names.
+printf '%s %s %s %s %s' "${ANTHROPIC_API_KEY-unset}" "${OPENAI_API_KEY-unset}" "${OPENROUTER_API_KEY-unset}" "${ANTHROPIC_AUTH_TOKEN-unset}" "${FWD_EXTRA-unset}" > "$s/env"
 ls -A "$HOME/.jgoose" > "$s/ls"
 ps -A -ww -o args= > "$s/ps" 2>/dev/null
 if ( : <&3 ) 2>/dev/null; then echo open; else echo closed; fi > "$s/fd3"
+for n in anthropic openai openrouter token extra; do printf unset > "$s/$n"; done
+if [ -n "${JGOOSE_KEY_FD-}" ]; then
+    while IFS= read -r l; do
+        case "$l" in ANTHROPIC_API_KEY=*) n=anthropic;; OPENAI_API_KEY=*) n=openai;; OPENROUTER_API_KEY=*) n=openrouter;; ANTHROPIC_AUTH_TOKEN=*) n=token;; *) n=extra;; esac
+        printf '%s' "${l#*=}" > "$s/$n"
+    done <&"$JGOOSE_KEY_FD"
+fi
 exit "$(cat "$FAKE_SSH/rc" 2>/dev/null || echo 0)"
 SH
     chmod +x "$FAKE_SSH/devbox/.jgoose/bin/jgoose"
@@ -238,16 +244,17 @@ out=$(jssh --forward-keys devbox -p "it's a \"task\""); rc=$?
 keyvars='ANTHROPIC_API_KEY|OPENAI_API_KEY|OPENROUTER_API_KEY|ANTHROPIC_AUTH_TOKEN'
 [ -s "$FAKE_SSH/envnames" ] && ! grep -qxE "$keyvars" "$FAKE_SSH/envnames"; check $? "ssh is started without the keys in its environment" "$(sort -u "$FAKE_SSH/envnames" | grep -xE "$keyvars")"
 [ "$(cat "$s/anthropic" 2>/dev/null)" = "$K1" ] && [ "$(cat "$s/openai")" = "$K2" ]; check $? "the jgoose on the host gets the forwarded keys" "$out"
+[ "$(cat "$s/env" 2>/dev/null)" = "unset unset unset unset unset" ]; check $? "on a descriptor: none of them is in the environment it starts with" "$(cat "$s/env" 2>&1)"
 printf '%s' "$K3" | cmp -s - "$s/openrouter"; check $? "a key value full of shell syntax arrives unchanged" "$(cat "$s/openrouter" 2>&1)"
 [ -z "$(ls "$work"/pwn* 2>/dev/null)" ]; check $? "and no part of it is run, here or on the host" "$(ls "$work"/pwn* 2>&1)"
 [ "$(cat "$s/token" 2>/dev/null)" = unset ]; check $? "only the provider keys are forwarded"
-[ "$(cat "$s/ls" 2>/dev/null)" = bin ] && [ "$(cat "$s/fd3")" = closed ]; check $? "the key file is gone, and closed, when the session starts" "$(cat "$s/ls" "$s/fd3" 2>&1)"
+[ "$(cat "$s/ls" 2>/dev/null)" = bin ] && [ "$(cat "$s/fd3")" = open ]; check $? "the key file is gone when the session starts: only the session's descriptor leads to it" "$(cat "$s/ls" "$s/fd3" 2>&1)"
 [ -z "$(left)" ]; check $? "nothing is left on the host afterwards" "$(left)"
 [ $rc = 7 ] && [ "$(cat "$s/args" 2>/dev/null)" = "$(printf '%s\n' -p "it's a \"task\"")" ] && ! has "$out" "key file"; check $? "arguments and the exit code pass through as before, with no word about the key file" "rc=$rc $(cat "$s/args" 2>&1) $out"
 has "$out" "warning: forwarding API keys" && ! has "$out" "process list"; check $? "the warning no longer speaks of a process list" "$out"
 
 new_host; out=$(jssh devbox -p x); rc=$?
-[ $rc = 0 ] && [ "$(cat "$s/anthropic" 2>/dev/null)$(cat "$s/openai")$(cat "$s/openrouter")" = unsetunsetunset ]; check $? "no key is sent without --forward-keys" "rc=$rc $out"
+[ $rc = 0 ] && [ "$(cat "$s/anthropic" 2>/dev/null)$(cat "$s/openai")$(cat "$s/openrouter")" = unsetunsetunset ] && [ "$(cat "$s/env")" = "unset unset unset unset unset" ]; check $? "no key is sent without --forward-keys" "rc=$rc $out"
 [ "$(grep -c . "$FAKE_SSH/calls")" = 3 ] && [ "$(tail -1 "$FAKE_SSH/calls")" = "argv: [-t] [devbox] [\$HOME/.jgoose/bin/jgoose '-p' 'x']" ] && [ -z "$(left)" ]; check $? "and the connections are the ones of before: no key file" "$(cat "$FAKE_SSH/calls")"
 
 new_host fail1; out=$(jssh --forward-keys devbox); rc=$?
@@ -260,6 +267,9 @@ new_host; echo 255 > "$FAKE_SSH/rc"; out=$(jssh --forward-keys devbox); rc=$?
 [ $rc = 255 ] && ! has "$out" "key file" && [ -z "$(left)" ]; check $? "a session that ends with 255 itself is not taken for one that did not start" "rc=$rc $out"
 new_host; out=$(K2=$'sk-two\nFWD_EXTRA=1' jssh --forward-keys devbox); rc=$?
 [ $rc = 0 ] && has "$out" "OPENAI_API_KEY has a line break" && [ "$(cat "$s/openai")$(cat "$s/extra")" = unsetunset ] && [ "$(cat "$s/anthropic")" = "$K1" ]; check $? "a key with a line break is left out: it cannot set another variable on the host" "rc=$rc $out"
+# a jgoose on the host that does not know the descriptor would start without the keys
+new_host; printf '#!/bin/sh\ntouch "$FAKE_SSH/old_ran"\n' > "$FAKE_SSH/devbox/.jgoose/bin/jgoose"; out=$(jssh --forward-keys devbox); rc=$?
+[ $rc = 1 ] && has "$out" "too old to take forwarded keys" && [ ! -e "$FAKE_SSH/old_ran" ] && [ -z "$(left)" ]; check $? "a jgoose on the host from before the descriptor is not started, and the key file is gone" "rc=$rc $out [$(left)]"
 # the name of the key file comes from the host: anything but what mktemp makes is refused before a shell sees it
 n=0
 for reply in "; touch $work/pwn4" "fwd.\$(touch $work/pwn5)" "../fwd.abcdefgh" "sub/fwd.abcdefgh" "/tmp/fwd.abcdefgh" "fwd.abcdefgh; touch $work/pwn6" ""; do

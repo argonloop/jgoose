@@ -8,9 +8,18 @@ Parts marked **experimental** work and have tests, but they are new and little u
 
 Web pages, search results, MCP servers and files outside the project can contain instructions meant for the model. Once a session has read any of these, `--yes`, "don't ask again" and saved rules no longer cover shell commands, subagents, MCP tools, new sites or outside reads. Those ask again, and `-p` runs refuse them.
 
-Two things still run without a question: edits inside the project, and commands the sandbox fully contains. From that point the sandbox also makes every `.git` read-only, so an unattended run cannot commit after it read a web page. `/guard` shows the state, `/guard trust` trusts this session again, `/guard off` or `--no-guard` turns it off.
+Two things still run without a question: edits inside the project, and commands the sandbox fully contains. Contained means three things: no network and no local services, writes only in the project and the temp folders, and nothing left behind that git would run later, outside the sandbox. For the last one the sandbox makes these read-only from that point on: every `.git`, the folder `core.hooksPath` names (husky's `.husky`, also when the name stands in your own git config), and every git config file with the files it includes. So an unattended run cannot commit after it read a web page, and cannot add or change a git hook. `/guard` shows the state, `/guard trust` trusts this session again, `/guard off` or `--no-guard` turns it off.
 
-Not covered: text inside the project itself (for example a cloned repo's README), and unsandboxed commands that fetch text in a way jgoose does not recognize (it looks for `curl`, `wget` and `gh`). On Linux, projects with submodules or without their own `.git` folder ask instead of running contained, and other repositories nested in the project are not protected.
+Where the sandbox cannot protect one of those places, commands ask again instead of running contained:
+
+- a hooks folder or config file behind a link that a command could replace, and a git config that includes a file depending on the branch (`includeIf "onbranch:..."`);
+- on Linux, where bubblewrap can only protect what exists: a hooks folder that is named but missing, or that is not directly in the project folder; a project with submodules; a project folder without a `.git` of its own. A linked worktree is covered when its repository is outside the folders a command may write, as it is for `/try`.
+
+Not covered:
+
+- Text inside the project itself (for example a cloned repo's README), and unsandboxed commands that fetch text in a way jgoose does not recognize (it looks for `curl`, `wget` and `gh`).
+- What your hooks and your git config go on to run. A husky hook that calls `npm test` runs what `package.json` says, and a filter like `sh ./clean.sh` runs a file of the project. A contained command can change those files like any other file of the project, so look at the changes before your next commit, as you would before running the project's tests.
+- A bare repository, or a git directory that is not named `.git`, in a subfolder of the project: its config and hooks stay writable. On macOS a command cannot make a new one; on Linux it can, and it can make a new `.git` in a subfolder too, so a `git` you run inside such a subfolder is not protected there.
 
 ## Proof of done
 

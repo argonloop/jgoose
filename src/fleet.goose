@@ -24,8 +24,9 @@ let MAX_TASKS: i64 = 32;
 let SSH = "GIT_SSH_COMMAND='ssh -o BatchMode=yes' ";
 let REWRITES = "this repository's own git config rewrites addresses (url.<base>.insteadOf or pushInsteadOf), so what goes to a host you name could go to another one. If those lines are yours, move them to your global git config";
 // git in the script a host runs, in the repository that was made there a moment ago: its config is the one of the
-// host's user, and a task could have changed it. No hooks, no fsmonitor, no fetch of a missing object.
-let RGIT = "GIT_NO_LAZY_FETCH=1 git -c core.fsmonitor=false -c core.hooksPath=/dev/null ";
+// host's user, and a task could have changed it. No hooks, no fsmonitor, no fetch of a missing object, and no server
+// for git-lfs (as gitinfo::SAFE): the project's .lfsconfig would name it, and the push took no git-lfs file along anyway.
+let RGIT = "GIT_NO_LAZY_FETCH=1 GIT_LFS_SKIP_DOWNLOAD_ERRORS=1 git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c lfs.url= ";
 struct Task { text: u8[..32768], host: i64, h: i32, state: i32, t0: f64, secs: f64, cost: f64, ok: bool, note: u8[..400] }
 struct Host { name: u8[..256], busy: bool, up: bool, keep: bool, dir: u8[..96] }
 
@@ -115,9 +116,11 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
         guard clicmd::ensure_remote(h.name);
         var qh: u8[>..] = []; mcprpc::shell_quote(qh, h.name);
         var o:  u8[>..] = [];
-        // another platform keeps the jgoose it has: it must know the injection guard, because tasks run with --yes
-        if sys::run(str("ssh -o BatchMode=yes ", qh, " '$HOME/.jgoose/bin/jgoose --help 2>&1 | grep -q -e --no-guard'"), top, 60000, o) != 0 {
-            ::write_stderr(str(h.name, ": its ~/.jgoose/bin/jgoose is too old (no injection guard); update it there\n")); continue;
+        // another platform keeps the jgoose it has: it must know the injection guard, because tasks run with --yes,
+        // and JGOOSE_KEY_FD, because that is how forwarded keys reach it
+        let known = sys::run(str("ssh -o BatchMode=yes ", qh, " '$HOME/.jgoose/bin/jgoose --help 2>&1 | grep -q -e --no-guard || exit 2", if fwd { "; LC_ALL=C grep -q JGOOSE_KEY_FD \"$HOME/.jgoose/bin/jgoose\" || exit 3" } else { "" }, "'"), top, 60000, o);
+        if known != 0 {
+            ::write_stderr(str(h.name, ": its ~/.jgoose/bin/jgoose is too old (", if known == 3 { "it cannot take forwarded keys" } else { "no injection guard" }, "); update it there\n")); continue;
         }
         o.clear();
         if sys::run(str("ssh -o BatchMode=yes ", qh, " 'mkdir -p ", h.dir, " && ", RGIT, "init -q ", h.dir, "/repo'"), top, 60000, o) != 0 { ::write_stderr(str(h.name, ": ", trim(o), "\n")); continue; }
@@ -127,12 +130,22 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
         h.up = true; up++;
     }
     guard up > 0 else { out.append("no host could be used\n"); return false; }
-    var keys: u8[>..] = [];
+    // --forward-keys: the settings are exported in the host's shell. The keys are not: they would be in the environment
+    // jgoose starts with there, where other programs of that user could read them. jgoose gets them as the lines of a
+    // here-document on a descriptor of its own (JGOOSE_KEY_FD), as the jgoose of `jgoose ssh` gets its key file.
+    var keys:   u8[>..] = [];
+    var secret: u8[>..] = [];
     for k in ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "JGOOSE_PROVIDER", "JGOOSE_MODEL", "JGOOSE_BASE_URL"] {
         var v: u8[>..] = [];
-        if fwd && ::env(k, v) && v.len > 0 { keys.append(str("export ", k, "=")); mcprpc::shell_quote(keys, v); keys.push('\n'); }
+        guard fwd && ::env(k, v) && v.len > 0;
+        if !ends_with(k, "_API_KEY") { keys.append(str("export ", k, "=")); mcprpc::shell_quote(keys, v); keys.push('\n'); }
+        else if find(v, "\n") >= 0 { ::write_stderr(str(k, " has a line break in it and is not forwarded\n")); }
+        else { secret.append(str(k, "=", v, "\n")); }
     }
     if wary { keys.append("export JGOOSE_UNTRUSTED='the tasks of this fleet run'\n"); }
+    var take: u8[>..] = [];   // ends the line that starts jgoose on the host
+    if secret.len > 0 { keys.append("export JGOOSE_KEY_FD=3\n"); take.append(str(" 3<<'JGOOSE_KEYS'\n", secret, "JGOOSE_KEYS")); }
+    take.append("\n)\n");
     var left = tasks.len;
     while left > 0 {
         var n = 0;
@@ -154,9 +167,9 @@ fn cmd(cfg: const jc::Config&, argv: const u8[:][:], out: u8[>..]&) -> bool {
                     // host. It goes to stdin, which is never scanned. --stdin-typed 0 says the same, and a jgoose on the host
                     // that is too old to leave stdin alone does not know the flag and fails instead. printf is a builtin.
                     s.append("printf '%s' "); mcprpc::shell_quote(s, t.text);
-                    s.append(" | \"$HOME/.jgoose/bin/jgoose\" --json --yes"); s.append(extra); s.append(" -p - --stdin-typed 0 >../out 2>../err\n)\n");
+                    s.append(" | \"$HOME/.jgoose/bin/jgoose\" --json --yes"); s.append(extra); s.append(" -p - --stdin-typed 0 >../out 2>../err"); s.append(take);
                 } else {   // typed after --task by the user, and sent as it is
-                    s.append("exec \"$HOME/.jgoose/bin/jgoose\" --json --yes"); s.append(extra); s.append(" -p "); mcprpc::shell_quote(s, t.text); s.append(" </dev/null >../out 2>../err\n)\n");
+                    s.append("exec \"$HOME/.jgoose/bin/jgoose\" --json --yes"); s.append(extra); s.append(" -p "); mcprpc::shell_quote(s, t.text); s.append(" </dev/null >../out 2>../err"); s.append(take);
                 }
                 s.append("rc=$?; unset ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY ANTHROPIC_AUTH_TOKEN; cat ../out; [ $rc -gt 1 ] && tail -5 ../err\n");
                 // the same rule as brtry::own_filter

@@ -3,6 +3,9 @@
 import std;
 import os;
 import src.types;
+import src.sys;
+import src.config;
+import src.sandbox;
 import src.bench;
 
 var fails = 0;
@@ -15,6 +18,37 @@ fn rule(aggs: const bench::Agg[:]) -> i32 {
     let t = bench::tally(aggs);
     let worst, best = bench::readings(t);
     return bench::settle(worst, best);
+}
+
+// The check of a run that may have read untrusted content (wary) runs only where the sandbox contains it, which is what
+// the injection guard asks of a command (inj::contained). A project whose git hooks folder is behind a link is one the
+// sandbox cannot protect: a check there could fill the folder for the user's next commit.
+fn check_gate() {
+    var cwd: u8[>..] = []; sys::getcwd(cwd);
+    let enforcing = sandbox::backend() == "sandbox-exec" || sandbox::backend() == "bwrap";
+    guard enforcing else { print("ok   skip: the check gate (no sandbox backend)"); return; }
+    let base = str(cwd, "/build/benchgate");
+    let hooks = "git init -q . && git config core.hooksPath .husky";
+    var o: u8[>..] = [];
+    sys::run(str("rm -rf '", base, "' && mkdir -p '", base, "/ok/.husky' '", base, "/link/real' && : > '", base, "/empty.cfg' && echo 'touch check-ran' > '", base,
+                 "/check.sh' && cd '", base, "/ok' && ", hooks, " && cd ../link && ln -s real .husky && ", hooks), cwd, 20000, o);
+    sys::setenv("GIT_CONFIG_NOSYSTEM", "1");
+    sys::setenv("GIT_CONFIG_GLOBAL", str(base, "/empty.cfg"));   // never the user's own git config
+    sys::setenv("JGOOSE_SANDBOX", "on");
+    var cfg = config::new_config();
+    var jh: u8[>..] = []; ::env("JGOOSE_HOME", jh);
+    cfg.cwd.append(cwd); cfg.home.append(jh);
+    let script = str(base, "/check.sh");
+    var o1: u8[>..] = [];
+    check(bench::run_check(cfg, script, str(base, "/ok"), true, o1) == bench::CHECK_PASS && ::file_exists(str(base, "/ok/check-ran")),
+          str("a wary run's check runs where the sandbox contains it: ", o1));
+    var o2: u8[>..] = [];
+    check(bench::run_check(cfg, script, str(base, "/link"), true, o2) == bench::CHECK_NOT_RUN && !::file_exists(str(base, "/link/check-ran")) && find(o2, "check not run") >= 0,
+          str("and is not run where the sandbox cannot protect the git hooks folder: ", o2));
+    var o3: u8[>..] = [];
+    check(bench::run_check(cfg, script, str(base, "/link"), false, o3) == bench::CHECK_PASS && ::file_exists(str(base, "/link/check-ran")),
+          "the check of a run that read nothing untrusted runs there as before");
+    sys::setenv("JGOOSE_SANDBOX", "");
 }
 
 fn unknowns() {
@@ -88,6 +122,7 @@ fn unknowns() {
 
 fn main() {
     unknowns();
+    check_gate();
     check(bench::verdict(2, 1, 1, 0.1, 0.1) == bench::WORSE, "fewer tasks passed is worse");
     check(bench::verdict(2, 3, 1, 0.1, 0.1) == bench::WORSE, "more passed but one newly failing is still worse");
     check(bench::verdict(2, 3, 0, 0.1, 0.1) == bench::BETTER, "more passed, none lost, same cost is better");

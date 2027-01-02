@@ -56,14 +56,36 @@ fn is_allowed(name: const u8[:]) -> bool {
     each_split(allowed, '\n') { if it == name { hit = true; } };
     return hit;
 }
-fn allow(name: const u8[:]) {
+// A grant is kept in two lists that are split again: `allowed` at newlines, the list for subagents at commas, and
+// that one travels on a command line where its ends are trimmed. So what has a newline, a comma or a blank at an end
+// cannot be a grant: it would be read back as something else. Nor can what a question could not show as it is
+// (ui::visible would escape a part of it: a control, an invisible character, a byte that is not UTF-8): the user
+// would allow one thing and read another. This is the one place that says so.
+fn grantable(g: const u8[:]) -> bool {
+    guard g.len > 0 && trim(g) == g && find(g, ",") < 0 else { return false; }
+    var shown: u8[>..] = []; ui::visible(g, shown, true);
+    return shown == g;
+}
+// Remembers the grant for this session and its subagents. False, with a word to the user, if it cannot be one.
+fn allow(name: const u8[:]) -> bool {
+    if !grantable(name) {
+        var shown: u8[>..] = []; ui::visible(name, shown, true);
+        ui::error(str("not remembered as allowed (a grant has no comma, line break, control or invisible character, and no blank at its ends): ", shown));
+        return false;
+    }
     if !is_allowed(name) { allowed.append(name); allowed.push('\n'); subagent::grants.append(name); subagent::grants.push(','); }
+    return true;
 }
 fn allowed_list(out: u8[>..]&) { out.append(allowed); }
 fn reset_allowed() { allowed.clear(); subagent::grants.clear(); }
 
 fn mutating(name: const u8[:]) -> bool {
     return name == "bash" || tools::is_edit(name) || name == "subagent" || mcp::owns(name);
+}
+// The model writes the name of the tool it calls, and can write any. True if jgoose has a tool of that name: one of
+// its own, or one that a started MCP server lists.
+fn known(name: const u8[:]) -> bool {
+    return tuned::is_tool(name) || name == "subagent" || (name == mcpload::NAME && mcpload::on()) || mcp::has(name);
 }
 fn is_edit(name: const u8[:]) -> bool { return tools::is_edit(name); }
 
@@ -92,13 +114,13 @@ fn gate(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>
     if !held && rules::has(cfg, cmd) { return GATE_RUN; }
     if !exe && mode == jc::MODE_AUTO_EDIT && is_edit(name) { return GATE_RUN; }
     if cfg.headless && exe {
-        var shown: u8[>..] = []; printable(prog, shown);
+        var shown: u8[>..] = []; ui::visible(prog, shown, true);
         out.append(str("refused: '", name, "' would change ", shown, ", which is executable: a program that something may run, such as a script or a git hook. That needs a person's approval each time, whatever else is allowed, and this run is non-interactive. To allow it for a run, add --allow ", EXECUTABLES, "."));
         return GATE_REFUSE;
     }
     if cfg.headless && held {
         out.append(str("refused: this session has read untrusted content (", inj::source, "), so '", name, "' needs a person's approval and this run is non-interactive. "));
-        out.append(if name == "bash" || name == "subagent" { "With --sandbox it would run contained. --no-guard turns this check off." } else { "--no-guard turns this check off." });
+        out.append(if name == "bash" || name == "subagent" { "With --sandbox it runs where the sandbox can contain it. --no-guard turns this check off." } else { "--no-guard turns this check off." });
         return GATE_REFUSE;
     }
     if cfg.headless {   // nobody to ask: refuse this call, the model can continue with something else
@@ -109,7 +131,7 @@ fn gate(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>
     var body: u8[>..] = []; approval_text(name, input, s, body);
     show_full(name, body);
     if held { ui::info(str("guard: this session has read untrusted content (", inj::source, "). Check that this is something you asked for.")); }
-    var shown: u8[>..] = []; printable(prog, shown);
+    var shown: u8[>..] = []; ui::visible(prog, shown, true);
     if exe { ui::info(str(shown, " is executable: a program that something may run, such as a script or a git hook. Changing one is asked about each time.")); }
     let earned = !held && cmd.len > 0 && rules::streak(cfg, cmd) >= rules::EARNED;
     var opts: u8[>..] = []; opts.append("Yes, once\n");
@@ -128,17 +150,13 @@ fn gate(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>
         if clean.len > 0 { title.append(" in "); tv::trunc_path(title, clean, max(sys::term_size() % 65536 - 8 - 21, 12)); }
         title.push('?');
     } else { title.append(str("Allow ", name, if exe { " of an executable file?" } else { "?" })); }
-    // The phone gets everything in full: the title above can shorten the folder, and the body of a subagent call is a summary.
-    var pq: u8[>..] = []; var pb: u8[>..] = [];
-    if name == "bash" { var dir: u8[>..] = []; printable(cfg.cwd[..], dir); pq.append(str("Run this command in ", dir, "?")); }
+    // The phone gets the folder in full: the title above can shorten it.
+    var pq: u8[>..] = [];
+    if name == "bash" { var dir: u8[>..] = []; ui::visible(cfg.cwd[..], dir, true); pq.append(str("Run this command in ", dir, "?")); }
     else { pq.append(str("Allow ", name, if exe { " of an executable file?" } else { "?" })); }
     if exe { pq.append(str("\n", shown, " is executable: a program that something may run, such as a script or a git hook.")); }
-    if held {
-        var from: u8[>..] = []; printable(inj::source, from);
-        pq.append(str("\nWarning: this session has read untrusted content (", from, "). Check that this is something you asked for."));
-    }
-    if name == "subagent" { printable(input, pb); } else { pb.append(body); }
-    let c = ui::choose(title, opts, body, pq, pb);
+    if held { pq.append(str("\nWarning: this session has read untrusted content (", inj::source, "). Check that this is something you asked for.")); }
+    let c = ui::choose(title, opts, body, pq, body);
     let last: i64 = if earned { 3 } else { 2 };
     if c >= 0 && c < last {
         rules::note(cfg, cmd, true);
@@ -161,6 +179,8 @@ fn command_of(input: const u8[:], out: u8[>..]&) {
 
 // Read-only tools run freely inside the project. Files outside it, web pages and web searches need a yes, because
 // together they can carry private files away. Grants are stored as "read:<folder>", "webfetch:<site>" and "websearch".
+// What is asked about (the path, the URL, the query) is the body of the question: all of it is in the box that takes
+// the answer, however long it is and whatever line breaks it has, and the plain prompt prints all of it.
 fn reach_allowed(kind: i32, scope: const u8[:], target: const u8[:]) -> bool {
     if kind == tools::REACH_SITE { return is_allowed("webfetch") || is_allowed(str("webfetch:", scope)); }
     var hit = is_allowed("read");
@@ -180,27 +200,19 @@ fn gate_reach(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out
         out.append(str("refused: '", name, "'", if search { "" } else if site { " of a web page" } else { " outside the project" }, " needs approval and this run is non-interactive (", if inj::active() { "untrusted content was read, so --yes does not cover it; " } else { "no --yes, " }, "no --allow ", if search { "websearch" } else if site { "webfetch" } else { "read" }, ")."));
         return GATE_REFUSE;
     }
-    var t: u8[>..] = []; printable(target, t);
-    let what = if search { str("Allow a web search") } else if site { str("Allow webfetch from ", scope) } else { str("Allow ", name, " outside the project") };
-    var q: u8[>..] = [];
-    if what.len + t.len > 70 {   // a question box cuts off long lines
-        ui::info(str(name, if search { " wants to search for (" } else { " wants to open (" }, t.len, " bytes):\n", t)); q.append(str(what, "?")); }
-    else { q.append(str(what, ": ", t, "?")); }
-    // Grants travel to subagents as a comma-separated list, so a scope that would not survive that is never remembered.
-    let keep = scope.len > 0 && find(scope, ",") < 0 && find(scope, "\n") < 0 && trim(scope) == scope;
-    var opts: u8[>..] = []; opts.append("Yes, once\n");
+    let q = if search { str("Allow a web search?") } else if site { str("Allow webfetch from ", scope, "?") } else { str("Allow ", name, " outside the project?") };
     // a search is allowed as such: the grant is "websearch", not its site for webfetch
+    var grant: u8[>..] = [];
+    if search { grant.append(name); } else if scope.len > 0 { grant.append(str(if site { "webfetch:" } else { "read:" }, scope)); }
+    let keep = grantable(grant);   // the answer that would remember it is offered only for what can be remembered
+    var opts: u8[>..] = []; opts.append("Yes, once\n");
     if keep { opts.append(if search { str("Yes, and allow web searches this session\n") } else { str("Yes, and don't ask again for ", scope, " this session\n") }); }
     opts.append("No, stop and tell jgoose what to change");
-    let c = ui::choose(q, opts, "", str(what, "?"), t);
+    let c = ui::choose(q, opts, target, q, target);
     if c == 0 { return GATE_RUN; }
-    if keep && c == 1 { if search { allow(name); return GATE_RUN; } allow(str(if site { "webfetch:" } else { "read:" }, scope)); return GATE_RUN; }
+    if keep && c == 1 { allow(grant); return GATE_RUN; }
     out.append(str("user denied permission to run ", name, ". Wait for the user's instructions."));
     return GATE_DENY;
-}
-
-fn printable(s: const u8[:], t: u8[>..]&) {
-    for ch in s { t.push(if (ch < 32 && ch != '\n' && ch != '\t') || ch == 127 { '?' } else { ch }); }
 }
 
 // One side of an edit, every line marked as in a diff. Nothing is left out: the user approves all of it.
@@ -208,8 +220,9 @@ fn marked(out: u8[>..]&, mark: const u8[:], text: const u8[:]) {
     guard text.len > 0 else { return; }
     each_split(text, '\n') { out.push('\n'); out.append(mark); out.append(it); };
 }
-// What the user is asked to approve: the whole command or MCP input, the lines an edit removes and adds,
-// or the short summary for other tools.
+// What the user is asked to approve, as ui::visible shows it: the whole command or MCP input, the lines an edit
+// removes and adds, every task of a subagent call with its prompt (a child works on it with this session's
+// permissions), or the short summary for other tools.
 fn approval_text(name: const u8[:], input: const u8[:], short: const u8[:], out: u8[>..]&) {
     var doc: json::Node[>..] = []; var dec: u8[>..] = [];
     let root, _e = json::parse(input, doc, dec);
@@ -240,14 +253,29 @@ fn approval_text(name: const u8[:], input: const u8[:], short: const u8[:], out:
                 if hb { marked(t, "+ ", b); }
             };
         }
+    } else if name == "subagent" {
+        var n = 0;
+        let tasks = json::member(root, "tasks");
+        if tasks {
+            json::each(tasks) { e =>
+                n++;
+                let d, _d = json::as_string(json::member(e, "description"));
+                let p, _p = json::as_string(json::member(e, "prompt"));
+                if n > 1 { t.push('\n'); }
+                t.append(str("task ", n, ": ", d, "\n", p));
+            };
+        }
+        if n == 0 { t.append(input); }   // not the shape the tool takes: it will say so, and this is what it gets
+        let m, has_model = json::as_string(json::member(root, "model"));
+        if has_model && n > 0 { t.append(str("\nmodel: ", m)); }
     } else { t.append(short); }
-    printable(t, out);
+    ui::visible(t, out);
 }
 
-// The approval box shows the whole command or edit when it fits. When it does not, print all of it first, so nobody
-// approves a part they could not see. Plain mode always prints it under the question.
+// The approval box shows the whole command or edit when it fits. When it does not, it can be moved in the box, and
+// all of it is printed first as well, where it stays after the answer. Plain mode always prints it under the question.
 fn show_full(name: const u8[:], body: const u8[:]) {
-    guard tv::active && (name == "bash" || mcp::owns(name) || is_edit(name)) else { return; }
+    guard tv::active && (name == "bash" || mcp::owns(name) || is_edit(name) || name == "subagent") else { return; }
     let sz = sys::term_size();
     tv::pk_body.clear(); tv::pk_body.append(body);
     var rows: u8[>..] = [];
@@ -261,7 +289,7 @@ fn mark_untrusted(cfg: const jc::Config&, name: const u8[:], input: const u8[:])
     if name == "subagent" { if subagent::untrusted { inj::mark(cfg, "subagent", true); } return; }
     if name == "bash" {
         var c: u8[>..] = []; command_of(input, c);
-        if inj::fetches(c) && !inj::contained(cfg) { inj::mark(cfg, str("bash: ", c), true); }
+        if inj::fetches(c) && !inj::offline(cfg) { inj::mark(cfg, str("bash: ", c), true); }
         return;
     }
     var t: u8[>..] = []; var sc: u8[>..] = [];
@@ -273,6 +301,18 @@ var admitted = false;   // the last call got past the gate and its hooks, so it 
 // tools::exec behind the permission gate. denied is set when the user said no (the turn should end).
 fn exec_tool(cfg: const jc::Config&, name: const u8[:], input: const u8[:], out: u8[>..]&, denied: bool&) -> bool {
     admitted = false;
+    // A name the model made up is answered first: nothing of it is asked about, shown or remembered. With the answer
+    // "allow all its calls", a name such as "mcp__x\nwebsearch" would otherwise be kept as a grant for web searches.
+    if !known(name) {
+        out.append("unknown tool: "); out.append(name);
+        tools::utf8_clean(out);
+        // the audit log keeps the call, under the name as a question would show it (a log is read in a terminal too)
+        let cut = tools::utf8_cut(name, 0, 100);
+        var shown: u8[>..] = []; ui::visible(name[..cut], shown, true);
+        if cut < name.len { shown.append("..."); }
+        audit::record(cfg, shown, input, out, true);
+        return false;
+    }
     if mcp::owns(name) && mcpload::must_load(name, out) { return false; }   // before the gate: there is nothing to approve yet
     let g = gate(cfg, name, input, out);
     if g == GATE_DENY { denied = true; return false; }
@@ -342,7 +382,7 @@ fn preprocess(cfg: const jc::Config&, line: const u8[:], out_prompt: u8[>..]&) -
     if t.len > 1 && t[0] == '!' {
         let cmd = trim(t[1..]);
         var o: u8[>..] = [];
-        let code = sys::run_keys(cmd, cfg.cwd, 120000, o);
+        let code = sys::run_user(cmd, cfg.cwd, 120000, o);
         if o.len > 30000 { o.resize(30000, 0); o.append("\n... (truncated)"); }
         var shown: u8[>..] = []; shown.append(str("$ ", cmd, "\n", trim_end(o)));
         if code != 0 { shown.append(str("\n[exit code ", code, "]")); }
@@ -448,6 +488,12 @@ fn steps_loop(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&,
             var ok = false;
             if denied || cancelled {
                 out.append("skipped: the user stopped this turn");
+            } else if !known(b.name) {
+                // No row of a call for a tool there is not: exec_tool answers the model, the user gets one line.
+                ok = exec_tool(cfg, b.name, b.text, out, denied);
+                let cut = tools::utf8_cut(b.name, 0, 100);
+                var shown: u8[>..] = []; ui::visible(b.name[..cut], shown, true);
+                ui::info(str("the model called a tool that does not exist: ", shown, if cut < b.name.len { "..." } else { "" }));
             } else {
                 ui::tool_start(b.name, b.text);
                 sys::tool_cancelled = false;
@@ -495,7 +541,7 @@ fn steps_loop(cfg: const jc::Config&, history: jc::Msg[>..]&, usage: jc::Usage&,
             }
             if proof::tries >= proof::max_tries { ui::error(str("check still fails after ", proof::tries, " attempts (exit code ", code, "): ", proof::check)); return false; }
             ui::info(str("check failed (exit code ", code, "), attempt ", proof::tries, " of ", proof::max_tries));
-            if inj::fetches(proof::check) && !inj::contained(cfg) { inj::mark(cfg, str("check: ", proof::check), true); }
+            if inj::fetches(proof::check) && !inj::offline(cfg) { inj::mark(cfg, str("check: ", proof::check), true); }
             history.push(ctext_msg(jc::USER, why));
             continue;
         }

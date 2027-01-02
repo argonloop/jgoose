@@ -43,24 +43,32 @@ extern fn proc_term(h: i32) = "jc_proc_term";
 extern fn proc_close(h: i32) = "jc_proc_close";
 extern fn sandbox_set(spec: const u8[:], hint: const u8[:]) = "jc_sandbox_set"; // NUL-separated jc_run prefix argv; empty spec blocks with hint, or disables with empty hint
 extern fn is_macos() -> i32 = "jc_is_macos";
-extern fn env_keys(on: i32) = "jc_env_keys";     // run() and proc_open() withhold the provider API keys from the child, except between 1 and 0
-extern fn hide_keys() = "jc_hide_keys";          // other programs cannot read the provider API keys from this process; first thing in main
-// run() and proc_open() with the provider API keys: only for another jgoose and for a command the user typed.
-// Start a jgoose with "exec": a shell that waits for it would hold the keys where other commands can read them.
+// A child gets no provider API key, except between env_keys(1) or (2) and (0). 1: in its environment. 2: on a descriptor
+// that JGOOSE_KEY_FD names in its environment, which only another jgoose reads (native/shim.h, jc_keys_start).
+extern fn env_keys(on: i32) = "jc_env_keys";
+// run(), proc_open() and system() for another jgoose: it gets the keys on that descriptor, so that they are never in
+// the environment it starts with, where other programs of the user could read them.
 fn run_keys(cmd: const u8[:], cwd: const u8[:], timeout_ms: i64, out: u8[>..]&) -> i32 {
+    env_keys(2);
+    let code = run(cmd, cwd, timeout_ms, out);
+    env_keys(0);
+    return code;
+}
+// run() for a command the user typed: the user's own command, with the provider API keys in its environment.
+fn run_user(cmd: const u8[:], cwd: const u8[:], timeout_ms: i64, out: u8[>..]&) -> i32 {
     env_keys(1);
     let code = run(cmd, cwd, timeout_ms, out);
     env_keys(0);
     return code;
 }
 fn proc_open_keys(cmd: const u8[:], cwd: const u8[:], merge_stderr: i32) -> i32 {
-    env_keys(1);
+    env_keys(2);
     let h = proc_open(cmd, cwd, merge_stderr);
     env_keys(0);
     return h;
 }
 extern fn setenv(name: const u8[:], val: const u8[:]) -> i32 = "jc_setenv";     // "" val unsets
-extern fn spawn_detached(cmd: const u8[:], cwd: const u8[:], log: const u8[:]) -> i32 = "jc_spawn_detached";  // own session, output appended to log; pid or -1
+extern fn spawn_detached(cmd: const u8[:], cwd: const u8[:], log: const u8[:]) -> i32 = "jc_spawn_detached";  // own session, output appended to log, keys as for run_keys; pid or -1
 extern fn lock_file_own(path: const u8[:]) -> i32 = "jc_lock_file_own";  // like lock_file, not inherited by children; -1 held by someone, -2 cannot open
 extern fn lock_file(path: const u8[:]) -> i32 = "jc_lock_file";  // fd holding an exclusive lock, -1 if someone has it
 extern fn getpid() -> i32 = "jc_getpid";
@@ -68,7 +76,7 @@ extern fn file_mode(path: const u8[:]) -> i32 = "jc_file_mode";   // permission 
 extern fn append_private(path: const u8[:], text: const u8[:]) -> i32 = "jc_append_private";   // file created 0600
 extern fn can_write(path: const u8[:]) -> i32 = "jc_can_write";   // 1 if this user may write to it (a socket: connect to it)
 // git for the repository of the directory it runs in, whatever repository the environment names (git hooks set these).
-let GIT = "env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR -u GIT_OBJECT_DIRECTORY GIT_NO_LAZY_FETCH=1 git";   // and it never fetches a missing object by itself (git 2.44 on): that runs the transport programs of the repository's config
+let GIT = "env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR -u GIT_OBJECT_DIRECTORY GIT_NO_LAZY_FETCH=1 GIT_LFS_SKIP_DOWNLOAD_ERRORS=1 git";   // and it never fetches a missing object by itself (git 2.44 on): that runs the transport programs of the repository's config. Nor does a checkout stop at a git-lfs file that is not here (gitinfo::SAFE)
 extern fn fd_close(fd: i32) = "jc_fd_close";
 extern fn fd_cloexec(fd: i32) = "jc_fd_cloexec";
 extern fn kill_group(pid: i32) = "jc_kill_group";   // SIGTERM to a process group
@@ -77,9 +85,9 @@ extern fn realpath_raw(path: const u8[:], out: u8[>..]&) -> i32 = "jc_realpath";
 // Canonical absolute path with symlinks resolved; false if path does not exist.
 fn realpath(path: const u8[:], out: u8[>..]&) -> bool { return realpath_raw(path, out) != 0; }
 extern fn system(cmd: const u8[:]) -> i32 = "jc_system";   // /bin/sh -c cmd, stdio inherited, no provider API keys; exit code or 128+signal
-// system() with the provider API keys: only for another jgoose, started with "exec" (see run_keys).
+// system() for another jgoose (see run_keys).
 fn system_keys(cmd: const u8[:]) -> i32 {
-    env_keys(1);
+    env_keys(2);
     let code = system(cmd);
     env_keys(0);
     return code;

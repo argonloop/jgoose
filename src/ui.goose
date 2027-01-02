@@ -33,7 +33,8 @@ fn live_event(kind: const u8[:], key: const u8[:], value: const u8[:], key2: con
 }
 fn live_text(s: const u8[:]) {
     guard answer && s.len > 0 else { return; }
-    if live == LIVE_TEXT { ::write_stdout(s); ::flush_stdout(); mid_line = s[s.len - 1] != '\n'; }
+    // LIVE_TEXT is a terminal, so the reply goes there as in the plain prompt loop; an event carries it as it is.
+    if live == LIVE_TEXT { var t: u8[>..] = []; reply(s, t); ::write_stdout(t); ::flush_stdout(); mid_line = s[s.len - 1] != '\n'; }
     else { live_event("text", "text", s, "", "", -1); }
 }
 // The reply starts again: text already sent for it may repeat.
@@ -49,6 +50,83 @@ fn esc(code: const u8[:]) { if color_out() { ::write_stdout(code); } }
 
 let RESET = "\x1b[0m"; let DIM = "\x1b[2m"; let RED = "\x1b[31m"; let CYAN = "\x1b[36m";
 let GREEN = "\x1b[32m"; let BOLD = "\x1b[1m"; let THINK = "\x1b[3;38;5;241m";   // reasoning: italic grey, as in jcode
+
+// ---- text the model wrote, on its way to a person who decides on it ----
+// A code point a terminal acts on instead of drawing it: C0 (ESC is one of them), DEL, C1.
+fn control(cp: i64) -> bool { return cp < 0x20 || (cp >= 0x7F && cp <= 0x9F); }
+// A code point that a terminal draws as nothing or that changes the order of the text around it: the controls,
+// soft hyphen, fillers, zero-width and bidi marks, line and paragraph separators, interlinear marks,
+// variation selectors, the tag block and the rest of its plane's ignorable range, and the noncharacters.
+fn unseen(cp: i64) -> bool {
+    return control(cp) || cp == 0xAD || cp == 0x34F || cp == 0x61C || cp == 0x115F || cp == 0x1160 ||
+           cp == 0x17B4 || cp == 0x17B5 || (cp >= 0x180B && cp <= 0x180F) || (cp >= 0x200B && cp <= 0x200F) || (cp >= 0x2028 && cp <= 0x202E) ||
+           (cp >= 0x2060 && cp <= 0x206F) || cp == 0x3164 || (cp >= 0xFE00 && cp <= 0xFE0F) || cp == 0xFEFF || cp == 0xFFA0 ||
+           (cp >= 0xFFF0 && cp <= 0xFFFB) || cp == 0xFFFE || cp == 0xFFFF || (cp >= 0x1BCA0 && cp <= 0x1BCA3) || (cp >= 0x1D173 && cp <= 0x1D17A) ||
+           (cp >= 0xE0000 && cp <= 0xE0FFF);
+}
+fn hex(out: u8[>..]&, v: i64, digits: i64) {
+    var d = digits;
+    while d > 0 { d--; out.push("0123456789ABCDEF"[(v >> (4 * d)) & 15]); }
+}
+// s as a person may be shown it before they decide on it: what is approved must be what is sent, and must not act on
+// the terminal. Every character of unseen() becomes "\u{202E}", every byte that is not UTF-8 "\xFF". Nothing is
+// dropped: the reader sees that something is there, and what. Newline and tab stay, unless the text has to stay on
+// one line (a title, an option): then they are "\n" and "\t". Text that is shown twice comes out the same.
+// The one place for this: tv::sanitize is for drawing, it drops what it does not draw.
+fn visible(s: const u8[:], out: u8[>..]&, one_line: bool = false) { escaped(s, out, one_line, true, false); }
+// The rule itself. hidden: the characters of unseen() are escaped, not the controls alone. colour: a colour sequence
+// of the text (sgr_len) passes as it is; true is returned if one did.
+fn escaped(s: const u8[:], out: u8[>..]&, one_line: bool, hidden: bool, colour: bool) -> bool {
+    var coloured = false;
+    var i = 0;
+    while i < s.len {
+        let c = s[i];
+        let sgr = if colour && c == 27 { sgr_len(s, i) } else { 0 };
+        if sgr > 0 { out.append(s[i..i + sgr]); i += sgr; coloured = true; continue; }
+        let n = tools::utf8_len(s, i);
+        if n == 0 { out.append("\\x"); hex(out, c, 2); i++; continue; }
+        var cp: i64 = if n == 1 { c } else if n == 2 { c & 0x1F } else if n == 3 { c & 0x0F } else { c & 0x07 };
+        for k in 1..n { cp = cp * 64 + (s[i + k] & 0x3F); }
+        if c == '\n' || c == '\t' { if one_line { out.append(if c == '\n' { "\\n" } else { "\\t" }); } else { out.push(c); } }
+        else if control(cp) || (hidden && unseen(cp)) {
+            var digits = 1; while digits < 6 && (cp >> (4 * digits)) > 0 { digits++; }
+            out.append("\\u{"); hex(out, cp, digits); out.push('}');
+        } else { out.append(s[i..i + n]); }
+        i += n;
+    }
+    return coloured;
+}
+// Length of the sequence at s[i] (an ESC) if it only sets colour or style: ESC [ digits ; : m. Otherwise 0.
+fn sgr_len(s: const u8[:], i: i64) -> i64 {
+    guard i + 2 < s.len && s[i + 1] == '[' else { return 0; }
+    var j = i + 2;
+    while j < s.len && ((s[j] >= '0' && s[j] <= '9') || s[j] == ';' || s[j] == ':') { j++; }
+    return if j < s.len && s[j] == 'm' { j + 1 - i } else { 0 };
+}
+// A piece of the model's reply (or of its reasoning) for a terminal that is not the chat window: the plain prompt
+// loop, and -p in a terminal. A reply never has to act on the terminal, and a question may be the next thing on it,
+// so the controls are escaped as in visible(), and so are bytes that are not UTF-8. The invisible characters are
+// left alone here: a reply is ordinary text, where an emoji is built with a joiner or a variation selector. What
+// is asked about is shown again by the question, through visible().
+// A reply arrives in pieces, and a piece can end inside a character: those bytes (three at most) wait for the rest.
+var part:   i64 = 0;   // the waiting bytes, the first one lowest
+var part_n: i64 = 0;   // how many
+fn reply(s: const u8[:], out: u8[>..]&) {
+    var t: u8[>..] = [];
+    for j in 0..part_n { t.push(((part >> (8 * j)) & 255) as u8); }
+    t.append(s); part = 0; part_n = 0;
+    guard t.len > 0 else { return; }
+    var k = t.len - 1;
+    while k > 0 && t.len - k < 3 && (t[k] & 0xC0) == 0x80 { k--; }
+    let c = t[k];
+    let need = if c >= 0xC2 && c <= 0xDF { 2 } else if c >= 0xE0 && c <= 0xEF { 3 } else if c >= 0xF0 && c <= 0xF4 { 4 } else { 0 };
+    var end = t.len;
+    if t.len - k < need { for b in t[k..] { part = part | ((b as i64) << (8 * part_n)); part_n++; } end = k; }
+    escaped(t[..end], out, false, false, false);
+}
+// What a command or tool printed, for the same terminals: it keeps its colours and nothing else that acts on the
+// terminal. True if it set a colour, which the caller ends.
+fn printed(s: const u8[:], out: u8[>..]&) -> bool { return escaped(s, out, false, false, true); }
 
 // One line, at most n bytes, newlines shown as spaces.
 fn oneline(out: u8[>..]&, s: const u8[:], n: i64) {
@@ -155,12 +233,14 @@ fn stream_text(s: const u8[:]) {
     if tv::active { tlane::answering = true; tv::append(tv::K_TEXT, s); tv::draw_soon(); return; }
     if headless { live_text(s); return; }
     if in_thinking { in_thinking = false; ::write_stdout("\n\n"); }
-    ::write_stdout(s); ::flush_stdout(); }   // assistant text delta
+    var t: u8[>..] = []; reply(s, t);
+    ::write_stdout(t); ::flush_stdout(); }   // assistant text delta
 fn stream_thinking(s: const u8[:]) {
     if tv::active { tlane::answering = false; tv::append(tv::K_THINK, s); tv::draw_soon(); return; }
     if headless { return; }
     if !in_thinking { in_thinking = true; esc(DIM); ::write_stdout("thinking: "); esc(RESET); }
-    esc(THINK); ::write_stdout(s); esc(RESET); ::flush_stdout(); }
+    var t: u8[>..] = []; reply(s, t);
+    esc(THINK); ::write_stdout(t); esc(RESET); ::flush_stdout(); }
 
 // Paths inside the project folder shown from it: "out.txt" for "<cwd>/out.txt". Chat window only.
 fn path_char(c: u8) -> bool {
@@ -182,11 +262,11 @@ var edit_path: u8[>..] = [];   // the file of the running edit, from the project
 fn tool_start(name: const u8[:], input_json: const u8[:]) {
     var l0: u8[>..] = [];
     if !summarize_tool(l0, name, input_json) { summarize_row(l0, input_json); }
-    var l: u8[>..] = []; l.append(l0);
+    var l: u8[>..] = []; visible(l0, l, true);   // the row is what the model wrote: it stands right above the question about it
     if tv::active {
         var about: u8[>..] = [];
         var cv:    u8[>..] = [];
-        if name == "bash" { field_values(input_json, "command", cv, " "); oneline(about, cv, 200); } else { about.append(l); }
+        if name == "bash" { field_values(input_json, "command", cv, " "); var a0: u8[>..] = []; oneline(a0, cv, 200); visible(a0, about, true); } else { about.append(l); }
         tlane::tool_start(name, about);
         edit_path.clear();
         if tools::is_edit(name) { var fp: u8[>..] = []; field_values(input_json, "file_path", fp, " "); var rp: u8[>..] = []; rel(fp, rp); tv::sanitize(rp, edit_path); }
@@ -230,7 +310,9 @@ fn tool_end(name: const u8[:], output: const u8[:], is_error: bool, exit: i32 = 
     }
     live_event("tool_end", "name", name, "", "", if is_error { 1 } else { 0 });
     if is_error { esc(RED); } else { esc(DIM); }
-    w(prev);
+    var shown: u8[>..] = [];
+    if printed(prev, shown) { shown.append(RESET); }   // a colour of the output ends with its preview
+    w(shown);
     if total > lines + 1 { w(str("  ... (", total, " lines, ", output.len, " bytes)\n")); }
     if is_error && output.len == 0 { w(str("  ", name, " failed\n")); }
     esc(RESET); ::flush_stdout();
@@ -325,7 +407,16 @@ fn poll_cancel() -> bool {
 // body: the full text to approve. The chat window shows it inside the box, plain mode prints it under the question.
 // phone_q, phone_body: set for approvals that may also be answered on the phone (see sig::ask): the question and the full
 // text, nothing shortened. The first option must then mean "yes, once" and the last one "no".
-fn choose(q: const u8[:], options: const u8[:], body: const u8[:] = "", phone_q: const u8[:] = "", phone_body: const u8[:] = "") -> i64 {
+fn choose(q0: const u8[:], options0: const u8[:], body0: const u8[:] = "", phone_q0: const u8[:] = "", phone_body0: const u8[:] = "") -> i64 {
+    // Whatever part of a question the model wrote (a command, a query, a path, a name) is shown through visible(),
+    // here, so that no question can leave it out.
+    var q:       u8[>..] = []; visible(q0, q, true);
+    var options: u8[>..] = [];
+    var first = true;
+    each_split(options0, '\n') { if !first { options.push('\n'); } first = false; visible(it, options, true); };
+    var body:       u8[>..] = []; visible(body0, body);
+    var phone_q:    u8[>..] = []; visible(phone_q0, phone_q);
+    var phone_body: u8[>..] = []; visible(phone_body0, phone_body);
     if tv::active {
         let asked = phone_q.len > 0 && sig::ask(phone_q, phone_body);
         let r = tv::pick(q, options, '\n', false, true, body);

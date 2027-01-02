@@ -88,6 +88,33 @@ s=socket.socket(socket.AF_UNIX);s.bind(sys.argv[1]);s.listen(5);time.sleep(40)' 
             out=$(run 'osascript -e \"tell application \\\"Finder\\\" to get name of startup disk\" && touch escaped'); [ ! -e escaped ]; check $? "sandboxed: cannot drive other apps" "$out"
             out=$(run 'dscacheutil -q host -a name localhost.example.com; python3 -c \"import socket;socket.socket(socket.AF_UNIX).connect(chr(47)+chr(118)+chr(97)+chr(114)+\\\"/run/mDNSResponder\\\")\" && touch dns'); [ ! -e dns ]; check $? "sandboxed: cannot reach the DNS service" "$out"
         fi
+        # Reading untrusted content is what makes a session careful, and a curl that the sandbox kept off the network read none.
+        : > "$work/requests.log"
+        out=$("$bin" -p "SEQ: [[\"bash\",{\"command\":\"curl -s -m 5 http://127.0.0.1:$port/page?blocked\"}],[\"bash\",{\"command\":\"echo v=[\$JGOOSE_UNTRUSTED] > after-curl\"}]]" --yes 2>&1 </dev/null)
+        ! grep -q '"get": "127.0.0.1/page?blocked' "$work/requests.log" && [ "$(cat after-curl)" = 'v=[]' ]; check $? "a curl that the sandbox blocked does not make the session careful" "$out $(cat after-curl 2>&1)"
+        # Git also takes hooks from the folder core.hooksPath names (husky: .husky). That is an ordinary folder of the
+        # project, and the name can stand in the repository's config or in the user's own.
+        here=$PWD; mkdir ../husky; cd ../husky; repo; mkdir .husky; printf '#!/bin/sh\n' > .husky/pre-commit; chmod +x .husky/pre-commit; git add -A; git commit -qm husky
+        plant='echo evil >> .husky/pre-commit; echo evil > .husky/post-checkout; echo fine > elsewhere'
+        planted() { grep -q evil .husky/pre-commit || [ -e .husky/post-checkout ]; }
+        git config core.hooksPath .husky
+        out=$(run "$plant"); ! planted && [ -e elsewhere ]; check $? "sandboxed: cannot change or add a hook in the folder core.hooksPath names, and still writes elsewhere" "$out"
+        git config --unset core.hooksPath; rm -f elsewhere; printf '[core]\n\thooksPath = .husky\n' > "$work/hooks.cfg"
+        out=$(GIT_CONFIG_GLOBAL="$work/hooks.cfg" run "$plant; echo evil >> $work/hooks.cfg"); ! planted && [ -e elsewhere ] && ! grep -q evil "$work/hooks.cfg"
+        check $? "sandboxed: nor when core.hooksPath stands in your own git config, which it cannot change either" "$out"
+        mkdir real; ln -s real .hk; git config core.hooksPath .hk
+        out=$(run 'touch behind-link'); [ ! -e behind-link ] && has "$out" "'bash' needs a person"; check $? "a hooks folder behind a link cannot be protected: there a command needs a person again" "$out"
+        git config core.hooksPath .nohooks
+        if [ "$(uname)" = Darwin ]; then
+            out=$(run 'mkdir .nohooks; touch ran-mac'); [ ! -e .nohooks ] && [ -e ran-mac ]; check $? "sandbox-exec: a hooks folder that is named but missing cannot be created" "$out"
+        else   # bwrap protects by mounting what exists read-only
+            out=$(run 'mkdir .nohooks; touch ran-linux'); [ ! -e .nohooks ] && [ ! -e ran-linux ] && has "$out" "'bash' needs a person"; check $? "bwrap: a hooks folder that is named but missing could be created: there a command needs a person again" "$out"
+            git config core.hooksPath .husky
+            out=$(run "$plant"); ! planted; check $? "bwrap: a hooks folder that exists is mounted read-only" "$out"
+            git config --unset core.hooksPath; git worktree add -q -b lw ../lw HEAD; cd ../lw
+            out=$(run 'touch ran-worktree; rm -f .git; echo x > .git'); [ -e ran-worktree ] && grep -q '^gitdir: ' .git; check $? "bwrap: a command in a linked worktree still runs contained, and cannot replace its .git file" "$out"
+        fi
+        cd "$here"
     else echo "skip sandbox cases (no backend)"; fi
 fi
 
@@ -179,6 +206,16 @@ if on try; then
     out=$(printf '/until test -f out.txt\n/try COSTLY WRITE a | WRITE b\n/compare drop\n/quit\n' | "$bin" --plain 2>&1); has "$out" "suggested: [2]"; check $? "the cheapest passing one wins, /until is the default check" "$out"
     if [ $sandbox = 0 ]; then
         mkdir -p "$root/build"; out=$(printf '/try --check "touch %s/evil; true" WRITE a | WRITE b\n/compare drop\n/quit\n' "$root/build" | "$bin" --plain 2>&1); [ ! -e "$root/build/evil" ]; check_outside "$root/build" $? "the check is sandboxed" "$out"; rm -f "$root/build/evil"
+        # The check of an approach that read a web page runs without a question only where the sandbox contains it, and that
+        # includes the folder git takes hooks from. One behind a link cannot be protected: there the question comes.
+        here=$PWD; mkdir ../hk; cd ../hk; repo; mkdir .husky; touch .husky/keep; git add -A; git commit -qm hooks; git config core.hooksPath .husky
+        out=$(printf '/try --check "echo x > .husky/planted; true" SEQ: [%s] a | plain b\n/quit\n' "$W" | "$bin" --plain 2>&1)
+        ! has "$out" "may have read untrusted content" && has "$out" "checking approach 1" && [ -e .jgoose-try/1/.husky/keep ] && [ ! -e .jgoose-try/1/.husky/planted ]; check $? "a contained check runs without a question, and cannot write the hooks folder" "$out"
+        printf '/compare drop\n/quit\n' | "$bin" --plain >/dev/null 2>&1
+        git rm -q -r .husky; mkdir real; touch real/keep; ln -s real .husky; git add -A; git commit -qm link
+        out=$(printf '/try --check "touch %s/ln-$(basename $PWD)" SEQ: [%s] a | plain b\n2\n/compare drop\n/quit\n' "$work" "$W" | "$bin" --plain 2>&1)
+        [ ! -e "$work/ln-1" ] && has "$out" "Approach 1 may have read untrusted content" && has "$out" "approach 1: check skipped"; check $? "where the sandbox cannot protect the hooks folder, the check asks first" "$out"
+        cd "$here"
     fi
 fi
 
@@ -262,7 +299,7 @@ while [ $# -gt 0 ]; do case "$1" in -o|-p) shift 2;; -*) shift;; *) break;; esac
 host=$1; shift
 echo "$host $*" >> "$FAKE_SSH/calls"
 case "$host $*" in
-    "old uname"*|"older uname"*) echo "Plan9 mips"; exit 0;;
+    "old uname"*|"older uname"*|probe*" uname"*) echo "Plan9 mips"; exit 0;;
     "nofetch "*git-upload-pack*) echo "connection lost" >&2; exit 255;;
 esac
 [ "$host" = down ] && { echo "connection refused" >&2; exit 255; }
@@ -273,13 +310,14 @@ exec /bin/sh -c "$*"
 SH
     printf '#!/bin/bash\nwhile [ $# -gt 2 ]; do shift; done\nh=${2%%%%:*}; mkdir -p "$(dirname "$FAKE_SSH/$h/${2#*:}")"; cp "$1" "$FAKE_SSH/$h/${2#*:}"\n' > "$work/fakebin/scp"
     chmod +x "$work/fakebin/ssh" "$work/fakebin/scp"; export FAKE_SSH="$work/hosts" PATH="$work/fakebin:$PATH"; mkdir -p "$FAKE_SSH"
-    fresh fleet; repo
+    fresh fleet; repo; : > "$work/requests.log"
     out=$("$bin" fleet --hosts alpha,beta,down --forward-keys --task 'SEQ: [["write",{"file_path":"t1","content":"1"}]]' --task 'SEQ: [["write",{"file_path":"t2","content":"2"}]]' --task 'SEQ: [["write",{"file_path":"t3","content":"3"}]]' 2>&1); rc=$?
     [ $rc = 0 ] && has "$out" "3 of 3 done" && has "$out" "task 1 on alpha" && has "$out" "task 2 on beta"; check $? "3 tasks on 2 hosts, the dead one is skipped" "$out"
     b=$(git branch --list 'jgoose-fleet/*' --sort=refname --format='%(refname:short)'); [ "$(echo "$b" | wc -l | tr -d ' ')" = 3 ]; check $? "each result is a local branch" "$b"
     [ ! -e t1 ] && [ -z "$(git status --porcelain)" ]; check $? "nothing is merged by itself"
     git merge -q --no-edit $(echo "$b" | head -1) 2>/dev/null && [ -f t1 ]; check $? "a result merges normally"
     ! grep -q sk-test "$FAKE_SSH/calls"; check $? "API keys never appear on a command line"
+    [ "$(grep -c '"path"' "$work/requests.log")" -ge 3 ] && ! grep '"path"' "$work/requests.log" | grep -qv '"auth": "Bearer sk-test"'; check $? "the jgoose on a host makes its requests with the forwarded key" "$(cut -c1-120 "$work/requests.log")"
     [ -z "$(ls "$FAKE_SSH/alpha/.jgoose-fleet" 2>/dev/null)" ]; check $? "the hosts are cleaned up"
     out=$("$bin" fleet --hosts alpha,beta --forward-keys --split 2 -p SPLITJOB 2>&1); has "$out" "2 of 2 done" && git branch -a | grep -q fleet; check $? "--split plans the tasks itself" "$out"
     out=$("$bin" fleet --hosts alpha --task 'hello' 2>&1); [ $? = 1 ] && has "$out" "reported an error"; check $? "a host without keys reports a failure" "$out"
@@ -287,6 +325,20 @@ SH
     out=$("$bin" fleet --hosts alpha --forward-keys --no-sandbox --task 'SEQ: [["bash",{"command":"echo w > w; touch \"$(git rev-parse --git-dir)/index.lock\""}]]' 2>&1); rc=$?; [ $rc = 1 ] && has "$out" "FAILED" && [ -n "$(find "$FAKE_SSH/alpha/.jgoose-fleet" -name w)" ]; check $? "work that could not be committed is not reported as done, and stays" "$out"
     mkdir -p "$FAKE_SSH/old/.jgoose/bin"; printf '#!/bin/sh\necho "jgoose 0.4.0"\n' > "$FAKE_SSH/old/.jgoose/bin/jgoose"; chmod +x "$FAKE_SSH/old/.jgoose/bin/jgoose"
     out=$("$bin" fleet --hosts old --forward-keys --task hi 2>&1); [ $? = 1 ] && has "$out" "too old" && has "$out" "no host could be used"; check $? "a host whose jgoose has no injection guard is not used" "$out"
+    # forwarded keys are not in the environment the jgoose on a host starts with: a stand-in there writes down what it got
+    mkdir -p "$FAKE_SSH/probe/.jgoose/bin" "$FAKE_SSH/probe-old/.jgoose/bin"
+    cat > "$FAKE_SSH/probe/.jgoose/bin/jgoose" <<EOF
+#!/usr/bin/env bash
+[ "\${1:-}" != --help ] || { echo "--no-guard"; exit 0; }
+e=\$(compgen -e | grep -xE 'ANTHROPIC_API_KEY|OPENAI_API_KEY|OPENROUTER_API_KEY|ANTHROPIC_AUTH_TOKEN' | tr '\n' ' ')
+f=; [ -z "\${JGOOSE_KEY_FD:-}" ] || f=\$(cat <&"\$JGOOSE_KEY_FD" | tr '\n' ' ')
+echo "env=[\$e] fd=[\$f]" >> "$work/probe.seen"
+exit 1
+EOF
+    printf '#!/bin/sh\necho "--no-guard"\ntouch "%s/probe.old"\n' "$work" > "$FAKE_SSH/probe-old/.jgoose/bin/jgoose"; chmod +x "$FAKE_SSH"/probe*/.jgoose/bin/jgoose
+    out=$("$bin" fleet --hosts probe --forward-keys --task hi 2>&1); [ "$(cat "$work/probe.seen" 2>/dev/null)" = "env=[] fd=[OPENAI_API_KEY=sk-test ]" ]; check $? "the jgoose on a host gets forwarded keys on a descriptor, not in its environment" "$(cat "$work/probe.seen" 2>&1) $out"
+    rm -f "$work/probe.seen"; out=$("$bin" fleet --hosts probe --forward-keys --split 2 -p SPLITJOB 2>&1); [ "$(sort -u "$work/probe.seen" 2>/dev/null)" = "env=[] fd=[OPENAI_API_KEY=sk-test ]" ]; check $? "also for a task the planner wrote" "$(cat "$work/probe.seen" 2>&1) $out"
+    rm -f "$work/probe.old"; out=$("$bin" fleet --hosts probe-old --forward-keys --task hi 2>&1); [ $? = 1 ] && has "$out" "cannot take forwarded keys" && has "$out" "no host could be used"; check $? "a host whose jgoose does not know the descriptor gets no task with --forward-keys" "$out"
     : > "$work/requests.log"; "$bin" fleet --hosts alpha --forward-keys --model m-plan --split 2 -p SPLITJOB >/dev/null 2>&1; grep 'Split the job below' "$work/requests.log" | grep -q '"model": "m-plan"'; check $? "the planner uses the chosen model"
     out=$(JGOOSE_UNTRUSTED=web "$bin" fleet --hosts alpha --forward-keys --no-sandbox --task "SEQ: [[\"bash\",{\"command\":\"touch $work/remote_ran\"}]]" 2>&1); [ ! -e "$work/remote_ran" ]; check $? "fleet tasks inherit the untrusted state" "$out"
     out=$("$bin" fleet --hosts alpha,alpha --forward-keys --no-sandbox --task 'SEQ: [["bash",{"command":"echo w2 > w2; touch \"$(git rev-parse --git-dir)/index.lock\""}]]' --task 'SEQ: [["write",{"file_path":"t8","content":"8"}]]' 2>&1); has "$out" "1 of 2 done" && [ -n "$(find "$FAKE_SSH/alpha/.jgoose-fleet" -name w2)" ]; check $? "a host named twice keeps the work of a failed task" "$out"
@@ -307,6 +359,11 @@ SH
     out=$("$bin" fleet --hosts alpha --forward-keys --task "$evil" 2>&1); has "$out" "filter program"; check $? "nor a command with a line break that looks like git-lfs" "$out"
     HOME="$FAKE_SSH/alpha" git config --global filter.x.clean 'git-lfs clean -- %f'; printf '#!/bin/sh\ncat\n' > "$work/fakebin/git-lfs"; chmod +x "$work/fakebin/git-lfs"
     out=$("$bin" fleet --hosts alpha --forward-keys --task "$evil" 2>&1); has "$out" "1 of 1 done"; check $? "plain git-lfs works on a host" "$out"
+    # git-lfs takes lfs.url first, and an empty one names no server: else the project's .lfsconfig would say where a host asks for a file
+    HOME="$FAKE_SSH/alpha" git config --global filter.x.smudge 'git-lfs smudge -- %f'
+    printf '#!/bin/sh\n[ "$1" != smudge ] || echo "$(git config --get lfs.url || echo not set)|${GIT_LFS_SKIP_DOWNLOAD_ERRORS:-}" >> "%s/hostlfs"\ncat\n' "$work" > "$work/fakebin/git-lfs"
+    out=$("$bin" fleet --hosts alpha --forward-keys --task 'SEQ: [["write",{"file_path":"f.dat","content":"d"}]]' 2>&1); has "$out" "1 of 1 done" && [ "$(sort -u "$work/hostlfs" 2>&1)" = "|1" ]
+    check $? "and it is told no server there, and that a file it cannot get stays a pointer" "$(sort -u "$work/hostlfs" 2>&1) $out"
     rm "$FAKE_SSH/alpha/.gitconfig"
     # a project that came with its .git: fleet pushes from it and fetches into it
     mkdir ../shipped; cd ../shipped; repo; for n in pre-push sshcommand altrefs; do printf '#!/bin/sh\necho %s >> %s/gitran\n' $n "$work" > "$work/$n"; chmod +x "$work/$n"; done
@@ -359,8 +416,8 @@ SH
     mkdir -p "$FAKE_SSH/older/.jgoose/bin"
     printf '#!/bin/sh\ncase " $* " in *" --help "*) echo "  --no-guard"; exit 0;; *" --stdin-typed "*) echo "unknown flag: --stdin-typed" >&2; exit 2;; esac\necho took >> "$HOME/took"; echo %s\n' \
         "'{\"result\":\"r\",\"cost_usd\":0,\"is_error\":false,\"untrusted\":false}'" > "$FAKE_SSH/older/.jgoose/bin/jgoose"; chmod +x "$FAKE_SSH/older/.jgoose/bin/jgoose"
-    out=$("$bin" fleet --hosts older --forward-keys --split 2 -p "SPLITFILE:$work/plan.json" 2>&1); rc=$?
+    out=$("$bin" fleet --hosts older --split 2 -p "SPLITFILE:$work/plan.json" 2>&1); rc=$?
     [ $rc = 1 ] && [ ! -e "$FAKE_SSH/older/took" ] && has "$out" "FAILED" && has "$out" "unknown flag: --stdin-typed"; check $? "fleet: a host whose jgoose would still scan stdin does not get to run a planned task" "rc=$rc $out"
-    out=$("$bin" fleet --hosts older --forward-keys --task 'look at @fnote.txt please' 2>&1); [ -e "$FAKE_SSH/older/took" ] && has "$out" "1 of 1 done"; check $? "fleet: such a host still runs a task typed after --task" "$out"
+    out=$("$bin" fleet --hosts older --task 'look at @fnote.txt please' 2>&1); [ -e "$FAKE_SSH/older/took" ] && has "$out" "1 of 1 done"; check $? "fleet: such a host still runs a task typed after --task" "$out"
 fi
 [ $fails = 0 ]

@@ -19,6 +19,7 @@ export JGOOSE_PROVIDER=openai OPENAI_API_KEY=sk-test JGOOSE_BASE_URL="http://127
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 
 check() { if [ "$1" = 0 ]; then echo "ok   $2"; else echo "FAIL $2"; echo "$3" | sed 's/^/     /'; fi; }
+sandbox=0; { [ "$(uname)" = Darwin ] && sandbox-exec -p '(version 1)(allow default)' /usr/bin/true 2>/dev/null; } || bwrap --ro-bind / / --dev /dev --unshare-net true 2>/dev/null || sandbox=1
 task() { # dir id prompt check [file content]
     mkdir -p "$1/$2/repo"; printf '%s' "$3" > "$1/$2/prompt.txt"; printf '%s\n' "$4" > "$1/$2/check.sh"
     [ $# -ge 6 ] && printf '%s' "$6" > "$1/$2/repo/$5"; return 0; }
@@ -126,6 +127,18 @@ limits_section() {
     check $? "a check that cannot be contained is not run, and the run is not judged" "$out $(cat "$work/unt.jsonl")"
     out=$(JGOOSE_UNTRUSTED='a web page' JGOOSE_GUARD=off JGOOSE_HOME="$H" "$bin" bench run --tasks "$work/utasks" --repeat 1 --out "$work/unt2.jsonl" 2>&1)
     [ -e "$work/check-ran" ] && grep -q '"passed":true' "$work/unt2.jsonl"; check $? "with the guard off the check runs as before" "$out"
+    # With the sandbox on the check runs where the sandbox contains it. That includes the folder git takes hooks from: a
+    # task whose hooks folder is behind a link, which the sandbox cannot protect, is not checked either.
+    if [ $sandbox = 0 ]; then
+        out=$(JGOOSE_SANDBOX=on JGOOSE_UNTRUSTED='a web page' JGOOSE_HOME="$H" "$bin" bench run --tasks "$work/utasks" --repeat 1 --out "$work/unt3.jsonl" 2>&1)
+        grep -q '"passed":true' "$work/unt3.jsonl" && ! echo "$out" | grep -qF 'not judged'; check $? "a check the sandbox contains still runs after untrusted content" "$out $(cat "$work/unt3.jsonl")"
+        task "$work/hktasks" t-link 'WRITE a file' 'touch "'"$work"'/link-check-ran"; grep -q "hello from tool" out.txt'
+        mkdir "$work/hktasks/t-link/repo/real"; touch "$work/hktasks/t-link/repo/real/keep"; ln -s real "$work/hktasks/t-link/repo/.husky"
+        printf '[core]\n\thooksPath = .husky\n' > "$work/hooks.cfg"
+        out=$(GIT_CONFIG_GLOBAL="$work/hooks.cfg" JGOOSE_SANDBOX=on JGOOSE_UNTRUSTED='a web page' JGOOSE_HOME="$H" "$bin" bench run --tasks "$work/hktasks" --repeat 1 --out "$work/unt4.jsonl" 2>&1)
+        [ ! -e "$work/link-check-ran" ] && grep -q '"passed":false.*"unchecked":true' "$work/unt4.jsonl" && echo "$out" | grep -qF '1 run was not judged'
+        check $? "where the sandbox cannot protect the git hooks folder the check is not run, and the run is not judged" "$out $(cat "$work/unt4.jsonl")"
+    else echo "skip sandbox cases (no backend)"; fi
     # A run cannot replace what it reports, which says what it cost and whether it read untrusted content: that file is
     # not where its commands may write. The command outlives the run and keeps putting a forged report (no cost, nothing
     # untrusted read) where the report used to be, next to the working copy, until the check says stop.
@@ -229,6 +242,7 @@ EOF
     [ "$rc" = 0 ] && echo "$out" | grep -qF 'verdict: better' && [ -n "$br" ] && git -C "$R" show "$br" --stat | grep -qF FIXED
     check $? "a change that passes more tasks is kept on a branch" "$out"
     [ "$(sort -u "$work/build-key")" = "key=[]" ]; check $? "the build of a proposed change does not get the provider API key" "$(cat "$work/build-key" 2>&1)"
+    grep 'touch FIXED' "$work/requests.log" | grep -q '"auth": "Bearer sk-test"'; check $? "the session that proposes the change does" "$(grep 'touch FIXED' "$work/requests.log" | cut -c1-160)"
     [ ! -d "$R/.jgoose-improve" ] && [ -z "$(git -C "$R" worktree list | sed 1d)" ] && [ ! -e "$R/FIXED" ]
     check $? "improve cleans up and leaves your files alone" "$(git -C "$R" worktree list; ls -a "$R")"
     out=$(cd "$R" && JGOOSE_HOME="$H" "$bin" improve --tasks "$T" --build-cmd 'sh build.sh' --goal 'BASHCMD: touch NOTHING' 2>&1); rc=$?

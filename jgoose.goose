@@ -24,7 +24,7 @@ import src.jobs;
 import src.doctor;
 
 fn main() {
-    sys::hide_keys();
+    // The provider API keys are hidden from other programs by now: native/shim.h does that before main() (jc_keys_start).
     let dc = doctor::cli();   // reports a refused data directory as a failed check
     if dc >= 0 { exit(dc); }
     // A data directory inside the project: nothing reads it, no subcommand either. --version and --help need none.

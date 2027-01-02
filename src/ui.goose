@@ -128,6 +128,16 @@ fn reply(s: const u8[:], out: u8[>..]&) {
 // terminal. True if it set a colour, which the caller ends.
 fn printed(s: const u8[:], out: u8[>..]&) -> bool { return escaped(s, out, false, false, true); }
 
+// For the one-line form of a query or of a question's body: the blanks it starts with are left out and a run of them
+// is one space, so that text which begins with a screenful of line breaks still shows its first words.
+fn packed(s: const u8[:], out: u8[>..]&) {
+    var gap = false;
+    for c in s {
+        if c == ' ' || c == '\n' || c == '\r' || c == '\t' { gap = out.len > 0; }
+        else { if gap { out.push(' '); gap = false; } out.push(c); }
+    }
+}
+
 // One line, at most n bytes, newlines shown as spaces.
 fn oneline(out: u8[>..]&, s: const u8[:], n: i64) {
     var e = min(n, s.len);
@@ -222,7 +232,9 @@ fn summarize_as(out: u8[>..]&, input_json: const u8[:], short: bool) {
             else { v.push(rest[i]); i++; }
         }
         var rv: u8[>..] = []; if short { rel(v, rv); } else { rv.append(v); }
-        oneline(out, rv, 100);
+        // a file name keeps its blanks; an approval question (not short) keeps the command exactly as written
+        if short && (k == "query" || k == "command") { var pk: u8[>..] = []; packed(rv, pk); oneline(out, pk, 100); }
+        else { oneline(out, rv, 100); }
         return;
     }
     oneline(out, input_json, 100);
@@ -425,7 +437,7 @@ fn choose(q0: const u8[:], options0: const u8[:], body0: const u8[:] = "", phone
         each_split(options, '\n') { if i == r { label.append(it); } i++; };
         if asked { sig::close_ask(r >= 0 && r < i - 1); }   // i: number of options, the last one is "no"
         var about: u8[>..] = [];   // the box is gone after the answer, so the transcript keeps a short form of the body
-        if body.len > 0 { about.push(' '); oneline(about, body, 100); }
+        if body.len > 0 { about.push(' '); var pk: u8[>..] = []; packed(body, pk); oneline(about, pk, 100); }
         tv::add(tv::K_INFO, str("  ", q, about, " → ", if r >= 0 { label[..] } else if body.len > 0 { "denied" } else { "cancelled" })); tv::draw();
         return r;
     }

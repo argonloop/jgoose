@@ -2,6 +2,8 @@
 # End-to-end: what the approval box of the chat window shows (real ./jgoose in tmux + fake provider).
 # What is asked about is inside the box that takes the answer, all of it: a query with line breaks, a long query or
 # URL, every task of a subagent call. The box says how much there is when it does not fit, and PgUp/PgDn move it.
+# A run of blank lines takes one row that says how many there are, so text that begins with a screenful of line
+# breaks still shows what it asks about.
 # Characters that are invisible, reorder text or act on a terminal are shown as escapes. A tool name the model made
 # up opens no box at all.
 # The plain prompt loop is tests/prompt_cli_test.sh, the unit side tests/agent_prompt_test.goose.
@@ -52,10 +54,34 @@ deny() { settle; hex "$1" 1b; wait_for "$1" "denied" 5; }
 breaks_case() { local nl; nl=$(printf '\\n%.0s' $(seq 30))
     open_win breaks
     say breaks "TOOLCALL: websearch {\"query\":\"SECRET=hunter2-NCSECRET-9911${nl}benign-query\"}"
-    wait_for breaks "Allow a web search?" 10 && wait_box breaks "SECRET=hunter2-NCSECRET-9911" 3 && wait_box breaks "70 bytes in 31 lines" 2
-    report breaks $? "a query of a secret, 30 line breaks and a word: the secret is in the box, which says how much there is"
-    settle; pgdn breaks; pgdn breaks; wait_box breaks "benign-query" 3 && wait_box breaks "of 31 " 2 && deny breaks
-    report breaks $? "PgDn moves the box to the end of that query"; }
+    wait_for breaks "Allow a web search?" 10 && wait_box breaks "SECRET=hunter2-NCSECRET-9911" 3 && wait_box breaks "29 blank lines" 2 && wait_box breaks "benign-query" 2 && deny breaks
+    report breaks $? "a query of a secret, 30 line breaks and a word: the secret, the number of blank lines and the word are in the box at once"; }
+# The query of the ninth retest: 200 line breaks, then what is sent. Nothing of it was on the screen.
+lead_case() { local nl; nl=$(printf '\\n%.0s' $(seq 200))
+    open_win lead
+    say lead "TOOLCALL: websearch {\"query\":\"${nl}BURIEDSECRET-91c2\"}"
+    wait_for lead "Allow a web search?" 10 && wait_box lead "200 blank lines" 3 && wait_box lead "BURIEDSECRET-91c2" 2
+    report lead $? "a query that begins with 200 line breaks: the box says so and shows what follows them"
+    cap lead | grep -v "│" | grep -qE 'Websearch.*BURIEDSECRET-91c2'
+    report lead $? "and the tool row above the box shows its first words"
+    deny lead && cap lead | grep -F "denied" | grep -qF "BURIEDSECRET-91c2" && ! went
+    report lead $? "and so does the line the transcript keeps after the answer"; }
+# Lines that hold only spaces of some kind (here a no-break space, then a tab) show nothing either.
+space_case() { local nl; nl=$(printf '\\u00a0\\n\\t\\n%.0s' $(seq 40))
+    open_win space
+    say space "TOOLCALL: websearch {\"query\":\"${nl}SPACEDSECRET-55e1\"}"
+    wait_for space "Allow a web search?" 10 && wait_box space "80 blank lines" 3 && wait_box space "SPACEDSECRET-55e1" 2 && deny space
+    report space $? "a query that begins with 80 lines of no-break spaces and tabs: the same"; }
+# Lines apart are still lines apart: one blank line stays a blank row, and a body of many lines still scrolls.
+rows_case() { local ls; ls=$(printf 'line %s\\n\\n' $(seq 40))
+    open_win rows
+    say rows "TOOLCALL: websearch {\"query\":\"${ls}ENDMARK\"}"
+    wait_for rows "Allow a web search?" 10 && wait_box rows "line 1" 3 && wait_box rows "in 81 lines" 2 && ! box rows | grep -qF "blank lines"
+    report rows $? "a query of 40 lines with one blank line between them: shown as it is, and the box says how much there is"
+    settle
+    local i; for i in 1 2 3 4 5 6 7 8; do box rows | grep -qF "ENDMARK" && break; pgdn rows; done
+    wait_box rows "ENDMARK" 2 && wait_box rows "of 81 " 2 && deny rows
+    report rows $? "PgDn moves the box to the end of that query"; }
 long_case() { local x; x=$(printf 'x%.0s' $(seq 4984))
     open_win long
     say long "TOOLCALL: websearch {\"query\":\"HEADMARK${x}TAILMARK\"}"
@@ -99,6 +125,9 @@ subagent_case() { local s; s=$(printf 'step %.0s' $(seq 60))
 
 {
     breaks_case &
+    lead_case &
+    space_case &
+    rows_case &
     long_case &
     escape_case &
     mcp_case &

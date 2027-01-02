@@ -1223,23 +1223,51 @@ fn mode_badge(out: u8[>..]&) {
 }
 
 // pk_body cut into rows by column, not by word, so that no character of a command goes missing.
+// A run of lines that show nothing takes one row, which says how many they are: the box has few rows, and text that
+// begins with a screenful of line breaks would fill them all and show none of what is asked about.
 fn body_rows(w: i64, out: u8[>..]&) -> i64 {
     guard pk_body.len > 0 else { return 0; }
     let avail = max(w - 6, 10);
-    var n = 0;
+    var n = 0; var blank = 0;
     each_split(pk_body, '\n') {
         var raw: u8[>..] = [];
         for c in it { if c == '\t' { raw.append("    "); } else { raw.push(c); } }
         var l: u8[>..] = []; sanitize(raw, l);
-        var i = 0; var used = 0;
-        while i < l.len {
-            let k, cw = md::char_at(l, i);
-            if used > 0 && used + cw > avail { out.push('\n'); n++; used = 0; }
-            out.append(l[i..i + k]); used += cw; i += k;
+        if shows_nothing(l) { blank++; }
+        else {
+            n += blank_row(blank, out); blank = 0;
+            var i = 0; var used = 0;
+            while i < l.len {
+                let k, cw = md::char_at(l, i);
+                if used > 0 && used + cw > avail { out.push('\n'); n++; used = 0; }
+                out.append(l[i..i + k]); used += cw; i += k;
+            }
+            out.push('\n'); n++;
         }
-        out.push('\n'); n++;
     };
+    n += blank_row(blank, out);
     return n;
+}
+// The row for k lines that show nothing: one of them is an empty row, as it is in the text.
+fn blank_row(k: i64, out: u8[>..]&) -> i64 {
+    guard k > 0 else { return 0; }
+    if k > 1 { out.append(str("··· ", k, " blank lines ···")); }
+    out.push('\n');
+    return 1;
+}
+// True if a row of the box would be empty: nothing in it, or only spaces of some kind (the no-break and the wide
+// ones, and the Braille cell without dots). The invisible characters never get here, ui::visible writes them out.
+fn shows_nothing(l: const u8[:]) -> bool {
+    var i = 0;
+    while i < l.len {
+        let k, _cw = md::char_at(l, i);
+        let n = max(k, 1);
+        var cp: i64 = if n == 1 { l[i] } else if n == 2 { l[i] & 0x1F } else if n == 3 { l[i] & 0x0F } else { l[i] & 0x07 };
+        for j in 1..n { if i + j < l.len { cp = cp * 64 + (l[i + j] & 0x3F); } }
+        guard cp == 32 || cp == 0xA0 || cp == 0x1680 || (cp >= 0x2000 && cp <= 0x200A) || cp == 0x202F || cp == 0x205F || cp == 0x2800 || cp == 0x3000 else { return false; }
+        i += n;
+    }
+    return true;
 }
 // Rows the body may take in a window of h rows; the rest is for the options, the borders and the header.
 fn body_cap(h: i64) -> i64 { return max(h - 13, 2); }

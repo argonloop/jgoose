@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.11.0] - 2027-01-02
+
+Security release: everyone on 0.10.0 or older should update. Check these first if you run jgoose from scripts:
+
+- `-p` runs refuse a web search unless `--yes` or `--allow websearch` is given.
+- Changing an executable file asks every time, also with `--yes`, and `-p` runs refuse it unless `--allow executables` is given.
+- jgoose does not start when `JGOOSE_HOME` lies inside the project, and project hooks you trusted before need `/hooks trust` once more.
+
 ### Changed
 - The git commands jgoose runs itself no longer let Git LFS ask a server for a file. An LFS file that is already downloaded is checked out as usual; one that is not stays a pointer file, and `git lfs pull` gets it. This covers `/try`, `/compare keep`, `replay`, `improve`, `bench collect` and the hosts of `jgoose fleet`, and a global `lfs.url` is not used by them either.
 - An approval question holds all of what it asks about inside its box: a path, URL or search query of any length or with line breaks, and every task of a subagent call. The box says how many bytes and lines there are when they do not fit; PgUp/PgDn move it.
@@ -275,7 +283,8 @@ Security release: everyone on 0.3.1 should update.
 
 First public release: full-screen chat, headless mode (`-p`, `--json`), file/shell/search tools, undo, hooks, MCP, subagents, Anthropic, OpenAI and OpenRouter providers. macOS universal and static Linux x86_64/arm64 binaries.
 
-[Unreleased]: https://github.com/argonloop/jgoose/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/argonloop/jgoose/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/argonloop/jgoose/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/argonloop/jgoose/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/argonloop/jgoose/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/argonloop/jgoose/compare/v0.7.0...v0.8.0
